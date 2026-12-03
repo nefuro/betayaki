@@ -1,11 +1,20 @@
 const root = new URL('../api/', import.meta.url);
 
-export async function api(path, params = {}) {
+export async function api(path, params = {}, options = {}) {
   const url = new URL(path, root);
   url.search = new URLSearchParams(params);
-  const response = await fetch(url);
+  const response = await fetch(url, options);
   if (!response.ok) throw new Error(String(response.status));
   return response.json();
 }
 
-export const metadata = api('meta');
+export function mutate(path, method, data) {
+  return api(path, {}, {method, headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data)});
+}
+
+export let metadata = api('meta');
+export function refreshMeta() {
+  metadata = api('meta');
+  window.dispatchEvent(new Event('metadata'));
+  return metadata;
+}

@@ -2,6 +2,13 @@
 import json
 
 
+_SOURCE = """
+    FROM asset a LEFT JOIN recipe r ON a.recipe_id=r.id
+    LEFT JOIN verdict v ON v.id=(SELECT id FROM verdict WHERE asset_id=a.id
+                                  ORDER BY created_at DESC,id DESC LIMIT 1)
+"""
+
+
 class Assets:
     def __init__(self, conn, base):
         self.conn = conn
@@ -12,10 +19,8 @@ class Assets:
 
     def select(self, where="1", params=(), order="DESC", limit=500):
         rows = self.rows(f"""
-            SELECT a.*, v.id AS verdict_id, v.passed, v.note, v.created_at
-            FROM asset a LEFT JOIN verdict v ON v.id=(
-                SELECT id FROM verdict WHERE asset_id=a.id
-                ORDER BY created_at DESC,id DESC LIMIT 1)
+            SELECT a.*, r.model, v.id AS verdict_id, v.passed, v.note, v.created_at
+            {_SOURCE}
             WHERE {where} ORDER BY a.id {order} LIMIT ?
         """, *params, limit)
         for row in rows:
@@ -30,36 +35,45 @@ class Assets:
         rows = self.select("a.id=?", (asset_id,))
         return rows[0] if rows else None
 
-    def filtered(self, query, bound="1", params=(), **options):
-        terms = [bound]
-        values = list(params)
+    def filters(self, query):
+        terms = ["1"]
+        values = []
         for key, column in (("kind", "a.kind"), ("subject", "a.subject"), ("root", "a.root"),
                             ("passed", "v.passed"), ("status", "a.record_status"),
                             ("parent", "a.parent_id"), ("condition", "a.condition_key")):
             if key in query:
                 terms.append(column + "=?")
                 values.append(query[key])
+        for key in ("model", "steps", "cfg", "sampler", "scheduler", "size", "seed"):
+            if key in query:
+                terms.append(f"r.{key}=?")
+                values.append(query[key])
+        if "lora" in query:
+            terms.append("EXISTS (SELECT 1 FROM json_each(r.loras) WHERE json_extract(value,'$.name')=?)")
+            values.append(query["lora"])
         if "reviewed" in query:
             terms.append({"yes": "v.id IS NOT NULL", "no": "v.id IS NULL"}[query["reviewed"]])
         if "tag" in query:
             terms.append("EXISTS (SELECT 1 FROM tag WHERE asset_id=a.id AND tag=?)")
             values.append(query["tag"])
         if query.get("q"):
-            terms.append("(instr(casefold(a.relpath), ?) OR EXISTS (SELECT 1 FROM recipe "
-                         "WHERE id=a.recipe_id AND instr(casefold(prompt), ?)))")
+            terms.append("(instr(casefold(a.relpath), ?) OR instr(casefold(r.prompt), ?))")
             values.extend([query["q"].casefold()] * 2)
-        return self.select(" AND ".join(terms), values, **options)
+        return " AND ".join(terms), values
 
     def page(self, query):
         limit = min(int(query.get("limit", 60)), 500)
         if limit < 1:
             raise ValueError
-        bound = "1"
-        params = ()
+        where, params = self.filters(query)
+        result = {}
         if "after" in query:
-            bound, params = "a.id<?", (int(query["after"]),)
-        rows = self.filtered(query, bound, params, limit=limit + 1)
-        return {"items": rows[:limit], "next": rows[limit-1]["id"] if len(rows) > limit else None}
+            where += " AND a.id<?"
+            params.append(int(query["after"]))
+        else:
+            result["total"] = self.conn.execute(f"SELECT count(*) {_SOURCE} WHERE {where}", params).fetchone()[0]
+        rows = self.select(where, params, limit=limit + 1)
+        return {**result, "items": rows[:limit], "next": rows[limit-1]["id"] if len(rows) > limit else None}
 
     def detail(self, item, query):
         aid = item["id"]
@@ -87,18 +101,29 @@ class Assets:
         for v in item["verdicts"]:
             v["reasons"] = self.rows("SELECT code,label,segment_idx FROM verdict_reason "
                                      "JOIN reason ON code=reason_code WHERE verdict_id=?", v["id"])
+        where, params = self.filters(query)
+        queue = self.conn.execute(f"SELECT count(*), count(*) FILTER (WHERE a.id>=?), "
+                                  f"count(*) FILTER (WHERE a.id=?) {_SOURCE} WHERE {where}",
+                                  (aid, aid, *params)).fetchone()
+        item["total"], rank, member = queue
+        item["position"] = rank if member else None
         for key, bound, order in (("previous", "a.id>?", "ASC"), ("next", "a.id<?", "DESC")):
-            rows = self.filtered(query, bound, (aid,), order=order, limit=1)
+            rows = self.select(where + " AND " + bound, (*params, aid), order=order, limit=1)
             item[key] = rows[0]["id"] if rows else None
+            if key == "next":
+                item["next_media"] = {k: rows[0][k] for k in ("kind", "media_url")} if rows else None
         return item
 
     def meta(self, config):
         kinds = ("still", "clip", "longform")
         counts = dict.fromkeys(kinds, 0)
         counts.update(self.conn.execute("SELECT kind,count(*) FROM asset GROUP BY kind"))
+        reviewed = dict.fromkeys(kinds, 0)
+        reviewed.update(self.conn.execute("SELECT kind,count(*) FROM asset a WHERE EXISTS "
+                                          "(SELECT 1 FROM verdict WHERE asset_id=a.id) GROUP BY kind"))
         reasons = {kind: [] for kind in kinds}
         for row in self.rows("SELECT * FROM reason WHERE active=1 ORDER BY rowid"):
             reasons[row["level"]].append(row)
         return dict(locale=config.locale, facets=config.facets, roots=[r.name for r in config.roots],
                     subjects=[r[0] for r in self.conn.execute("SELECT DISTINCT subject FROM asset ORDER BY subject")],
-                    reasons=reasons, counts=counts)
+                    reasons=reasons, counts=counts, reviewed=reviewed)

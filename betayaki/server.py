@@ -7,6 +7,8 @@ import shutil
 import sqlite3
 import subprocess
 import tempfile
+import threading
+import uuid
 from contextlib import closing
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -16,6 +18,7 @@ from urllib.parse import parse_qsl, unquote
 from . import db, paths
 from ._api import Assets
 
+_THUMB_SLOTS = threading.BoundedSemaphore(4)
 _WEB = Path(__file__).resolve().parent.parent / "web"
 
 
@@ -38,20 +41,32 @@ def _range(header, size):
 
 def _thumbnail(config, item, source):
     folder = config.thumbs_path
-    target = folder / f"{item['id']}-{source.stat().st_mtime_ns}.jpg"
-    if target.is_file():
-        return target
-    ffmpeg = shutil.which("ffmpeg")
-    if not ffmpeg:
-        raise _Error(404)
+    target = folder / f"{item['id']}-{source.stat().st_mtime_ns}-512.jpg"
+    with _THUMB_SLOTS:
+        if target.is_file():
+            return target
+        ffmpeg = shutil.which("ffmpeg")
+        if not ffmpeg:
+            if item["kind"] == "still":
+                return None
+            raise _Error(404)
+        return _extract_thumbnail(ffmpeg, item, source, target)
+
+
+def _extract_thumbnail(ffmpeg, item, source, target):
+    folder = target.parent
     folder.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=folder, suffix=".jpg", delete=False) as temp:
         output = Path(temp.name)
     try:
+        formats = "mov,matroska,webm,avi,mpeg,mpegts"
+        seek = ["-ss", str((item["duration_s"] or 0) / 10)]
+        if item["kind"] == "still":
+            formats, seek = "png_pipe,jpeg_pipe,webp_pipe,image2", []
         subprocess.run([ffmpeg, "-nostdin", "-loglevel", "error", "-y",
-                        "-protocol_whitelist", "file", "-format_whitelist", "mov,matroska,webm,avi,mpeg,mpegts",
-                        "-ss", str((item["duration_s"] or 0) / 10), "-i", str(source),
-                        "-frames:v", "1", "-vf", "scale=320:-2", str(output)],
+                        "-protocol_whitelist", "file", "-format_whitelist", formats,
+                        *seek, "-i", str(source),
+                        "-frames:v", "1", "-vf", "scale=512:512:force_original_aspect_ratio=decrease", str(output)],
                        check=True, timeout=30, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         if not output.stat().st_size:
             raise _Error(404)
@@ -70,9 +85,13 @@ class _Handler(BaseHTTPRequestHandler):
     def headers_for(self, status, mime, size, extra=None):
         self.send_response(status)
         self.send_header("Content-Type", mime)
-        self.send_header("Content-Length", str(size))
+        if status != 304:
+            self.send_header("Content-Length", str(size))
+        if not extra or "Cache-Control" not in extra:
+            self.send_header("Cache-Control", "no-cache")
         self.send_header("X-Content-Type-Options", "nosniff")
-        policy = "default-src 'self'; object-src 'none'; frame-ancestors 'none'"
+        policy = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
+                  "media-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
         if extra and "Accept-Ranges" in extra:
             policy = "sandbox; default-src 'none'"
         self.send_header("Content-Security-Policy", policy)
@@ -89,14 +108,16 @@ class _Handler(BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(body)
 
-    def file(self, path, ranges=False):
+    def file(self, path, ranges=False, headers=None):
         if not path.is_file():
             raise _Error(404)
         with path.open("rb") as stream:
             size = os.fstat(stream.fileno()).st_size
             mime = {".js": "text/javascript", ".json": "application/json"}.get(path.suffix.lower())
             mime = mime or mimetypes.guess_type(path.name)[0] or "application/octet-stream"
-            extra = {"Accept-Ranges": "bytes"} if ranges else {}
+            extra = dict(headers or {})
+            if ranges:
+                extra["Accept-Ranges"] = "bytes"
             start, end, status = 0, size - 1, 200
             if ranges and "Range" in self.headers:
                 try:
@@ -117,39 +138,85 @@ class _Handler(BaseHTTPRequestHandler):
                     self.wfile.write(block)
                     remaining -= len(block)
 
-    def mutation(self, assets, item):
+    def check_origin(self):
         if self.headers.get_content_type() != "application/json":
             raise _Error(415)
         origins = self.headers.get_all("Origin", [])
         host = self.headers.get("Host", "").lower()
         if origins and (len(origins) != 1 or origins[0].lower() not in ("http://" + host, "https://" + host)):
             raise _Error(403)
-        aid = item["id"]
-        if self.command == "DELETE":
-            db.undo_verdict(assets.conn, aid)
-            return self.respond(200, {})
+
+    def json_body(self):
         length = int(self.headers.get("Content-Length", 0))
         if not 0 < length <= 1048576:
             raise _Error(400)
         data = json.loads(self.rfile.read(length))
-        if not isinstance(data, dict) or type(data.get("passed")) not in (bool, int) or data["passed"] not in (0, 1):
+        if not isinstance(data, dict):
+            raise _Error(400)
+        return data
+
+    def mutation(self, assets, item):
+        self.check_origin()
+        aid = item["id"]
+        if self.command == "DELETE":
+            db.undo_verdict(assets.conn, aid)
+            return self.respond(200, {})
+        data = self.json_body()
+        if type(data.get("passed")) not in (bool, int) or data["passed"] not in (0, 1):
             raise _Error(400)
         note = data.get("note")
         reasons = data.get("reasons", [])
         if (note is not None and not isinstance(note, str)) or not isinstance(reasons, list):
             raise _Error(400)
-        valid = dict(assets.conn.execute("SELECT code,level FROM reason WHERE active=1"))
-        pairs = []
-        for reason in reasons:
-            if not isinstance(reason, dict) or valid.get(reason.get("code")) != item["kind"]:
-                raise _Error(400)
-            idx = reason.get("segment_idx")
-            if idx is not None and (type(idx) is not int or not assets.rows(
-                    "SELECT 1 FROM segment WHERE asset_id=? AND idx=?", aid, idx)):
-                raise _Error(400)
-            pairs.append((reason["code"], idx))
-        verdict = db.add_verdict(assets.conn, aid, data["passed"], note, pairs)
+        with assets.conn:
+            assets.conn.execute("BEGIN IMMEDIATE")
+            valid = dict(assets.conn.execute("SELECT code,level FROM reason WHERE active=1"))
+            pairs = []
+            for reason in reasons:
+                if not isinstance(reason, dict) or valid.get(reason.get("code")) != item["kind"]:
+                    raise _Error(400)
+                idx = reason.get("segment_idx")
+                if idx is not None and (type(idx) is not int or not assets.rows(
+                        "SELECT 1 FROM segment WHERE asset_id=? AND idx=?", aid, idx)):
+                    raise _Error(400)
+                pairs.append((reason["code"], idx))
+            verdict = db.add_verdict(assets.conn, aid, data["passed"], note, pairs)
         self.respond(201, {"id": verdict})
+
+    def reason(self, conn, code):
+        self.check_origin()
+        changes = self.json_body()
+        creating = code is None
+        allowed = {"label", "key", "level"} if creating else {"label", "key", "active"}
+        if not changes or changes.keys() - allowed:
+            raise _Error(400)
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if creating:
+                code = uuid.uuid4().hex
+                item = {"active": True, **changes}
+            else:
+                old = conn.execute("SELECT * FROM reason WHERE code=?", (code,)).fetchone()
+                if old is None:
+                    raise _Error(404)
+                item = {**dict(old), **changes}
+            level, label, key = item.get("level"), item.get("label"), item.get("key")
+            if level not in ("still", "clip", "longform") or not isinstance(label, str) or not label.strip():
+                raise _Error(400)
+            if not isinstance(key, str) or not re.fullmatch("[a-zA-Z]", key) or key.lower() == "u":
+                raise _Error(400)
+            if "active" in changes and type(changes["active"]) is not bool:
+                raise _Error(400)
+            label, key = label.strip(), key.lower()
+            conflict = conn.execute("SELECT 1 FROM reason WHERE level=? AND code<>? "
+                                    "AND (casefold(label)=? OR key=?)",
+                                    (level, code, label.casefold(), key)).fetchone()
+            if conflict:
+                raise _Error(409)
+            conn.execute("INSERT INTO reason(code,level,label,key,active) VALUES(?,?,?,?,?) "
+                         "ON CONFLICT(code) DO UPDATE SET label=excluded.label,key=excluded.key,active=excluded.active",
+                         (code, level, label, key, item["active"]))
+        self.respond(201 if creating else 200, dict(code=code, level=level, label=label, key=key, active=item["active"]))
 
     def dispatch(self):
         config = self.server.config
@@ -176,6 +243,16 @@ class _Handler(BaseHTTPRequestHandler):
                 conn.create_function("casefold", 1, lambda s: (s or "").casefold())
                 assets = Assets(conn, base)
                 params = dict(parse_qsl(query, keep_blank_values=True))
+                if read and api:
+                    conn.execute("BEGIN")  # Counts, neighbors and rows share one snapshot.
+                reason = re.fullmatch(r"/api/reasons(?:/([A-Za-z0-9_-]+))?", route)
+                if reason:
+                    code = reason.group(1)
+                    if read and not code:
+                        return self.respond(200, assets.rows("SELECT * FROM reason ORDER BY level,rowid"))
+                    if (self.command == "POST" and not code) or (self.command == "PATCH" and code):
+                        return self.reason(conn, code)
+                    raise _Error(404)
                 if read and route == "/api/meta":
                     return self.respond(200, assets.meta(config))
                 if read and route == "/api/assets":
@@ -187,7 +264,7 @@ class _Handler(BaseHTTPRequestHandler):
                 item = assets.one(int(aid))
                 if not item:
                     raise _Error(404)
-                if verdict and group == "api/assets" and not read:
+                if verdict and group == "api/assets" and self.command in ("POST", "DELETE"):
                     return self.mutation(assets, item)
                 if not read or verdict:
                     raise _Error(404)
@@ -202,11 +279,18 @@ class _Handler(BaseHTTPRequestHandler):
                     raise _Error(404) from None
                 if not path.is_relative_to(Path(root.path).resolve()) or not path.is_file():
                     raise _Error(404)
+                mtime = path.stat().st_mtime_ns
                 if group == "thumb":
-                    if item["kind"] == "still":
-                        return self.headers_for(302, "text/plain", 0, {"Location": item["media_url"]})
                     path = _thumbnail(config, item, path)
-                return self.file(path, ranges=group == "media")
+                variant = "original" if path is None else group
+                etag = f'"{variant}-{aid}-{mtime}"'
+                cache = {"ETag": etag, "Cache-Control": "private, max-age=86400"}
+                tags = [tag.strip().removeprefix("W/") for tag in self.headers.get("If-None-Match", "").split(",")]
+                if "*" in tags or etag in tags:
+                    return self.headers_for(304, "application/octet-stream", 0, cache)
+                if path is None:
+                    return self.headers_for(302, "text/plain", 0, {**cache, "Location": item["media_url"]})
+                return self.file(path, ranges=group == "media", headers=cache)
         except _Error as exc:
             status = exc.status
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
@@ -220,7 +304,7 @@ class _Handler(BaseHTTPRequestHandler):
         message = HTTPStatus(status).phrase
         self.respond(status, {"error": message} if api else message)
 
-    do_GET = do_HEAD = do_POST = do_DELETE = dispatch
+    do_GET = do_HEAD = do_POST = do_PATCH = do_DELETE = dispatch
 
 
 def create_server(config, *, port=None):

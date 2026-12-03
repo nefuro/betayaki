@@ -1,87 +1,169 @@
 import {api, metadata} from '../api.js';
 import {t} from '../i18n.js';
-import {badge, el, hash, link} from '../ui.js';
+import {canUndo, judge, undo} from '../judgments.js';
+import {button, el, filters, hash, link, number, reviewLink, shortcuts} from '../ui.js';
 
-export async function render(container, params) {
+export async function render(container, params, signal) {
   const meta = await metadata;
-  const form = el('form');
-  function filter(key, title, choices) {
+  if (signal.aborted) return;
+  params = filters(params);
+  const form = el('form', null, 'filters');
+  const kinds = el('div', null, 'segmented');
+  kinds.setAttribute('role', 'group');
+  kinds.setAttribute('aria-label', t('kind'));
+  function change(key, value) {
+    const next = new URLSearchParams(params);
+    if (value) next.set(key, value);
+    else next.delete(key);
+    return hash('browse', next);
+  }
+  for (const kind of ['', 'still', 'clip', 'longform']) {
+    const a = link(kind ? t(kind) : t('all'), change('kind', kind));
+    if ((params.get('kind') || '') === kind) a.setAttribute('aria-current', 'true');
+    kinds.append(a);
+  }
+  form.append(kinds);
+  function select(key, title, choices) {
     const label = el('label', title);
-    const select = el('select');
-    select.name = key;
-    select.add(new Option(t('all'), ''));
-    for (const [value, name] of choices) select.add(new Option(name, value));
-    select.value = params.get(key) || '';
-    label.append(select);
+    const field = el('select');
+    field.add(new Option(t('all'), ''));
+    for (const [value, name] of choices) field.add(new Option(name, value));
+    field.value = params.get(key) || '';
+    field.onchange = () => { location.hash = change(key, field.value); };
+    label.append(field);
     form.append(label);
   }
-  filter('kind', t('kind'), Object.keys(meta.counts).map(k => [k, t(k)]));
-  filter('subject', t('subject'), meta.subjects.filter(Boolean).map(s => [s, s]));
-  filter('reviewed', t('review'), [['yes', t('reviewed')], ['no', t('pending')]]);
-  filter('status', t('status'), ['full', 'partial', 'unknown'].map(s => [s, t(s)]));
+  select('subject', t('subject'), meta.subjects.filter(Boolean).map(s => [s, s]));
+  select('reviewed', t('review'), [['yes', t('reviewed')], ['no', t('pending')]]);
+  select('status', t('status'), ['full', 'partial', 'unknown'].map(s => [s, t(s)]));
   const search = el('input');
   search.type = 'search';
-  search.name = 'q';
+  search.placeholder = t('search');
+  search.setAttribute('aria-label', t('search'));
   search.value = params.get('q') || '';
-  const label = el('label', t('search'));
-  label.append(search);
-  form.append(label, el('button', t('apply')));
-  function apply() {
-    const next = new URLSearchParams(params);
-    for (const [k, v] of new FormData(form)) v ? next.set(k, v) : next.delete(k);
-    next.delete('after');
-    location.hash = hash('browse', next);
-  }
-  form.onsubmit = e => { e.preventDefault(); apply(); };
-  form.onchange = e => { if (e.target.tagName === 'SELECT') apply(); };
+  form.onsubmit = e => { e.preventDefault(); location.hash = change('q', search.value); };
+  search.onsearch = () => { location.hash = change('q', search.value); };
+  const size = el('input');
+  size.type = 'range';
+  size.min = 72;
+  size.max = 280;
+  size.value = localStorage.getItem('cellSize') || 144;
   const grid = el('div', null, 'grid');
-  const more = el('button', t('more'));
-  container.append(el('h1', t('browse')), form, grid, more);
-  let after = null;
-  const observer = new IntersectionObserver(entries => {
-    if (!container.isConnected) observer.disconnect();
-    else if (entries.some(e => e.isIntersecting)) load();
-  }, {rootMargin: '250px'});
-  function nearEnd() {
-    if (after && more.isConnected && more.getBoundingClientRect().top < innerHeight + 250) load();
+  const resize = () => grid.style.setProperty('--cell', size.value + 'px');
+  size.oninput = () => { resize(); localStorage.setItem('cellSize', size.value); };
+  resize();
+  const sizing = el('label', t('cellSize'));
+  sizing.append(size);
+  const count = el('output');
+  form.append(search, sizing, count);
+  const chips = el('div', null, 'chips filters-active');
+  const labels = {q: 'search', reviewed: 'review', passed: 'review'};
+  for (const [key, value] of params) {
+    const title = t(Object.hasOwn(labels, key) ? labels[key] : key);
+    let display = value;
+    if (key === 'kind' || key === 'status') display = t(value);
+    if (key === 'reviewed') display = value === 'yes' ? t('reviewed') : t('pending');
+    if (key === 'passed') display = value === '1' ? t('pass') : t('fail');
+    chips.append(link(t('removeFilter', {title, value: display}), change(key, '')));
   }
-  window.addEventListener('scroll', nearEnd, {passive: true});
-  window.addEventListener('hashchange', () => {
-    window.removeEventListener('scroll', nearEnd);
-    observer.disconnect();
-  }, {once: true});
+  const more = button(t('more'), load);
+  const empty = el('p', t('empty'));
+  empty.hidden = true;
+  container.append(form, chips, grid, empty, more);
+  let after, total;
+  const observer = new IntersectionObserver(entries => {
+    if (entries.some(e => e.isIntersecting)) load();
+  }, {rootMargin: '250px'});
+  signal.addEventListener('abort', () => observer.disconnect(), {once: true});
+  window.addEventListener('scroll', () => {
+    if (after && more.getBoundingClientRect().top < innerHeight + 250) load();
+  }, {signal, passive: true});
+
+  function updateTotal() {
+    count.value = t('matches', {count: number(total)});
+    empty.hidden = total !== 0;
+  }
+  function mark(cell, asset, passed) {
+    const state = passed == null ? 'pending' : passed ? 'pass' : 'fail';
+    cell.dataset.mark = state;
+    cell.setAttribute('aria-label', asset.relpath + ' · ' + t(state));
+  }
+  const byCell = new WeakMap();
+  function card(asset) {
+    const cell = link('', reviewLink(params, asset.id));
+    byCell.set(cell, asset);
+    cell.tabIndex = grid.childElementCount ? -1 : 0;
+    const image = el('img');
+    image.alt = '';
+    image.loading = 'lazy';
+    image.onerror = () => image.replaceWith(el('span', t('noPreview'), 'placeholder'));
+    image.src = asset.thumbnail_url;
+    cell.append(image);
+    if (asset.kind !== 'still') {
+      const seconds = Math.floor(asset.duration_s || 0);
+      const duration = asset.duration_s == null ? '' : Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+      const glyph = el('span', (asset.kind === 'clip' ? '▶ ' : '▤ ') + duration, 'glyph');
+      glyph.title = t(asset.kind);
+      cell.append(glyph);
+    }
+    const caption = el('span', asset.relpath.split('/').pop(), 'caption');
+    if (asset.model) caption.append(el('small', asset.model));
+    cell.append(caption);
+    mark(cell, asset, asset.latest_verdict?.passed);
+    grid.append(cell);
+  }
   async function load() {
-    if (more.disabled) return;
+    if (signal.aborted || more.disabled || after === null) return;
     more.disabled = true;
     observer.disconnect();
     try {
       const query = new URLSearchParams(params);
       if (after) query.set('after', after);
       const data = await api('assets', query);
-      if (!container.isConnected) return;
-      for (const asset of data.items) {
-        const target = new URLSearchParams(params);
-        target.set('id', asset.id);
-        const card = link('', hash('still', target));
-        const img = el('img');
-        img.alt = '';
-        img.loading = 'lazy';
-        img.onerror = () => img.replaceWith(el('div', t('noPreview'), 'placeholder'));
-        img.src = asset.thumbnail_url;
-        card.append(img, el('strong', asset.relpath), badge(asset.latest_verdict));
-        grid.append(card);
-      }
+      if (signal.aborted) return;
+      if ('total' in data) { total = data.total; updateTotal(); }
+      data.items.forEach(card);
       after = data.next;
-      if (!after) {
-        more.remove();
-        if (!grid.childElementCount) grid.append(el('p', t('empty')));
-      } else observer.observe(more);
+      more.hidden = !after;
+      if (after) observer.observe(more);
     } catch {
       more.textContent = t('retry');
     } finally {
       more.disabled = false;
     }
   }
-  more.onclick = load;
+  grid.onfocusin = e => {
+    const old = grid.querySelector('[tabindex="0"]');
+    if (old) old.tabIndex = -1;
+    e.target.tabIndex = 0;
+  };
+  shortcuts(signal, (key, cell) => {
+    if (key === 'u' && canUndo()) { undo(); return true; }
+    const asset = byCell.get(cell);
+    if (!asset) return false;
+    if (key === '1' || key === '2') {
+      const passed = key === '1';
+      judge(asset.id, params, {passed}, () => {
+        if (signal.aborted) return;
+        mark(cell, asset, passed);
+        if (params.get('reviewed') === 'no' || (params.has('passed') && params.get('passed') !== String(+passed))) {
+          const next = cell.nextElementSibling || cell.previousElementSibling;
+          cell.remove();
+          next?.focus();
+          total--;
+          updateTotal();
+          if (!grid.childElementCount && after) load();
+        }
+      });
+      return true;
+    }
+    const columns = getComputedStyle(grid).gridTemplateColumns.split(' ').length;
+    const offset = {ArrowLeft: -1, ArrowRight: 1, ArrowUp: -columns, ArrowDown: columns}[key];
+    if (!offset) return false;
+    const index = Array.prototype.indexOf.call(grid.children, cell) + offset;
+    if (index >= grid.childElementCount && after) load().then(() => grid.children[index]?.focus());
+    else grid.children[index]?.focus();
+    return true;
+  });
   await load();
 }

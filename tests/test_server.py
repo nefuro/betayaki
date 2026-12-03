@@ -1,9 +1,11 @@
 import http.client
 import json
+import os
 import re
 import tempfile
 import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, redirect_stderr
 from io import StringIO
 from pathlib import Path
@@ -32,7 +34,9 @@ class ServerTest(unittest.TestCase):
             self.still = asset("sample.png", "still", record_status="full", condition_key="set")
             self.clip = asset("clip.mp4", "clip", origin="standalone", parent_id=self.still)
             self.long = asset("video.mp4", "longform")
-            db.set_recipe(conn, self.still, prompt="Clouds", raw={"seed": "11"})
+            db.set_recipe(conn, self.still, prompt="Clouds", raw={"seed": "11"}, model="base",
+                          steps=20, cfg=2.5, sampler="sample", scheduler="linear", size="64x64",
+                          seed="12345678901234567890", loras=[{"name": "detail", "weight": 0.8}])
             db.replace_tags(conn, self.still, [("clouds", 0)])
             db.replace_metrics(conn, self.still, {"score": 0.5})
             db.replace_segments(conn, self.long, [{"idx": 0, "clip_id": self.clip,
@@ -58,14 +62,18 @@ class ServerTest(unittest.TestCase):
     def test_filters_and_pages(self):
         for query in ("kind=still", "subject=sample&kind=still", "root=output&kind=still",
                       "reviewed=yes", "passed=1", "status=full", "tag=clouds",
-                      "q=SaMpLe", "q=cLoUd", "condition=set"):
+                      "q=SaMpLe", "q=cLoUd", "condition=set", "steps=20", "cfg=2.5",
+                      "sampler=sample", "scheduler=linear", "size=64x64", "model=base",
+                      "lora=detail", "seed=12345678901234567890"):
             with self.subTest(query=query):
                 rows = self.data("/api/assets?" + query)["items"]
                 self.assertEqual([r["id"] for r in rows], [self.still])
         self.assertEqual(self.data(f"/api/assets?parent={self.still}")["items"][0]["id"], self.clip)
         first = self.data("/api/assets?reviewed=no&limit=1")
+        self.assertEqual(first["total"], 2)
         self.assertEqual(first["next"], self.long)
         second = self.data(f"/api/assets?reviewed=no&limit=1&after={first['next']}")
+        self.assertNotIn("total", second)
         self.assertIsNone(second["next"])
         self.assertEqual(second["items"][0]["id"], self.clip)
         self.assertNotIn("q=", self.logs.getvalue())
@@ -87,6 +95,8 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(item["tags"], [{"tag": "clouds", "negative": 0}])
         self.assertEqual(item["metrics"], {"score": 0.5})
         clip = self.data(f"/api/assets/{self.clip}?reviewed=no")
+        self.assertEqual((clip["position"], clip["total"]), (2, 2))
+        self.assertIsNone(self.data(f"/api/assets/{self.clip}?kind=still")["position"])
         self.assertEqual(clip["previous"], self.long)
         self.assertIsNone(clip["next"])
         self.assertEqual(clip["parent"]["id"], self.still)
@@ -107,7 +117,8 @@ class ServerTest(unittest.TestCase):
             self.assertEqual((status, body, headers["Content-Range"]), (206, content, "bytes " + bounds + "/10"))
         status, headers, _ = self.request(route, headers={"Range": "bytes=20-"})
         self.assertEqual((status, headers["Content-Range"]), (416, "bytes */10"))
-        self.assertEqual(self.request(f"/thumb/{self.still}")[1]["Location"], "/local" + route)
+        with patch("betayaki.server.shutil.which", return_value=None):
+            self.assertEqual(self.request(f"/thumb/{self.still}")[1]["Location"], "/local" + route)
 
     def test_thumbnail_cache(self):
         source = Path(self.config.roots[0].path) / "clip.mp4"
@@ -123,6 +134,105 @@ class ServerTest(unittest.TestCase):
                 status, headers, body = self.request(route)
                 self.assertEqual((status, headers["Content-Type"], body), (200, "image/jpeg", b"frame"))
             extract.assert_called_once()
+
+    def test_still_thumbnail_and_etags(self):
+        def frame(args, **kwargs):
+            self.assertNotIn("-ss", args)
+            self.assertIn("scale=512:512:force_original_aspect_ratio=decrease", args)
+            Path(args[-1]).write_bytes(b"jpeg")
+        for route in ("/api/meta", "/", "/static/app.js"):
+            self.assertEqual(self.request(route)[1]["Cache-Control"], "no-cache")
+        with patch("betayaki.server.shutil.which", return_value="ffmpeg"), patch(
+                "betayaki.server.subprocess.run", side_effect=frame) as extract:
+            for kind in ("thumb", "media"):
+                route = f"/{kind}/{self.still}"
+                status, headers, body = self.request(route)
+                self.assertEqual(status, 200)
+                self.assertEqual(headers["Cache-Control"], "private, max-age=86400")
+                if kind == "thumb":
+                    self.assertEqual(body, b"jpeg")
+                etag = headers["ETag"]
+                for method in ("GET", "HEAD"):
+                    status, headers, body = self.request(route, method, headers={"If-None-Match": etag})
+                    self.assertEqual((status, headers["ETag"], body), (304, etag, b""))
+                source = Path(self.config.roots[0].path) / "sample.png"
+                changed = source.stat().st_mtime_ns + 2_000_000_000
+                os.utime(source, ns=(changed, changed))
+                status, headers, _ = self.request(route, headers={"If-None-Match": etag})
+                self.assertEqual(status, 200)
+                self.assertNotEqual(headers["ETag"], etag)
+            self.assertEqual(extract.call_count, 2)
+
+    def test_thumbnail_workers_are_bounded(self):
+        from betayaki.server import _thumbnail
+
+        source = Path(self.config.roots[0].path) / "sample.png"
+        saturated = threading.Event()
+        release = threading.Event()
+        lock = threading.Lock()
+        active = peak = 0
+
+        def frame(args, **kwargs):
+            nonlocal active, peak
+            with lock:
+                active += 1
+                peak = max(peak, active)
+                if active == 4:
+                    saturated.set()
+            try:
+                self.assertTrue(release.wait(5))
+                Path(args[-1]).write_bytes(b"jpeg")
+            finally:
+                with lock:
+                    active -= 1
+
+        with patch("betayaki.server.shutil.which", return_value="ffmpeg"), patch(
+                "betayaki.server.subprocess.run", side_effect=frame), ThreadPoolExecutor(8) as pool:
+            tasks = [pool.submit(_thumbnail, self.config, {"id": n, "kind": "still", "duration_s": None}, source)
+                     for n in range(8)]
+            try:
+                self.assertTrue(saturated.wait(5))
+            finally:
+                release.set()
+            for task in tasks:
+                self.assertEqual(task.result().read_bytes(), b"jpeg")
+        self.assertEqual(peak, 4)
+
+    def test_manage_reasons(self):
+        headers = {"Content-Type": "application/json"}
+        path = "/api/reasons"
+        reason = {"label": "Lighting", "key": "L", "level": "still"}
+        foreign = {**headers, "Origin": "https://example.invalid"}
+        for data in ({}, {**reason, "level": "bad"}, {**reason, "label": " "},
+                     {**reason, "key": "u"}, {**reason, "key": "12"}, {**reason, "code": "caller"}):
+            self.assertEqual(self.request(path, "POST", data, headers)[0], 400)
+        self.assertEqual(self.request(path, "POST", reason, foreign)[0], 403)
+        self.assertEqual(self.request(path, "POST", reason)[0], 415)
+        status, _, body = self.request(path, "POST", reason, headers)
+        self.assertEqual(status, 201)
+        created = json.loads(body)
+        self.assertEqual(created["key"], "l")
+        code = created["code"]
+        row = path + "/" + code
+        for data in ({**reason, "label": "Noise"}, {**reason, "key": "n"}):
+            self.assertEqual(self.request(path, "POST", data, headers)[0], 409)
+        self.assertEqual(self.request(path, "POST", {**reason, "level": "clip"}, headers)[0], 201)
+        verdict = {"passed": False, "reasons": [{"code": code}]}
+        route = f"/api/assets/{self.still}/verdict"
+        self.assertEqual(self.request(route, "POST", verdict, headers)[0], 201)
+        self.assertEqual(self.request(row, "PATCH", {"active": False}, foreign)[0], 403)
+        self.assertEqual(self.request(row, "PATCH", {"active": False})[0], 415)
+        self.assertEqual(self.request(row, "PATCH", {"level": "clip"}, headers)[0], 400)
+        self.assertEqual(self.request(row, "PATCH", {"active": "no"}, headers)[0], 400)
+        self.assertEqual(self.request(row, "PATCH", {"key": "a"}, headers)[0], 409)
+        self.assertEqual(self.request(row, "PATCH", {"label": "Brightness", "active": False}, headers)[0], 200)
+        self.assertEqual(self.request(route, "POST", verdict, headers)[0], 400)
+        historical = self.data(f"/api/assets/{self.still}")["verdicts"][0]["reasons"][0]
+        self.assertEqual(historical["label"], "Brightness")
+        self.assertFalse(next(r["active"] for r in self.data(path) if r["code"] == code))
+        self.assertNotIn(code, [r["code"] for r in self.data("/api/meta")["reasons"]["still"]])
+        self.assertEqual(self.request(row, "PATCH", {"active": True}, headers)[0], 200)
+        self.assertEqual(self.request(route, "POST", verdict, headers)[0], 201)
 
     def test_route_boundaries(self):
         with closing(db.connect(self.config.ledger_path)) as conn:
