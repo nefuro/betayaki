@@ -29,12 +29,16 @@ def _walk(nodes, *links, branch=None):
         yield name, inputs
         if branch and branch in inputs:
             queue.append(inputs[branch])
+        elif branch in ("positive", "negative"):
+            conditioning = [value for key, value in inputs.items()
+                            if key == "conditioning" or key.startswith("conditioning_")]
+            queue.extend(conditioning or inputs.values())
         else:
             queue.extend(inputs.values())
 
 
-def _text(nodes, link):
-    for name, inputs in _walk(nodes, link):
+def _text(nodes, link, branch):
+    for name, inputs in _walk(nodes, link, branch=branch):
         for key in ("text", "text_g", "text_l"):
             value = inputs.get(key)
             if isinstance(value, str) and value:
@@ -51,10 +55,12 @@ def _text(nodes, link):
 
 def _tags(prompt):
     tags = []
-    for token in re.split(r"[,\n]|\bBREAK\b", re.sub(r"<[^>]*>", "", prompt or "")):
+    text = re.sub(r"<[^>]*>", "", prompt or "")
+    text = re.sub(r":\s*[-+]?(?:\d+(?:\.\d*)?|\.\d+)[ \t]*(?=[])},\n]|$)", "", text)
+    # Match escape pairs first so escaped delimiters survive verbatim.
+    text = re.sub(r"\\.|[][(){}]", lambda m: m[0] if m[0].startswith("\\") else "", text)
+    for token in re.split(r"[,\n]|\bBREAK\b", text):
         tag = " ".join(token.split())
-        while len(tag) >= 2 and (tag[0], tag[-1]) in (("(", ")"), ("[", "]")):
-            tag = re.sub(r":\s*[-+]?(?:\d+(?:\.\d*)?|\.\d+)$", "", tag[1:-1]).strip()
         if tag and tag not in tags:
             tags.append(tag)
     return tags
@@ -104,8 +110,8 @@ def read(file: Path, ctx: Context) -> Record | None:
     rec.cfg = _scalar(settings, "cfg", (int, float))
     rec.scheduler = _scalar(settings, "scheduler", str)
     rec.sampler = _scalar(settings, "sampler_name", str)
-    rec.prompt = _text(nodes, settings.get("positive", settings.get("conditioning")))
-    rec.negative = _text(nodes, settings.get("negative"))
+    rec.prompt = _text(nodes, settings.get("positive", settings.get("conditioning")), "positive")
+    rec.negative = _text(nodes, settings.get("negative"), "negative")
     for _, source in _walk(nodes, settings.get("model"), branch="model"):
         if isinstance(source.get("lora_name"), str):
             rec.loras.append({"name": source["lora_name"], "weight": _scalar(source, "strength_model", (int, float))})

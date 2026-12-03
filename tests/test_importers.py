@@ -11,9 +11,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from betayaki import db
-from betayaki.config import Root
+from betayaki.config import Root, load
 from betayaki.importers import comfyui_png
-from betayaki.importers.base import Record, condition_key, scan
+from betayaki.importers.base import Record, Report, condition_key, scan
 from betayaki.importers.png import read_png
 
 
@@ -104,6 +104,21 @@ class ImportTests(unittest.TestCase):
         self.assertEqual((rec.record_status, rec.seed, rec.cfg, rec.steps, rec.sampler, rec.size),
                          ("full", 2**64-1, 3, 5, "sample", "12x8"))
 
+    def test_shared_conditioning_node(self):
+        data = graph()
+        data["pass"] = node("Transfer", unrelated=["neg", 0], conditioning_to=["pos", 0])
+        data["shared"] = node("ControlNetApplyAdvanced", negative=["neg", 0], positive=["pass", 0])
+        data["sample"]["inputs"].update(positive=["shared", 0], negative=["shared", 1])
+        rec = self.write_graph(data)
+        self.assertEqual(rec.prompt, data["pos"]["inputs"]["text"])
+        self.assertEqual(rec.negative, data["neg"]["inputs"]["text"])
+
+    def test_grouped_tags(self):
+        data = graph()
+        data["pos"]["inputs"]["text"] = r"({[tag a], (tag b:0.8)}:1.2), name \(series\)"
+        rec = self.write_graph(data)
+        self.assertEqual([tag for tag, neg in rec.tags if not neg], ["tag a", "tag b", r"name \(series\)"])
+
     def test_unknown_graph(self):
         data = graph()
         data["sample"]["inputs"] = {"noise_seed": [], "steps": {}, "model": ["absent", 0]}
@@ -116,6 +131,13 @@ class ImportTests(unittest.TestCase):
         b.prompt = "b"
         self.assertNotEqual(condition_key(a), condition_key(b))
 
+    def test_equivalent_numbers(self):
+        a = Record(prompt="p", cfg=7, steps=12.0, loras=[{"name": "a", "weight": 1}])
+        b = Record(prompt="p", cfg=7.0, steps=12, loras=[{"name": "a", "weight": 1.0}])
+        self.assertEqual(condition_key(a), condition_key(b))
+        b.loras[0]["weight"] = 1.25
+        self.assertNotEqual(condition_key(a), condition_key(b))
+
     def test_incremental(self):
         data = graph()
         self.write_graph(data)
@@ -125,7 +147,7 @@ class ImportTests(unittest.TestCase):
         asset = self.conn.execute("SELECT id FROM asset").fetchone()[0]
         verdict = db.add_verdict(self.conn, asset, True)
         before = list(self.conn.iterdump())
-        self.assertEqual(scan(self.conn, self.config).unchanged, 1)
+        self.assertEqual(scan(self.conn, self.config).unchanged, 2)
         self.assertEqual(before, list(self.conn.iterdump()))
         self.assertEqual(scan(self.conn, self.config, full=True).imported, 1)
         self.assertEqual(db.latest_verdicts(self.conn)[asset]["id"], verdict)
@@ -181,3 +203,52 @@ class ImportTests(unittest.TestCase):
         self.assertEqual((report.imported, report.failed, report.missing, report.unresolved), (1, 0, 1, []))
         row = self.conn.execute("SELECT a.relpath FROM segment s JOIN asset a ON a.id=s.clip_id").fetchone()
         self.assertEqual(row[0], "clip.mp4")
+
+    def test_target_and_scan_history(self):
+        config = self.root.parent / "config.toml"
+        config.write_text("[[roots]]\nname='media'\nsubject='fixed'\npath=" + json.dumps(str(self.root)),
+                          encoding="utf8")
+        settings = load(config)
+        folder = self.root / "subfolder"
+        folder.mkdir()
+        target = folder / "output.mp4"
+        target.write_bytes(b"media")
+        source = self.root / "record.json"
+        source.touch()
+        outside = self.root / "outside.json"
+        outside.touch()
+        calls = []
+
+        def read(file, ctx):
+            calls.append(file)
+            return Record(target=target if file == source else self.root.parent / "outside.mp4")
+
+        module = SimpleNamespace(NAME="records", claims=lambda p: p.suffix == ".json", read=read)
+        report = scan(self.conn, settings, importers=[module])
+        self.assertEqual((report.imported, report.failed, len(report.unresolved)), (1, 0, 1))
+        rows = self.conn.execute("SELECT relpath, subject, file_size, file_mtime FROM asset")
+        self.assertEqual([tuple(r) for r in rows], [("subfolder/output.mp4", "fixed", 5, target.stat().st_mtime)])
+        rows = self.conn.execute("SELECT relpath, importer, outcome, file_size FROM scan_file ORDER BY relpath")
+        self.assertEqual([tuple(r) for r in rows], [("outside.json", "records", "unresolved", 0),
+                                                    ("record.json", "records", "imported", 0)])
+        self.assertEqual(scan(self.conn, settings, importers=[module]).unchanged, 2)
+        self.assertEqual(len(calls), 2)
+        source.write_bytes(b"changed")
+        self.assertEqual(scan(self.conn, settings, importers=[module]).imported, 1)
+        self.assertEqual(calls[-1], source)
+
+    def test_report_limits_each_list(self):
+        report = Report(reasons=["failure"] * 21, unresolved=["link"] * 24, warnings=["warn"] * 20)
+        self.assertEqual(str(report).splitlines()[6:], ["failure"] * 20 + ["… and 1 more"]
+                         + ["link"] * 20 + ["… and 4 more"] + ["warn"] * 20)
+
+    def test_failed_full_read_is_retried(self):
+        self.file.touch()
+        records = iter([Record(prompt="first"), Record(tags=[("duplicate", False)] * 2),
+                        Record(prompt="updated")])
+        module = SimpleNamespace(NAME="sample", claims=lambda p: True, read=lambda f, ctx: next(records))
+        self.assertEqual(scan(self.conn, self.config, importers=[module]).imported, 1)
+        self.assertEqual(scan(self.conn, self.config, full=True, importers=[module]).failed, 1)
+        self.assertEqual(self.conn.execute("SELECT prompt FROM recipe").fetchone()[0], "first")
+        self.assertEqual(scan(self.conn, self.config, importers=[module]).imported, 1)
+        self.assertEqual(self.conn.execute("SELECT prompt FROM recipe").fetchone()[0], "updated")

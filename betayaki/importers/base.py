@@ -42,6 +42,7 @@ class Record:
     fps: float | None = None
     record_status: str = "unknown"
     extra_assets: dict[Path | str, "Record"] = field(default_factory=dict)
+    target: Path | str | None = None
 
 
 @dataclass
@@ -62,10 +63,15 @@ def condition_key(record: Record) -> str | None:
     def normalized(value):
         return " ".join((value or "").split())
 
+    def number(value):
+        return int(value) if isinstance(value, float) and value.is_integer() else value
+
     settings = {k: getattr(record, k) for k in
-                ("model", "steps", "cfg", "sampler", "scheduler", "size")}
-    settings.update(prompt=normalized(record.prompt), negative=normalized(record.negative),
-                    loras=sorted(record.loras, key=lambda x: x["name"]))
+                ("model", "sampler", "scheduler", "size")}
+    loras = [{"name": item["name"], "weight": number(item.get("weight"))}
+             for item in sorted(record.loras, key=lambda x: x["name"])]
+    settings.update(steps=number(record.steps), cfg=number(record.cfg), loras=loras,
+                    prompt=normalized(record.prompt), negative=normalized(record.negative))
     segments = []
     if record.kind != "still":
         for seg in sorted(record.segments, key=lambda s: s["idx"]):
@@ -110,14 +116,20 @@ class Report:
     def __str__(self):
         counts = [f"{k}: {getattr(self, k)}" for k in
                   ("imported", "unchanged", "skipped", "failed", "missing")]
-        return "\n".join([*counts, f"unresolved: {len(self.unresolved)}",
-                          *self.reasons, *self.unresolved, *self.warnings])
+        counts.append(f"unresolved: {len(self.unresolved)}")
+        for details in (self.reasons, self.unresolved, self.warnings):
+            lines = [line for message in details for line in message.splitlines()]
+            counts.extend(lines[:20])
+            if len(lines) > 20:
+                counts.append(f"… and {len(lines) - 20} more")
+        return "\n".join(counts)
 
 
 def _store(conn, root, rel, rec, source, stat, refs):
     template = db.get_or_create_template(conn, rec.template) if rec.template else None
+    subject = root.subject if root.subject is not None else paths.subject_of(rel, root.subject_depth)
     asset = db.upsert_asset(conn, root.name, rel, kind=rec.kind, origin=rec.origin,
-                            subject=paths.subject_of(rel, root.subject_depth), source=source,
+                            subject=subject, source=source,
                             template_id=template, condition_key=condition_key(rec),
                             width=rec.width, height=rec.height, fps=rec.fps, duration_s=rec.duration_s,
                             record_status=rec.record_status, file_size=stat.st_size if stat else None,
@@ -171,23 +183,30 @@ def _files(root, report):
                 report.warnings.append(f"{root.name}/{name}: {exc}")
 
 
-def _write_records(conn, ctx, rel, record, source, stat, roots, report):
-    pending = {}
-    unresolved = []
-    with db._atomic(conn):
-        _store(conn, ctx.root, rel, record, source, stat, pending)
-        for absolute, extra in record.extra_assets.items():
-            key = paths.resolve(absolute, ctx.config.roots)
-            if key is None:
-                unresolved.append(f"{rel}: {absolute}")
-                continue
-            target = roots[key[0]]
-            file = paths.to_file(target, key[1])
-            inside = file.resolve().is_relative_to(Path(target.path).resolve())
-            info = file.stat() if inside and file.is_file() else None
-            _store(conn, target, key[1], extra, source, info, pending)
-    report.unresolved.extend(unresolved)
-    return pending
+def _write_records(conn, ctx, rel, record, source, stat, roots, pending, unresolved):
+    outcome = "imported"
+    for absolute, rec in [(record.target, record), *record.extra_assets.items()]:
+        if absolute is None:
+            _store(conn, ctx.root, rel, rec, source, stat, pending)
+            continue
+        key = paths.resolve(absolute, ctx.config.roots)
+        if key is None:
+            unresolved.append(f"{rel}: {absolute}")
+            if rec is record:
+                outcome = "unresolved"
+            continue
+        target = roots[key[0]]
+        file = paths.to_file(target, key[1])
+        inside = file.resolve().is_relative_to(Path(target.path).resolve())
+        info = file.stat() if inside and file.is_file() else None
+        _store(conn, target, key[1], rec, source, info, pending)
+    return outcome
+
+
+def _remember(conn, root, rel, stat, importer, outcome):
+    conn.execute("INSERT OR REPLACE INTO scan_file "
+                 "(root, relpath, file_size, file_mtime, importer, outcome) VALUES (?,?,?,?,?,?)",
+                 (root, rel, stat.st_size, stat.st_mtime, importer, outcome))
 
 
 def _link(conn, roots, refs, report):
@@ -203,6 +222,38 @@ def _link(conn, roots, refs, report):
                 else:
                     conn.execute("UPDATE segment SET clip_id=? WHERE asset_id=? AND idx=?",
                                  (target[0], asset, idx))
+
+
+def _import_file(conn, file, rel, ctx, modules, roots, refs, report, stat):
+    importer = None
+    record = None
+    pending = {}
+    unresolved = []
+    outcome = "declined"
+    try:
+        for module in modules:
+            if module.claims(PurePosixPath(rel)):
+                importer = module.NAME
+                record = module.read(file, ctx)
+                if record is not None:
+                    break
+        if importer is not None:
+            with db._atomic(conn):
+                if record is not None:
+                    outcome = _write_records(conn, ctx, rel, record, importer, stat, roots,
+                                             pending, unresolved)
+                _remember(conn, ctx.root.name, rel, stat, importer, outcome)
+    except Exception:
+        if importer is not None:
+            with db._atomic(conn):
+                _remember(conn, ctx.root.name, rel, stat, importer, "failed")
+        raise
+    refs.update(pending)
+    report.unresolved.extend(unresolved)
+    if outcome == "imported":
+        report.imported += 1
+    else:
+        report.skipped += 1
 
 
 def scan(conn, config, *, root_name=None, full=False, importers=None) -> Report:
@@ -221,21 +272,14 @@ def scan(conn, config, *, root_name=None, full=False, importers=None) -> Report:
             try:
                 stat = file.stat()
                 if not full and conn.execute(
-                    "SELECT 1 FROM asset WHERE root=? AND relpath=? AND file_size=? AND file_mtime=?",
+                    "SELECT 1 FROM scan_file WHERE root=? AND relpath=? AND file_size=? AND file_mtime=? "
+                    "AND outcome <> 'failed'",
                     (name, rel, stat.st_size, stat.st_mtime)
                 ).fetchone():
                     report.unchanged += 1
                     continue
                 ctx = Context(config, root, lambda msg: report.warnings.append(f"{rel}: {msg}"))
-                for module in modules:
-                    if module.claims(PurePosixPath(rel)):
-                        record = module.read(file, ctx)
-                        if record is not None:
-                            refs.update(_write_records(conn, ctx, rel, record, module.NAME, stat, roots, report))
-                            report.imported += 1
-                            break
-                else:
-                    report.skipped += 1
+                _import_file(conn, file, rel, ctx, modules, roots, refs, report, stat)
             except Exception as exc:
                 report.failed += 1
                 report.reasons.append(f"{name}/{rel}: {exc}")

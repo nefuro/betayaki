@@ -33,7 +33,7 @@ class LedgerTests(unittest.TestCase):
                 self.assertEqual(tuple(conn.execute("SELECT label, active FROM reason " + where).fetchone()),
                                  ("custom", 0))
                 self.assertEqual(conn.execute("SELECT count(*) FROM reason").fetchone()[0], 17)
-                self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 2)
+                self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 3)
 
     def test_file_connection(self):
         with TemporaryDirectory() as folder:
@@ -41,6 +41,7 @@ class LedgerTests(unittest.TestCase):
             try:
                 self.assertEqual(conn.execute("PRAGMA foreign_keys").fetchone()[0], 1)
                 self.assertEqual(conn.execute("PRAGMA journal_mode").fetchone()[0], "wal")
+                self.assertEqual(conn.execute("PRAGMA synchronous").fetchone()[0], 1)
             finally:
                 conn.close()
 

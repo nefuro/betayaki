@@ -45,6 +45,7 @@ class ConfigTests(unittest.TestCase):
             ("[[roots]]\nname=' '\npath='/outputs'", "root names"),
             ("[[roots]]\nname='a'\npath='/outputs'\n" * 2, "unique"),
             ("[[roots]]\nname='a'\npath='/outputs'\naliases=1", "aliases"),
+            ("[[roots]]\nname='a'\npath='/outputs'\nsubject=1", "subject"),
         ]:
             with self.subTest(data=data), self.assertRaisesRegex(ValueError, message):
                 path.write_text(data, encoding="utf-8")
@@ -56,7 +57,7 @@ class ConfigTests(unittest.TestCase):
         for _ in range(2):
             result = subprocess.run([sys.executable, "-m", "betayaki", "init", "--config", str(path)],
                                     check=True, capture_output=True, text=True)
-            self.assertEqual(result.stdout.strip(), "2")
+            self.assertEqual(result.stdout.strip(), "3")
         self.assertTrue((self.folder / "data" / "ledger.sqlite").is_file())
 
 
