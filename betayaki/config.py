@@ -20,6 +20,7 @@ class Server:
     host: str
     port: int
     base_path: str
+    allowed_hosts: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -94,7 +95,8 @@ def load(path: str | Path | None = None) -> Config:
         raise ValueError("min_samples must be positive")
     return Config(
         locale, samples, _strings(data, "facets", ["motion", "camera", "pose", "expression", "audio"]),
-        Server(_get(server, "host", "127.0.0.1"), port, _get(server, "base_path", "")),
+        Server(_get(server, "host", "127.0.0.1"), port, _get(server, "base_path", ""),
+               _strings(server, "allowed_hosts", [])),
         tuple(roots), path.parent / _get(data, "ledger_path", "betayaki.sqlite"),
         path.parent / _get(data, "thumbs_path", "thumbs"),
         path.parent / _get(data, "importers_path", "importers"),

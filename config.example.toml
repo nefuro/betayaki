@@ -20,6 +20,8 @@ host = "127.0.0.1"
 port = 8095
 # Set when serving below a path behind a reverse proxy, for example "/betayaki".
 base_path = ""
+# Additional host names accepted through a reverse proxy or VPN, without ports.
+allowed_hosts = []
 
 # A root is a folder of generated files. Results are identified by the root's
 # name and their path below it, so the ledger keeps working if the folder moves

@@ -1,3 +1,5 @@
+import {longVideo, videoLinks} from '../long-video.js';
+import {segmentName} from '../timeline.js';
 import {api, metadata} from '../api.js';
 import {t} from '../i18n.js';
 import {canUndo, judge, undo} from '../judgments.js';
@@ -13,10 +15,12 @@ function settings(recipe, item) {
   for (const key of ['model', 'steps', 'cfg', 'sampler', 'scheduler', 'seed', 'size']) {
     const value = recipe[key];
     if (value != null) row(key, value, typeof value === 'number' ? number(value) : value);
+    else if (item.kind === 'longform') list.append(el('dt', t(key)), el('dd', t('unknown')));
   }
   for (const lora of recipe.loras || []) {
     row('lora', lora.name, [lora.name, lora.weight == null ? null : number(lora.weight)].filter(v => v != null).join(' · '));
   }
+  if (item.kind === 'longform' && recipe.loras == null) list.append(el('dt', t('lora')), el('dd', t('unknown')));
   list.append(el('dt', t('status')), el('dd', t(item.record_status)));
   return list;
 }
@@ -70,6 +74,8 @@ function preload(next, signal) {
 }
 
 export async function render(container, params, signal) {
+  const requestedSegment = params.get('segment');
+  params.delete('segment');
   const browse = filters(params);
   const query = new URLSearchParams(browse);
   const queue = params.get('queue') === '1' || !params.has('id');
@@ -105,9 +111,17 @@ export async function render(container, params, signal) {
   const stage = el('div', null, 'stage');
   const media = el(item.kind === 'still' ? 'img' : 'video');
   if (item.kind === 'still') media.alt = item.relpath;
-  else { media.controls = true; media.loop = true; media.muted = true; }
+  else {
+    media.controls = true;
+    media.loop = media.muted = item.kind === 'clip';
+    signal.addEventListener('abort', () => media.pause(), {once: true});
+  }
   media.src = item.media_url;
   stage.append(media);
+  const long = item.kind === 'longform' ? longVideo(item, meta, media, stage, signal) : null;
+  if (long && requestedSegment != null) {
+    media.addEventListener('loadedmetadata', () => long.seekSegment(Number(requestedSegment)), {once: true, signal});
+  }
   const panel = el('article', null, 'panel');
   const nav = el('nav', null, 'queue-nav');
   const go = id => { if (id) location.hash = reviewLink(params, id); };
@@ -124,7 +138,7 @@ export async function render(container, params, signal) {
   note.placeholder = t('note');
   note.setAttribute('aria-label', t('note'));
   let passed;
-  const selected = new Set();
+  const selected = new Map();
   const reasonButtons = new Map();
   function choose(value) {
     passed = value;
@@ -136,9 +150,8 @@ export async function render(container, params, signal) {
   }
   function save() {
     if (passed == null) return;
-    const segment = item.kind === 'longform' && item.segments.find(s =>
-      s.start_s != null && s.end_s != null && s.start_s <= media.currentTime && media.currentTime < s.end_s);
-    const data = {passed, note: note.value, reasons: [...selected].map(code => ({code, segment_idx: segment ? segment.idx : null}))};
+    const reasons = Array.from(selected, ([code, segment_idx]) => ({code, segment_idx}));
+    const data = {passed, note: note.value, reasons};
     judge(item.id, params, data, () => {
       if (signal.aborted) return;
       if (item.next) go(item.next);
@@ -152,9 +165,13 @@ export async function render(container, params, signal) {
   for (const reason of meta.reasons[item.kind]) {
     const chip = button(reason.label, () => {
       if (selected.has(reason.code)) selected.delete(reason.code);
-      else selected.add(reason.code);
+      else selected.set(reason.code, long?.index() ?? null);
+      attachment.textContent = selected.has(reason.code) && long ?
+        ' · ' + (selected.get(reason.code) == null ? t('segmentUnknown') : segmentName(selected.get(reason.code))) : '';
       chip.setAttribute('aria-pressed', String(selected.has(reason.code)));
     }, reason.key.toUpperCase());
+    const attachment = el('span');
+    chip.append(attachment);
     chip.setAttribute('aria-pressed', 'false');
     reasonButtons.set(reason.key, chip);
     reasons.append(chip);
@@ -170,16 +187,21 @@ export async function render(container, params, signal) {
   actions.append(confirm, reverse, link(t('editReasons'), hash('reasons', editParams)));
   panel.append(controls, reasons, note, actions, el('h2', t('settings')), settings(recipe, item));
   for (const key of ['prompt', 'negative']) {
-    if (recipe[key]) panel.append(prompt(t(key), recipe[key], item.tags.filter(tag => Boolean(tag.negative) === (key === 'negative'))));
+    const title = long && key === 'prompt' ? t('sharedPrompt') : t(key);
+    if (long && !recipe[key]) panel.append(el('h3', title), el('p', t('unknown')));
+    if (recipe[key]) panel.append(prompt(title, recipe[key], item.tags.filter(tag => Boolean(tag.negative) === (key === 'negative'))));
+    if (long && key === 'prompt') panel.append(long.info);
   }
-  const sources = [item.parent, ...item.segments.map(s => s.clip)].filter(Boolean);
+  const sources = long ? [item.parent].filter(Boolean) : [item.parent, ...item.segments.map(s => s.clip)].filter(Boolean);
   strip(panel, t('source'), sources);
-  strip(panel, t('children'), [...item.children, ...item.longforms]);
+  strip(panel, t('children'), item.children);
+  videoLinks(panel, item);
   panel.append(el('h3', t('history')));
   if (!item.verdicts.length) panel.append(el('p', t('pending')));
   for (const v of item.verdicts) {
     const row = el('p');
-    row.append(badge(v), ' ', [v.created_at, ...v.reasons.map(r => r.label), v.note].filter(Boolean).join(' · '));
+    const labels = v.reasons.map(r => r.segment_idx == null ? r.label : r.label + ' · ' + segmentName(r.segment_idx));
+    row.append(badge(v), ' ', [v.created_at, ...labels, v.note].filter(Boolean).join(' · '));
     panel.append(row);
   }
   const raw = el('details');
@@ -187,7 +209,10 @@ export async function render(container, params, signal) {
   panel.append(raw);
   container.append(stage, panel);
   shortcuts(signal, key => {
-    if (key === '1') choose(true);
+    if (long && key === ' ') long.toggle();
+    else if (long && key === ',') long.step(-1);
+    else if (long && key === '.') long.step(1);
+    else if (key === '1') choose(true);
     else if (key === '2') choose(false);
     else if (key === 'Enter' && passed != null) save();
     else if (key === 'ArrowLeft') go(item.previous);

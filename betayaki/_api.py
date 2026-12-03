@@ -96,6 +96,12 @@ class Assets:
         item["children"] = self.select("a.parent_id=?", (aid,), limit=-1)
         item["longforms"] = self.select("a.kind='longform' AND a.id IN "
                                         "(SELECT asset_id FROM segment WHERE clip_id=?)", (aid,), limit=-1)
+        for video in item["longforms"]:
+            video["segment_indices"] = [row[0] for row in self.conn.execute(
+                "SELECT idx FROM segment WHERE asset_id=? AND clip_id=? ORDER BY idx", (video["id"], aid))]
+        if item["kind"] == "longform" and item["parent_id"] is not None:
+            item["siblings"] = self.select("a.kind='longform' AND a.parent_id=? AND a.id<>?",
+                                           (item["parent_id"], aid), limit=-1)
         item["verdicts"] = self.rows("SELECT * FROM verdict WHERE asset_id=? "
                                      "ORDER BY created_at DESC,id DESC", aid)
         for v in item["verdicts"]:

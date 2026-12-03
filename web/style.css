@@ -98,3 +98,26 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
   #sections { height: var(--bar); }
   #counts { flex-wrap: wrap; margin: 0; padding-block: var(--xs); }
 }
+
+.timeline-stage { grid-template-rows: minmax(0, 1fr) auto auto; gap: var(--sm); padding-bottom: var(--sm); }
+.timeline-stage > .row { height: auto; justify-content: center; }
+.timeline, .stage > .timeline { position: relative; width: 100%; height: var(--xl); background: var(--surface); }
+.time-block { position: absolute; inset-inline-start: var(--start); width: var(--length); height: 100%; border-radius: var(--small-radius); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--label); }
+.time-block[aria-current=true] { outline: var(--gap) solid var(--accent); outline-offset: calc(-1 * var(--gap)); }
+.time-block:focus-visible { z-index: 1; }
+.time-block.approximate { border-style: dashed; }
+.time-block.approximate::before { content: '≈ '; }
+.time-block.has-reason::after { content: ''; position: absolute; inset: auto auto 0 var(--xs); width: var(--mark); height: var(--sm); background: var(--fail); }
+.compare { padding-block: var(--sm) var(--xl); }
+.compare-players { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sm); }
+.compare-players h2 { flex: 1; overflow-wrap: anywhere; }
+.compare-players video { display: block; width: 100%; height: min(48dvh, 30vw); object-fit: contain; background: var(--surface); }
+.transport { display: flex; align-items: center; gap: var(--sm); padding: var(--sm) 0; }
+.transport input[type=range] { flex: 1; }
+.compare > .timeline + .timeline { margin-top: var(--xs); }
+.compare > .row { margin-block: var(--sm); }
+.compare table, .panel table { border-collapse: collapse; width: 100%; }
+.compare th, .compare td, .panel th, .panel td { border-bottom: 1px solid var(--line); text-align: start; padding: var(--xs) var(--sm); overflow-wrap: anywhere; }
+.diff-table { table-layout: fixed; }
+.diff-table th:first-child { width: 26%; }
+.diff-table .different { background: var(--surface); }

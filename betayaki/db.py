@@ -148,7 +148,23 @@ def _rescan_image_metadata(conn, locale):
                  "OR lower(relpath) LIKE '%.betayaki.json'")
 
 
-_MIGRATIONS = (_initial_schema, _file_size, _scan_files, _rescan_image_metadata)
+def _comparison_ids(conn, locale):
+    # An old Undo link must never identify a decision created after its target was removed.
+    conn.execute("""
+        CREATE TABLE comparison_new (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, a_id INTEGER NOT NULL REFERENCES asset,
+            b_id INTEGER NOT NULL REFERENCES asset, changed TEXT,
+            winner TEXT NOT NULL CHECK (winner IN ('a','b','draw')), note TEXT,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, CHECK (a_id <> b_id)
+        )
+    """)
+    columns = "id,a_id,b_id,changed,winner,note,created_at"
+    conn.execute(f"INSERT INTO comparison_new({columns}) SELECT {columns} FROM comparison")
+    conn.execute("DROP TABLE comparison")
+    conn.execute("ALTER TABLE comparison_new RENAME TO comparison")
+
+
+_MIGRATIONS = (_initial_schema, _file_size, _scan_files, _rescan_image_metadata, _comparison_ids)
 
 
 def init(conn, locale):
@@ -284,3 +300,45 @@ def get_or_create_template(conn, name, segments=None) -> int:
         conn.execute("INSERT INTO template(name,segments) VALUES (?,?) ON CONFLICT(name) DO NOTHING",
                      (name, None if segments is None else json.dumps(segments)))
         return conn.execute("SELECT id FROM template WHERE name=?", (name,)).fetchone()[0]
+
+
+def add_comparison(conn, a_id, b_id, changed, winner, note=None) -> int:
+    if type(a_id) is not int or type(b_id) is not int or a_id == b_id:
+        raise ValueError("Expected two different video IDs")
+    if winner not in ("a", "b", "draw") or not isinstance(changed, str):
+        raise ValueError("Invalid comparison")
+    if note is not None and not isinstance(note, str):
+        raise ValueError("Invalid note")
+    with _atomic(conn):
+        row = conn.execute(
+            "INSERT INTO comparison(a_id,b_id,changed,winner,note) SELECT ?,?,?,?,? "
+            "WHERE 2=(SELECT count(*) FROM asset WHERE id IN (?,?) AND kind IN ('clip','longform')) "
+            "RETURNING id", (a_id, b_id, changed, winner, note, a_id, b_id),
+        ).fetchone()
+        if not row:
+            raise ValueError("Expected two videos")
+        return row[0]
+
+
+def list_comparisons(conn, asset_id=None):
+    """List the asset's history or the 50 most recent decisions across the ledger."""
+    where = "" if asset_id is None else "WHERE ? IN (c.a_id,c.b_id)"
+    limit = "LIMIT 50" if asset_id is None else ""
+    return [dict(row) for row in conn.execute(
+        f"SELECT c.*, a.relpath AS a_path,b.relpath AS b_path FROM comparison c "
+        f"JOIN asset a ON a.id=c.a_id JOIN asset b ON b.id=c.b_id {where} "
+        f"ORDER BY c.created_at DESC,c.id DESC {limit}", () if asset_id is None else (asset_id,))]
+
+
+def undo_comparison(conn, comparison_id):
+    """Remove the latest decision for its pair, including decisions with swapped sides."""
+    with _atomic(conn):
+        row = conn.execute("SELECT a_id,b_id FROM comparison WHERE id=?", (comparison_id,)).fetchone()
+        if row is None:
+            raise KeyError(comparison_id)
+        a_id, b_id = row
+        newest = conn.execute("SELECT id FROM comparison WHERE (a_id=? AND b_id=?) OR (a_id=? AND b_id=?) "
+                              "ORDER BY created_at DESC,id DESC LIMIT 1", (a_id, b_id, b_id, a_id)).fetchone()
+        if newest[0] != comparison_id:
+            raise ValueError("A newer comparison exists")
+        conn.execute("DELETE FROM comparison WHERE id=?", (comparison_id,))

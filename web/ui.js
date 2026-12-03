@@ -36,7 +36,7 @@ export function number(n) {
 
 export function filters(params) {
   const copy = new URLSearchParams(params);
-  for (const key of ['id', 'queue', 'after', 'limit', 'level']) copy.delete(key);
+  for (const key of ['id', 'queue', 'after', 'limit', 'level', 'segment']) copy.delete(key);
   return copy;
 }
 
