@@ -1,0 +1,70 @@
+# Your first contact sheet
+
+[日本語](getting-started.ja.md)
+
+## Get the code
+
+Install Python 3.11 or newer and a Chromium-based browser on Windows, macOS or Linux. Download the repository with **Code → Download ZIP**, extract it, and open a terminal in the folder containing `config.example.toml`. Run the commands below from that folder. If your interpreter is named `python3`, use that command in place of `python`. The application uses only the Python standard library. Optional tools on PATH are `ffprobe` for media dimensions, duration and frame rate, and `ffmpeg` for JPEG previews.
+
+## Point the config at your media
+
+Run this once to copy the example to the default location. It prints the path and leaves any existing config intact.
+
+```sh
+python -c "from pathlib import Path; from betayaki.config import default_path; p = default_path(); p.parent.mkdir(parents=True, exist_ok=True); print(p); p.open('xb').write(Path('config.example.toml').read_bytes())"
+```
+
+| System | Default config |
+|---|---|
+| Windows | `%APPDATA%\betayaki\config.toml` |
+| macOS | `~/Library/Application Support/betayaki/config.toml` |
+| Linux | `$XDG_CONFIG_HOME/betayaki/config.toml`, or `~/.config/betayaki/config.toml` when unset |
+
+Open the copy in a text editor. Set the top-level `locale` to `"en"` or `"ja"` before the first run. Betayaki seeds the review reasons in that language. Replace the example root with your own folder.
+
+```toml
+[[roots]]
+name = "outputs"
+path = "/outputs"
+subject_depth = 1
+aliases = ["C:/outputs"]
+```
+
+- A **root** gives a media folder a stable name. The file `/outputs/project/still.png` becomes `outputs` plus `project/still.png` in the ledger. When you move the folder, keep its name and update its path.
+- A **subject** groups related work. With `subject_depth = 1`, this file belongs to `project`. Set `subject = "series"` in the root to use one subject for every file there.
+- An **alias** recognizes a path recorded elsewhere. Here, a record naming `C:/outputs/project/still.png` points to that same image. Set `path` to the actual folder on the machine running the server.
+
+## Import and open Browse
+
+```sh
+python -m betayaki init
+python -m betayaki import
+python -m betayaki serve
+```
+
+Open the printed URL (default [local contact sheet](http://127.0.0.1:8095/)). The importer reads supported PNG metadata and generation records. Plain images without recognized settings are skipped. Run `import` again after generating more media. Unchanged files are skipped and earlier reviews stay in the ledger. Stop the server with Ctrl+C.
+
+To use another config, add `--config` after the subcommand, for example `python -m betayaki import --config config.toml` for a working copy in the current folder. Lookup order is the explicit path, then `BETAYAKI_CONFIG`, then the OS default.
+
+## Review a queue
+
+Set filters in Browse, then choose **Review** to start with the first matching unreviewed asset. In Browse, focus a cell with Tab, move with the arrows and open it with Enter.
+
+| Review key | Action |
+|---|---|
+| `1` | Pass and advance |
+| `2` | Select Fail and show reasons |
+| Letter on a reason | Toggle it. On long videos the reason records the current segment. |
+| Enter | Confirm the selected verdict and advance |
+| Left / Right | Previous / next asset without judging |
+| `u` | Undo the last verdict and return to its asset |
+| Escape | Leave a text field and resume shortcuts |
+| Space, `,`, `.` | Play or pause a long video, step to the previous or next segment |
+
+## Read the results
+
+In Statistics, Overview shows review activity and frequent failure reasons. Conditions groups results by generation settings. Ingredients compares the pass rates with and without a tag, model or other setting and shows the difference in percentage points. Read the counts alongside each rate. Comparisons summarizes head-to-head verdicts, and Templates groups long videos by segment structure. [Open Statistics and its explanations on the default local server](http://127.0.0.1:8095/#statistics)
+
+## Back up the ledger
+
+Assets, verdicts and comparisons live in one SQLite database, `betayaki.sqlite` beside the config by default. Stop the server and let any import finish so SQLite closes cleanly, then copy the ledger to your backup folder. Save the config and custom importers with it, and back up the original media separately. To restore, stop betayaki, restore the database to the configured `ledger_path`, and check that each root still points to its media.

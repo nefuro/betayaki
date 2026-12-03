@@ -1,6 +1,6 @@
 import {api, metadata, mutate} from '../api.js';
 import {t} from '../i18n.js';
-import {button, el, hash, link, shortcuts, toast} from '../ui.js';
+import {button, el, hash, link, shortcuts, toast, localTime} from '../ui.js';
 import {segmentName, facetKeys} from '../timeline.js';
 import {transport} from '../transport.js';
 
@@ -75,7 +75,7 @@ export async function render(container, params, signal) {
     for (const row of rows) {
       const p = el('p');
       p.append(link(row.a_path + ' / ' + row.b_path, hash('compare', {a: row.a_id, b: row.b_id})),
-        ' · ', [row.created_at, outcome(row), row.changed].filter(Boolean).join(' · '));
+        ' · ', [localTime(row.created_at), outcome(row), row.changed].filter(Boolean).join(' · '));
       container.append(p);
     }
     return;
@@ -108,7 +108,7 @@ export async function render(container, params, signal) {
     history.replaceChildren(el('h2', t('comparisonHistory')));
     if (!pair.length) history.append(el('p', t('noComparisons')));
     for (const row of pair) {
-      const p = el('p', [row.created_at, outcome(row, a.id), row.changed, row.note].filter(Boolean).join(' · '));
+      const p = el('p', [localTime(row.created_at), outcome(row, a.id), row.changed, row.note].filter(Boolean).join(' · '));
       if (row === pair[0]) p.append(' ', button(t('undo'), () => record(null, row.id)));
       history.append(p);
     }

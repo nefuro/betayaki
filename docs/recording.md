@@ -1,0 +1,68 @@
+# Record a generation run
+
+After your generator has closed its output file, call `record.write` with that file's path. The writer creates a UTF-8 JSON record beside it, for example `clip.mp4.betayaki.json`. It returns the path of the record, or `None` if writing failed.
+
+## Make the writer available
+
+If the checkout is on your Python import path, use `from betayaki import record`. To use it independently, copy [record.py](../betayaki/record.py) beside your generation script and use `import record`. The standalone file runs on Python 3.9 or newer and uses only the standard library.
+
+## Record one clip
+
+Run this at the end of a script that has written `outputs/project/clip.mp4`. Replace the example values with the paths, seed and settings from your run.
+
+```python
+from pathlib import Path
+from betayaki import record
+
+output = Path("outputs/project")
+record.write(
+    output / "clip.mp4",
+    kind="clip",
+    segments=[{"idx": 0, "prompt": "camera pans left", "seed": 42}],
+    source_image=output / "source.png",
+    prompt="a paper boat on water",
+    negative="blur",
+    params={"model": "sample", "steps": 12, "cfg": 4.5, "size": "640x360"},
+)
+```
+
+## Record a long video
+
+This example records the stitched result and the two clips used to make it. Segment times are seconds from the start of the final video. Use the same template name for runs that share the segment structure.
+
+```python
+from pathlib import Path
+from betayaki import record
+
+output = Path("outputs/project")
+record.write(
+    output / "final.mp4",
+    kind="longform",
+    source_image=output / "source.png",
+    prompt="a paper boat on water",
+    params={"model": "sample", "steps": 12, "fps": 24},
+    template="pan-and-hold",
+    segments=[
+        {"idx": 0, "start_s": 0, "end_s": 3, "clip": output / "pan.mp4",
+         "prompt": "follow the boat", "facets": {"motion": "drift", "camera": "pan"}, "seed": 42},
+        {"idx": 1, "start_s": 3, "end_s": 5, "clip": output / "hold.mp4",
+         "prompt": "hold on the bow", "facets": {"motion": "drift", "camera": "fixed"}, "seed": 43},
+    ],
+)
+```
+
+## Interpret the result
+
+The required arguments are `final`, `kind` (`still`, `clip` or `longform`), and a nonempty `segments` sequence. A clip has exactly one segment. Each segment needs a unique integer `idx` and a string `prompt`.
+
+All other inputs are optional. Record shared settings with `prompt`, `negative` and `params`. Use `source_image`, `template`, `method`, `preset`, `subject` or generation time in minutes (`gen_min`) when available. The writer normally records the calling script and its hash. Pass `tool` to identify a different script, or `stacklevel=2` when calling through a wrapper. Segment fields can include `start_s`, `end_s`, `clip`, `seed`, `facets` and `extra`.
+
+A single `betayaki warning:` line on stderr names unusable values. If the writer returned a path, usable data was saved and invalid optional fields were replaced with JSON `null`. If it returned `None`, check the required fields and whether the destination directory exists and is writable. A recording failure lets generation continue.
+
+Add the output folder to the configured roots, then run:
+
+```sh
+python -m betayaki import
+```
+
+The importer reads changed records first, maps absolute paths through roots and aliases, and links each asset to its source and clips. If a reference is unresolved, check the root mappings and run `python -m betayaki import --full` to retry unchanged records. [Configure roots and aliases](getting-started.md)

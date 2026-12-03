@@ -51,13 +51,20 @@ class ConfigTests(unittest.TestCase):
                 path.write_text(data, encoding="utf-8")
                 config.load(path)
 
+    def test_no_command_shows_config_lookup(self):
+        result = subprocess.run([sys.executable, "-m", "betayaki"], check=True,
+                                capture_output=True, encoding="utf-8",
+                                env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+        for label in ("init", "import", "serve", "BETAYAKI_CONFIG", str(config.default_path())):
+            self.assertIn(label, result.stdout)
+
     def test_cli(self):
         path = self.folder / "config.toml"
         path.write_text('ledger_path = "data/ledger.sqlite"', encoding="utf-8")
         for _ in range(2):
             result = subprocess.run([sys.executable, "-m", "betayaki", "init", "--config", str(path)],
                                     check=True, capture_output=True, text=True)
-            self.assertEqual(result.stdout.strip(), "5")
+            self.assertEqual(result.stdout.strip(), "6")
         self.assertTrue((self.folder / "data" / "ledger.sqlite").is_file())
 
 

@@ -1,3 +1,5 @@
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 import http.client
 import json
 import os
@@ -6,14 +8,13 @@ import tempfile
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing, redirect_stderr
-from datetime import datetime, timedelta, timezone
+from contextlib import closing, redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
 from betayaki import config, db
-from betayaki.server import create_server
+from betayaki.server import create_server, serve
 
 
 class ServerTest(unittest.TestCase):
@@ -43,6 +44,11 @@ class ServerTest(unittest.TestCase):
             db.replace_segments(conn, self.long, [{"idx": 0, "clip_id": self.clip,
                                                    "facets": {"motion": "slow"}}])
             db.add_verdict(conn, self.still, True)
+        self.start_server_thread()
+
+    def start_server_thread(self):
+        # Join handlers before temporary ledger cleanup, including on Windows.
+        self.server.daemon_threads = False
         thread = threading.Thread(target=self.server.serve_forever, args=(0.01,))
         thread.start()
         self.addCleanup(thread.join)
@@ -156,6 +162,7 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.data(route + f"?asset={self.still}"), [])
         rows = self.data(route + f"?asset={self.clip}")
         self.assertEqual(rows, self.data(route + f"?asset={self.long}"))
+        self.assertEqual(datetime.fromisoformat(rows[0]["created_at"]).tzinfo, timezone.utc)
         self.assertEqual([r["winner"] for r in rows], ["draw", "a"])
         self.assertEqual({k: rows[1][k] for k in decision}, decision)
         self.assertEqual(self.request(route + f"/{first_id}", "DELETE", headers=headers)[0], 409)
@@ -197,13 +204,26 @@ class ServerTest(unittest.TestCase):
         path.write_text(path.read_text(encoding="utf-8").replace("[server]", '[server]\nallowed_hosts=["proxy.example.test"]'),
                         encoding="utf-8")
         self.server = self.enterContext(create_server(config.load(path), port=0))
-        thread = threading.Thread(target=self.server.serve_forever, args=(0.01,))
-        thread.start()
-        self.addCleanup(thread.join)
-        self.addCleanup(self.server.shutdown)
+        self.start_server_thread()
         for route in routes:
             self.assertEqual(self.request(route, headers={"Host": "PROXY.example.test:8080"})[0], 200)
             self.assertEqual(self.request(route, headers={"Host": "unlisted.example.test"})[0], 421)
+
+    def test_prompt_order(self):
+        with closing(db.connect(self.config.ledger_path)) as conn:
+            db.replace_tags(conn, self.still, [("z", False, 0), ("a", False, 1),
+                                               ("y", True, 0), ("b", True, 1)])
+        tags = self.data(f"/api/assets/{self.still}")["tags"]
+        self.assertEqual([t["tag"] for t in tags], ["z", "a", "y", "b"])
+
+    def test_startup_hint(self):
+        fresh = replace(self.config, ledger_path=self.config.ledger_path.with_name("fresh.sqlite"),
+                        server=replace(self.config.server, port=0))
+        for ledger, expected in [(fresh.ledger_path, 1), (self.config.ledger_path, 0)]:
+            with redirect_stdout(StringIO()) as output, patch("http.server.ThreadingHTTPServer.serve_forever"):
+                serve(replace(fresh, ledger_path=ledger))
+            for phrase in ("[[roots]]", "python -m betayaki import"):
+                self.assertEqual(output.getvalue().count(phrase), expected)
 
     def test_limit_cap(self):
         with closing(db.connect(self.config.ledger_path)) as conn, conn:
@@ -220,6 +240,8 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(item["recipe"]["raw"], {"seed": "11"})
         self.assertEqual(item["children"][0]["id"], self.clip)
         self.assertEqual(item["tags"], [{"tag": "clouds", "negative": 0}])
+        for v in (item["latest_verdict"], *item["verdicts"]):
+            self.assertEqual(datetime.fromisoformat(v["created_at"]).tzinfo, timezone.utc)
         self.assertEqual(item["metrics"], {"score": 0.5})
         clip = self.data(f"/api/assets/{self.clip}?reviewed=no")
         self.assertEqual((clip["position"], clip["total"]), (2, 2))
@@ -371,6 +393,7 @@ class ServerTest(unittest.TestCase):
             client.request("GET", "/api/meta")
             self.assertEqual(client.getresponse().status, 404)
         for path, mime in [("/", "text/html"), ("/static/app.js", "text/javascript"),
+                           ("/static/favicon.svg", "image/svg+xml"), ("/favicon.ico", "image/svg+xml"),
                            ("/static/locales/en.json", "application/json")]:
             self.assertEqual(self.request(path)[1]["Content-Type"], mime)
         for path, mime in [("/api/missing", "application/json"), ("/missing", "text/plain")]:

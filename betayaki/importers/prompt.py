@@ -17,8 +17,8 @@ def _tags(prompt):
 
 
 def prompt_tags(positive, negative):
-    return [(tag, flag) for flag, prompt in ((False, positive), (True, negative))
-            for tag in _tags(prompt)]
+    return [(tag, flag, position) for flag, prompt in ((False, positive), (True, negative))
+            for position, tag in enumerate(_tags(prompt))]
 
 
 def prompt_loras(prompt):

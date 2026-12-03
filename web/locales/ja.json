@@ -181,5 +181,7 @@
   "settingsDiff": "設定の比較",
   "whatChanged": "変更点",
   "judgment": "結果を記録",
-  "segmentClips": "区間ごとのクリップ"
+  "segmentClips": "区間ごとのクリップ",
+  "emptyRoot": "出力フォルダを config.toml の [[roots]] に登録してください。",
+  "emptyImport": "python -m betayaki import を実行して、作品一覧を再読み込みしてください。"
 }

@@ -6,8 +6,8 @@ from .importers.base import scan
 
 
 def main():
-    parser = argparse.ArgumentParser(prog="betayaki")
-    commands = parser.add_subparsers(dest="command", required=True)
+    parser = argparse.ArgumentParser(prog="betayaki", formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command")
     commands.add_parser("init").add_argument("--config")
     commands.add_parser("serve").add_argument("--config")
     importer = commands.add_parser("import")
@@ -15,6 +15,10 @@ def main():
     importer.add_argument("--root")
     importer.add_argument("--full", action="store_true")
     args = parser.parse_args()
+    if args.command is None:
+        parser.epilog = "Config lookup: --config PATH, then BETAYAKI_CONFIG, then\n  " + str(config.default_path())
+        parser.print_help()
+        return
     try:
         settings = config.load(args.config)
     except (ValueError, OSError) as exc:

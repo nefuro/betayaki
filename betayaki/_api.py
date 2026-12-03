@@ -20,7 +20,7 @@ class Assets:
 
     def select(self, where="1", params=(), order="DESC", limit=500):
         rows = self.rows(f"""
-            SELECT a.*, r.model, v.id AS verdict_id, v.passed, v.note, v.created_at
+            SELECT a.*, r.model, v.id AS verdict_id, v.passed, v.note, strftime('%Y-%m-%dT%H:%M:%SZ',v.created_at) AS created_at
             {_SOURCE}
             WHERE {where} ORDER BY a.id {order} LIMIT ?
         """, *params, limit)
@@ -125,7 +125,7 @@ class Assets:
             seg["clip"] = self.one(seg["clip_id"]) if seg["clip_id"] else None
             if seg["extra"] is not None:
                 seg["extra"] = json.loads(seg["extra"])
-        item["tags"] = self.rows("SELECT tag,negative FROM tag WHERE asset_id=?", aid)
+        item["tags"] = self.rows("SELECT tag,negative FROM tag WHERE asset_id=? ORDER BY negative,position,rowid", aid)
         item["metrics"] = dict(self.conn.execute("SELECT key,value FROM metric WHERE asset_id=?", (aid,)))
         item["parent"] = self.one(item["parent_id"]) if item["parent_id"] else None
         item["children"] = self.select("a.parent_id=?", (aid,), limit=-1)
@@ -137,7 +137,8 @@ class Assets:
         if item["kind"] == "longform" and item["parent_id"] is not None:
             item["siblings"] = self.select("a.kind='longform' AND a.parent_id=? AND a.id<>?",
                                            (item["parent_id"], aid), limit=-1)
-        item["verdicts"] = self.rows("SELECT * FROM verdict WHERE asset_id=? "
+        item["verdicts"] = self.rows("SELECT id,asset_id,passed,note,strftime('%Y-%m-%dT%H:%M:%SZ',created_at) AS created_at "
+                                     "FROM verdict WHERE asset_id=? "
                                      "ORDER BY created_at DESC,id DESC", aid)
         for v in item["verdicts"]:
             v["reasons"] = self.rows("SELECT code,label,segment_idx FROM verdict_reason "

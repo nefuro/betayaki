@@ -31,7 +31,7 @@ class Record:
     method: str | None = None
     preset: str | None = None
     raw: object = None
-    tags: list[tuple[str, bool]] = field(default_factory=list)
+    tags: list[tuple[str, bool, int] | tuple[str, bool]] = field(default_factory=list)
     segments: list[dict] = field(default_factory=list)
     parent: Path | str | None = None
     template: str | None = None
