@@ -1,5 +1,6 @@
 """Read models for the local JSON API."""
 import json
+from .stats import utc_offset
 
 
 _SOURCE = """
@@ -41,10 +42,14 @@ class Assets:
         for key, column in (("kind", "a.kind"), ("subject", "a.subject"), ("root", "a.root"),
                             ("passed", "v.passed"), ("status", "a.record_status"),
                             ("parent", "a.parent_id"), ("condition", "a.condition_key"),
-                            ("template", "a.template_id"), ("asset", "a.id"), ("day", "date(v.created_at)")):
+                            ("template", "a.template_id"), ("asset", "a.id")):
             if key in query:
                 terms.append(column + "=?")
                 values.append(query[key])
+        if "day" in query:
+            offset = utc_offset(query.get("offset_minutes", 0))
+            terms.append("date(v.created_at, ?)=?")
+            values.extend([f"{offset} minutes", query["day"]])
         for key in ("model", "steps", "cfg", "sampler", "scheduler", "size", "seed"):
             if key in query:
                 terms.append(f"r.{key}=?")

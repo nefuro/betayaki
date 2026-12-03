@@ -38,7 +38,9 @@ async function navigate() {
     if (!Object.hasOwn(routes, name)) throw new Error();
     const module = await import(`./pages/${routes[name]}.js`);
     if (!signal.aborted) await module.render(container, params, signal);
-  } catch {
+  } catch (error) {
+    if (signal.aborted) return;
+    console.error(error);
     container.textContent = t('error');
   }
   if (!signal.aborted) main.replaceChildren(container);

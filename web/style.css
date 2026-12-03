@@ -20,6 +20,22 @@
 .stat-track { position: relative; height: var(--xs); background: var(--line); }
 .stat-fill, .stat-interval { position: absolute; height: 100%; background: var(--pass); }
 .stat-interval { background: color-mix(in srgb, var(--pass) 55%, var(--surface)); }
+.stats-tabs { margin-top: var(--md); max-width: 100%; overflow-x: auto; vertical-align: top; }
+.stat-hint { margin: 0 0 var(--md); color: var(--muted); }
+.stat-hash { display: block; font: var(--label) ui-monospace, monospace; color: var(--muted); }
+.stat-difference { display: grid; min-width: 6em; gap: var(--xs); }
+.difference-track { position: relative; height: var(--xs); background: var(--line); }
+.difference-track::after { content: ''; position: absolute; left: 50%; inset-block: -2px; border-left: 1px solid var(--muted); }
+.difference-track span { position: absolute; height: 100%; }
+.difference-positive { left: 50%; background: var(--pass); }
+.difference-negative { right: 50%; background: var(--fail); }
+.review-days { display: grid; grid-template-columns: repeat(30, minmax(0,1fr)); gap: var(--gap); height: calc(2 * var(--xl)); }
+.review-days a { display: flex; align-items: end; background: var(--surface); border-bottom: 1px solid var(--line); }
+.review-days span { width: 100%; background: var(--accent); }
+.failure-reasons { max-width: 48em; margin-bottom: var(--lg); }
+.failure-reasons a { display: grid; grid-template-columns: minmax(0,1fr) 2fr auto; align-items: center; gap: var(--md); padding-block: var(--xs); }
+.reason-track { height: var(--xs); background: var(--line); }
+.reason-track span { display: block; height: 100%; background: var(--fail); }
 @media (prefers-color-scheme: light) {
   :root {
     color-scheme: light;
