@@ -5,5 +5,5 @@ export async function language(locale) {
   document.documentElement.lang = locale;
 }
 export function t(key, vars = {}) {
-  return messages[key].replace(/\{(\w+)\}/g, (_, name) => vars[name]);
+  return (Object.hasOwn(messages, key) ? messages[key] : key).replace(/\{(\w+)\}/g, (_, name) => vars[name]);
 }

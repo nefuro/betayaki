@@ -19,3 +19,51 @@ export function badge(verdict) {
   return verdict == null ? el('span', t('pending'), 'badge') :
     verdict.passed ? el('span', t('pass'), 'badge pass') : el('span', t('fail'), 'badge fail');
 }
+
+
+
+export function button(text, action, key) {
+  const node = el('button', text);
+  node.type = 'button';
+  if (key) node.append(' ', el('kbd', key));
+  node.onclick = action;
+  return node;
+}
+
+export function number(n) {
+  return n.toLocaleString(document.documentElement.lang);
+}
+
+export function filters(params) {
+  const copy = new URLSearchParams(params);
+  for (const key of ['id', 'queue', 'after', 'limit', 'level']) copy.delete(key);
+  return copy;
+}
+
+export function reviewLink(params, id) {
+  const target = new URLSearchParams(params);
+  if (id) target.set('id', id);
+  else target.delete('id');
+  return hash('review', target);
+}
+
+export function shortcuts(signal, handle) {
+  document.addEventListener('keydown', e => {
+    if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.isComposing || e.repeat) return;
+    if (e.target.closest('input, textarea, select, [contenteditable=true]')) {
+      if (e.key === 'Escape') e.target.blur();
+      return;
+    }
+    if (handle(e.key, e.target)) e.preventDefault();
+  }, {signal});
+}
+
+let timer;
+export function toast(message, undo) {
+  const node = document.querySelector('#toast');
+  node.replaceChildren(message);
+  if (undo) node.append(button(t('undo'), undo, 'U'));
+  node.hidden = false;
+  clearTimeout(timer);
+  timer = setTimeout(() => { node.hidden = true; }, 1000);
+}
