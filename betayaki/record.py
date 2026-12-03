@@ -86,7 +86,7 @@ def _optional(name, value, expected, warnings):
 
 
 def _segments(kind, segments, warnings=None):
-    if kind not in ("clip", "longform"):
+    if kind not in ("still", "clip", "longform"):
         raise ValueError("kind")
     writing = warnings is not None
     rows = []
@@ -168,7 +168,7 @@ def write(final, *, kind, segments, subject=None, tool=None, method=None,
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=target.parent,
                                          delete=False) as stream:
             temporary = stream.name
-            json.dump(data, stream, indent=2, allow_nan=False)
+            json.dump(data, stream, indent=2, allow_nan=False, ensure_ascii=False)
             stream.write("\n")
         os.replace(temporary, target)
         temporary = None

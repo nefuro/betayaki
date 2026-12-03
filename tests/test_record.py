@@ -55,6 +55,11 @@ class RecordTests(unittest.TestCase):
             self.assertIsNone(data[key])
         self.assertFalse(self.stderr.getvalue())
 
+    def test_readable_unicode(self):
+        path = self.write(prompt="青い空")
+        self.assertIn("青い空", path.read_text(encoding="utf-8"))
+        self.assertEqual(record.load(path)["prompt"], "青い空")
+
     def test_longform(self):
         clip = self.folder / "segment.mp4"
         source = self.folder / "image.png"

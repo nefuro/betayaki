@@ -142,7 +142,13 @@ def _scan_files(conn, locale):
     """)
 
 
-_MIGRATIONS = (_initial_schema, _file_size, _scan_files)
+def _rescan_image_metadata(conn, locale):
+    # Existing PNGs and records may now be claimed by a higher-priority importer.
+    conn.execute("DELETE FROM scan_file WHERE lower(relpath) LIKE '%.png' "
+                 "OR lower(relpath) LIKE '%.betayaki.json'")
+
+
+_MIGRATIONS = (_initial_schema, _file_size, _scan_files, _rescan_image_metadata)
 
 
 def init(conn, locale):

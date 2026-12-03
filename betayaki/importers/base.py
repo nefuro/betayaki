@@ -84,8 +84,8 @@ def condition_key(record: Record) -> str | None:
 
 
 def load_importers(config):
-    from . import comfyui_png
-    modules = [comfyui_png]
+    from . import a1111_png, comfyui_png, sidecar, swarmui
+    modules = [sidecar, swarmui, a1111_png, comfyui_png]
     for path in sorted(config.importers_path.glob("*.py"), key=lambda p: p.name):
         name = "_betayaki_importer_" + hashlib.sha256(os.fsencode(path)).hexdigest()
         try:
@@ -126,7 +126,14 @@ class Report:
 
 
 def _store(conn, root, rel, rec, source, stat, refs):
-    template = db.get_or_create_template(conn, rec.template) if rec.template else None
+    template = None
+    if rec.template:
+        timeline = []
+        for seg in sorted(rec.segments, key=lambda s: s["idx"]):
+            start, end = seg.get("start_s"), seg.get("end_s")
+            duration = end - start if start is not None and end is not None else None
+            timeline.append({"duration_s": duration, "facets": seg.get("facets", {})})
+        template = db.get_or_create_template(conn, rec.template, timeline)
     subject = root.subject if root.subject is not None else paths.subject_of(rel, root.subject_depth)
     asset = db.upsert_asset(conn, root.name, rel, kind=rec.kind, origin=rec.origin,
                             subject=subject, source=source,
@@ -187,7 +194,10 @@ def _write_records(conn, ctx, rel, record, source, stat, roots, pending, unresol
     outcome = "imported"
     for absolute, rec in [(record.target, record), *record.extra_assets.items()]:
         if absolute is None:
-            _store(conn, ctx.root, rel, rec, source, stat, pending)
+            if source != "sidecar" and _has_sidecar(conn, ctx.root.name, rel):
+                outcome = "covered"
+            else:
+                _store(conn, ctx.root, rel, rec, source, stat, pending)
             continue
         key = paths.resolve(absolute, ctx.config.roots)
         if key is None:
@@ -196,11 +206,20 @@ def _write_records(conn, ctx, rel, record, source, stat, roots, pending, unresol
                 outcome = "unresolved"
             continue
         target = roots[key[0]]
+        if source != "sidecar" and _has_sidecar(conn, *key):
+            if rec is record:
+                outcome = "covered"
+            continue
         file = paths.to_file(target, key[1])
         inside = file.resolve().is_relative_to(Path(target.path).resolve())
         info = file.stat() if inside and file.is_file() else None
         _store(conn, target, key[1], rec, source, info, pending)
     return outcome
+
+
+def _has_sidecar(conn, root, rel):
+    return conn.execute("SELECT 1 FROM asset WHERE root=? AND relpath=? AND source='sidecar'",
+                        (root, rel)).fetchone() is not None
 
 
 def _remember(conn, root, rel, stat, importer, outcome):
@@ -257,6 +276,7 @@ def _import_file(conn, file, rel, ctx, modules, roots, refs, report, stat):
 
 
 def scan(conn, config, *, root_name=None, full=False, importers=None) -> Report:
+    from . import sidecar
     report = Report()
     modules = load_importers(config) if importers is None else list(importers)
     roots = {root.name: root for root in config.roots}
@@ -265,24 +285,29 @@ def scan(conn, config, *, root_name=None, full=False, importers=None) -> Report:
     selected = sorted(roots) if root_name is None else [root_name]
     refs = {}
     observed = set()
-    for name in selected:
+    candidates = ((name, file, rel) for name in selected for file, rel in _files(roots[name], report))
+    # Records can name media in another directory or root. Import all records first.
+    ordered = sorted(candidates, key=lambda item: not sidecar.claims(PurePosixPath(item[2])))
+    for name, file, rel in ordered:
         root = roots[name]
-        for file, rel in _files(root, report):
-            observed.add((name, rel))
-            try:
-                stat = file.stat()
-                if not full and conn.execute(
-                    "SELECT 1 FROM scan_file WHERE root=? AND relpath=? AND file_size=? AND file_mtime=? "
-                    "AND outcome <> 'failed'",
-                    (name, rel, stat.st_size, stat.st_mtime)
-                ).fetchone():
-                    report.unchanged += 1
-                    continue
-                ctx = Context(config, root, lambda msg: report.warnings.append(f"{rel}: {msg}"))
-                _import_file(conn, file, rel, ctx, modules, roots, refs, report, stat)
-            except Exception as exc:
-                report.failed += 1
-                report.reasons.append(f"{name}/{rel}: {exc}")
+        observed.add((name, rel))
+        try:
+            stat = file.stat()
+            if not full and conn.execute(
+                "SELECT 1 FROM scan_file WHERE root=? AND relpath=? AND file_size=? AND file_mtime=? "
+                "AND outcome <> 'failed'",
+                (name, rel, stat.st_size, stat.st_mtime)
+            ).fetchone():
+                report.unchanged += 1
+                continue
+            if not sidecar.claims(PurePosixPath(rel)) and _has_sidecar(conn, name, rel):
+                report.skipped += 1
+                continue
+            ctx = Context(config, root, lambda msg: report.warnings.append(f"{rel}: {msg}"))
+            _import_file(conn, file, rel, ctx, modules, roots, refs, report, stat)
+        except Exception as exc:
+            report.failed += 1
+            report.reasons.append(f"{name}/{rel}: {exc}")
     _link(conn, config.roots, refs, report)
     for name in selected:
         for rel, in conn.execute("SELECT relpath FROM asset WHERE root=?", (name,)):
