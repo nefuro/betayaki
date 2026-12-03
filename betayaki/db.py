@@ -99,6 +99,7 @@ def connect(path):
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA journal_mode = WAL")
+    conn.execute("PRAGMA synchronous = NORMAL")
     return conn
 
 
@@ -127,7 +128,21 @@ def _initial_schema(conn, locale):
                          (f"{level}_{slug}", level, label, key))
 
 
-_MIGRATIONS = (_initial_schema,)
+def _file_size(conn, locale):
+    conn.execute("ALTER TABLE asset ADD COLUMN file_size INTEGER")
+
+
+def _scan_files(conn, locale):
+    conn.execute("""
+        CREATE TABLE scan_file (
+            root TEXT NOT NULL, relpath TEXT NOT NULL, file_size INTEGER NOT NULL,
+            file_mtime REAL NOT NULL, importer TEXT NOT NULL, outcome TEXT NOT NULL,
+            PRIMARY KEY (root, relpath)
+        )
+    """)
+
+
+_MIGRATIONS = (_initial_schema, _file_size, _scan_files)
 
 
 def init(conn, locale):
@@ -141,7 +156,7 @@ def init(conn, locale):
 
 
 _ASSET_FIELDS = ("origin", "parent_id", "template_id", "condition_key", "width", "height",
-                 "duration_s", "fps", "record_status", "file_mtime", "imported_at")
+                 "duration_s", "fps", "record_status", "file_mtime", "file_size", "imported_at")
 _RECIPE_FIELDS = ("model", "steps", "cfg", "sampler", "scheduler", "seed", "size", "loras",
                   "prompt", "negative", "tool", "tool_sha256", "method", "preset", "raw")
 

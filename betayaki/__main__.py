@@ -2,6 +2,7 @@ import argparse
 from contextlib import closing
 
 from . import config, db
+from .importers.base import scan
 
 
 def main():
@@ -9,6 +10,10 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("init").add_argument("--config")
     commands.add_parser("serve").add_argument("--config")
+    importer = commands.add_parser("import")
+    importer.add_argument("--config")
+    importer.add_argument("--root")
+    importer.add_argument("--full", action="store_true")
     args = parser.parse_args()
     try:
         settings = config.load(args.config)
@@ -20,7 +25,13 @@ def main():
     settings.ledger_path.parent.mkdir(parents=True, exist_ok=True)
     with closing(db.connect(settings.ledger_path)) as conn:
         db.init(conn, settings.locale)
-        print(conn.execute("PRAGMA user_version").fetchone()[0])
+        if args.command == "init":
+            print(conn.execute("PRAGMA user_version").fetchone()[0])
+        else:
+            try:
+                print(scan(conn, settings, root_name=args.root, full=args.full))
+            except ValueError as exc:
+                parser.exit(2, f"{exc}\n")
 
 
 if __name__ == "__main__":
