@@ -59,6 +59,45 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(status, 200)
         return json.loads(body)
 
+    def test_statistics_routes(self):
+        overview = self.data("/api/stats/overview?kind=still&subject=sample")
+        self.assertEqual(overview["kinds"], [dict(kind="still", assets=1, reviewed=1, passed=1)])
+        conditions = self.data("/api/stats/conditions?sort=-rate&limit=1")
+        self.assertEqual(conditions[0]["condition_key"], "set")
+        tags = self.data("/api/stats/ingredients?dimension=tag&all=1")
+        self.assertEqual((tags[0]["value"], tags[0]["with_rate"]), ("clouds", 1))
+        self.assertEqual(self.data("/api/stats/comparisons"), {"changed": [], "pairs": []})
+        self.assertEqual(self.request("/api/stats/ingredients?dimension=other")[0], 400)
+        for query, total in [("tag=clouds&polarity=0", 1), ("tag=clouds&polarity=1", 0),
+                             ("facet=motion&value=slow", 1), ("cohort=conditions", 2)]:
+            self.assertEqual(self.data("/api/assets?"+query)["total"], total)
+
+    def test_templates(self):
+        with closing(db.connect(self.config.ledger_path)) as conn:
+            db.replace_segments(conn, self.long, [{"idx": 3, "prompt": "free text", "start_s": 1,
+                                                   "end_s": 4, "facets": {"motion":"slow"}}])
+        payload = {"asset_id": self.long, "name": "sequence"}
+        headers = {"Content-Type": "application/json"}
+        self.assertEqual(self.request("/api/templates","POST",payload,{**headers,"Origin":"http://other.invalid"})[0],403)
+        status, _, body = self.request("/api/templates","POST",payload,headers)
+        self.assertEqual(status,201)
+        tid = json.loads(body)["id"]
+        self.assertEqual(self.request("/api/templates","POST",payload,headers)[0],409)
+        route = f"/api/templates/{tid}"
+        with closing(db.connect(self.config.ledger_path)) as conn:
+            other = db.upsert_asset(conn,"output","other.mp4",kind="longform",source="test",subject="sample")
+            db.add_comparison(conn,self.long,other,"motion","a")
+        self.assertEqual(self.data("/api/templates"), [dict(id=tid,name="sequence",uses=1,wins=1,losses=0,draws=0)])
+        detail = self.data(route)
+        self.assertEqual((detail["videos"][0]["id"],detail["videos"][0]["wins"]), (self.long,1))
+        status, headers, body = self.request(route+"/export")
+        self.assertEqual(status,200)
+        self.assertIn("attachment",headers["Content-Disposition"])
+        self.assertEqual(json.loads(body), dict(schema=1,name="sequence",segments=[
+            {"idx":3,"duration_s":3,"facets":{"motion":"slow"}}]))
+        self.assertEqual(self.data(f"/api/assets?template={tid}")["total"],1)
+        self.assertEqual(self.data("/api/assets?changed=motion")["total"],2)
+
     def test_filters_and_pages(self):
         for query in ("kind=still", "subject=sample&kind=still", "root=output&kind=still",
                       "reviewed=yes", "passed=1", "status=full", "tag=clouds",

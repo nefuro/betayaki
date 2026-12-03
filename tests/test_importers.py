@@ -178,8 +178,8 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(list(r[0] for r in self.conn.execute("SELECT value FROM segment_facet")), ["turn"] * 2)
         self.assertEqual(dict(self.conn.execute("SELECT key,value FROM metric")), {"score": 3, "gen_min": 1.2})
         template = self.conn.execute("SELECT segments FROM template WHERE id=?", (movie["template_id"],)).fetchone()
-        self.assertEqual(json.loads(template[0]), [{"duration_s": 2, "facets": {}},
-                                                  {"duration_s": 3, "facets": {"motion": "turn"}}])
+        self.assertEqual(json.loads(template[0]), [{"idx": 0, "duration_s": 2, "facets": {}},
+                                                  {"idx": 1, "duration_s": 3, "facets": {"motion": "turn"}}])
 
     def test_sidecar_precedence(self):
         self.write_graph(graph())
@@ -287,6 +287,19 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(db.latest_verdicts(self.conn)[asset]["id"], verdict)
         self.file.unlink()
         self.assertEqual(scan(self.conn, self.config).missing, 1)
+
+    def test_saved_template_survives_matching_reimport(self):
+        self.file.touch()
+        rec = Record(kind="longform", segments=[dict(idx=2, start_s=0, end_s=3, facets={"motion":"slow"})])
+        module = SimpleNamespace(NAME="test", claims=lambda path: True, read=lambda file, ctx: rec)
+        scan(self.conn, self.config, importers=[module])
+        tid = db.get_or_create_template(self.conn, "saved", [dict(idx=2, duration_s=3, facets={"motion":"slow"})])
+        self.conn.execute("UPDATE asset SET template_id=?", (tid,))
+        self.assertEqual(scan(self.conn, self.config, importers=[module], full=True).failed, 0)
+        self.assertEqual(self.conn.execute("SELECT template_id FROM asset").fetchone()[0], tid)
+        rec.segments[0]["end_s"] = 5
+        scan(self.conn, self.config, importers=[module], full=True)
+        self.assertIsNone(self.conn.execute("SELECT template_id FROM asset").fetchone()[0])
 
     def test_user_importer_and_atomic_failure(self):
         self.config.importers_path.mkdir()

@@ -7,6 +7,19 @@
   --type: 14px; --label: 12px; --cell: 144px; --mark: 3px;
   font: var(--type)/1.45 system-ui, sans-serif;
 }
+.stats-scroll { overflow: auto; max-height: 68vh; margin-bottom: var(--lg); }
+.stats-table { width: 100%; border-collapse: separate; border-spacing: 0; font-variant-numeric: tabular-nums; }
+.stats-table td, .stats-table th { text-align: start; padding: var(--sm) var(--md); border-bottom: 1px solid var(--line); }
+.stats-table th { position: sticky; top: 0; background: var(--surface); z-index: 1; }
+.stats-table th[aria-sort=ascending] a::after { content: ' ↑'; }
+.stats-table th[aria-sort=descending] a::after { content: ' ↓'; }
+.stats-table tbody tr { cursor: pointer; }
+.stats-table tbody tr:hover { background: var(--surface-2); }
+.stats-table .undecided { color: var(--muted); }
+.stat-rate { display: grid; gap: var(--xs); min-width: 5em; }
+.stat-track { position: relative; height: var(--xs); background: var(--line); }
+.stat-fill, .stat-interval { position: absolute; height: 100%; background: var(--pass); }
+.stat-interval { background: color-mix(in srgb, var(--pass) 55%, var(--surface)); }
 @media (prefers-color-scheme: light) {
   :root {
     color-scheme: light;

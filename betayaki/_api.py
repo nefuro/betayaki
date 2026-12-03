@@ -40,7 +40,8 @@ class Assets:
         values = []
         for key, column in (("kind", "a.kind"), ("subject", "a.subject"), ("root", "a.root"),
                             ("passed", "v.passed"), ("status", "a.record_status"),
-                            ("parent", "a.parent_id"), ("condition", "a.condition_key")):
+                            ("parent", "a.parent_id"), ("condition", "a.condition_key"),
+                            ("template", "a.template_id"), ("asset", "a.id"), ("day", "date(v.created_at)")):
             if key in query:
                 terms.append(column + "=?")
                 values.append(query[key])
@@ -54,8 +55,37 @@ class Assets:
         if "reviewed" in query:
             terms.append({"yes": "v.id IS NOT NULL", "no": "v.id IS NULL"}[query["reviewed"]])
         if "tag" in query:
-            terms.append("EXISTS (SELECT 1 FROM tag WHERE asset_id=a.id AND tag=?)")
+            polarity = " AND negative=?" if "polarity" in query else ""
+            terms.append(f"EXISTS (SELECT 1 FROM tag WHERE asset_id=a.id AND tag=?{polarity})")
             values.append(query["tag"])
+            if polarity:
+                values.append(int(query["polarity"]))
+        if query.get("cohort") in ("independent", "conditions"):
+            terms.append("(a.kind!='clip' OR a.origin='standalone')")
+            if query["cohort"] == "conditions":
+                terms.append("a.kind!='longform'")
+        if "facet" in query and "value" in query:
+            terms.append("EXISTS (SELECT 1 FROM segment_facet WHERE asset_id=a.id AND key=? AND value=?)")
+            values.extend([query["facet"], query["value"]])
+        if "reason" in query:
+            terms.append("v.passed=0 AND EXISTS (SELECT 1 FROM verdict_reason WHERE verdict_id=v.id AND reason_code=?)")
+            values.append(query["reason"])
+        if "changed" in query or "pair" in query:
+            comparison = ["a.id IN (c.a_id,c.b_id)", "x.kind=?", "y.kind=x.kind",
+                          "(x.kind!='clip' OR (x.origin='standalone' AND y.origin='standalone'))"]
+            values.append(query.get("kind", "longform"))
+            if "subject" in query:
+                comparison.extend(["x.subject=?", "y.subject=?"])
+                values.extend([query["subject"]] * 2)
+            if "changed" in query:
+                comparison.append("coalesce(c.changed,'')=?")
+                values.append(query["changed"])
+            if "pair" in query:
+                first, second = map(int, query["pair"].split(","))
+                comparison.extend(["min(x.template_id,y.template_id)=?", "max(x.template_id,y.template_id)=?"])
+                values.extend([first,second])
+            terms.append("EXISTS (SELECT 1 FROM comparison c JOIN asset x ON x.id=c.a_id "
+                         "JOIN asset y ON y.id=c.b_id WHERE " + " AND ".join(comparison) + ")")
         if query.get("q"):
             terms.append("(instr(casefold(a.relpath), ?) OR instr(casefold(r.prompt), ?))")
             values.extend([query["q"].casefold()] * 2)
