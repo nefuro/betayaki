@@ -1,6 +1,8 @@
 import json
 import sqlite3
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from betayaki import db
 
@@ -32,6 +34,15 @@ class LedgerTests(unittest.TestCase):
                                  ("custom", 0))
                 self.assertEqual(conn.execute("SELECT count(*) FROM reason").fetchone()[0], 17)
                 self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 1)
+
+    def test_file_connection(self):
+        with TemporaryDirectory() as folder:
+            conn = db.connect(Path(folder) / "ledger.sqlite")
+            try:
+                self.assertEqual(conn.execute("PRAGMA foreign_keys").fetchone()[0], 1)
+                self.assertEqual(conn.execute("PRAGMA journal_mode").fetchone()[0], "wal")
+            finally:
+                conn.close()
 
     def test_reimport_and_undo(self):
         a = self.asset(width=10, record_status="full")
@@ -87,10 +98,9 @@ class LedgerTests(unittest.TestCase):
             ("UPDATE asset SET kind='clip', origin='other'", ()),
             ("UPDATE asset SET record_status='other'", ()),
             ("UPDATE reason SET level='other' WHERE code='still_broken_hands'", ()),
-            ("INSERT INTO comparison(a_id,b_id,winner) VALUES (?,?,'other')", (a,b)),
-            ("INSERT INTO comparison(a_id,b_id,winner) VALUES (?,?,'a')", (a,a)),
+            ("INSERT INTO comparison(a_id,b_id,winner) VALUES (?,?,'other')", (a, b)),
+            ("INSERT INTO comparison(a_id,b_id,winner) VALUES (?,?,'a')", (a, a)),
         ]:
             with self.subTest(query=query), self.assertRaises(sqlite3.IntegrityError):
                 self.conn.execute(query, params)
         self.conn.execute("UPDATE asset SET kind='clip', origin='standalone' WHERE id=?", (a,))
-
