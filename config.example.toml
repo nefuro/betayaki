@@ -1,0 +1,35 @@
+# Copy this file to your config folder as config.toml and edit it.
+#
+#   Windows: %APPDATA%\betayaki\config.toml
+#   macOS:   ~/Library/Application Support/betayaki/config.toml
+#   Linux:   ~/.config/betayaki/config.toml
+#
+# Or point to it with --config or the BETAYAKI_CONFIG environment variable.
+
+# Language of the interface and of the built-in failure reasons: "en" or "ja".
+locale = "en"
+
+# Statistics with fewer reviewed results than this are shown as undecided.
+min_samples = 8
+
+# Facets of a video segment prompt, in display order. Free-form names.
+facets = ["motion", "camera", "pose", "expression", "audio"]
+
+[server]
+host = "127.0.0.1"
+port = 8095
+# Set when serving below a path behind a reverse proxy, for example "/betayaki".
+base_path = ""
+
+# A root is a folder of generated files. Results are identified by the root's
+# name and their path below it, so the ledger keeps working if the folder moves
+# or is opened from another operating system.
+[[roots]]
+name = "outputs"
+path = "/path/to/ComfyUI/output"
+# Which folder level names the subject (a character, product or project) used
+# to group statistics. 1 = the first folder below the root. 0 = no subject.
+subject_depth = 1
+# Other absolute spellings of this folder that appear inside records, for
+# example a symlink, a junction, or the path on the machine that generated them.
+aliases = []

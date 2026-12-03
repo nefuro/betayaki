@@ -1,0 +1,11 @@
+# Local configuration and data never belong in the repository.
+/config.toml
+/data/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+
+__pycache__/
+*.pyc
+.venv/
+.env

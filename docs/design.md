@@ -1,0 +1,204 @@
+# Design
+
+## Principles
+
+- **Local and dependency-free.** Python 3.11+ standard library only (`http.server`, `sqlite3`, `tomllib`, `json`, `struct`, `zlib`). The interface is plain HTML, CSS and JavaScript modules with no build step.
+- **Any OS, Chromium browsers.** Nothing may depend on drive letters, path separators, case-insensitive file systems or shell behaviour. Tests run on Windows, macOS and Linux.
+- **Read-only towards your files.** Media is indexed where it lies and served from there. betayaki writes only its own ledger, its thumbnail cache, and (through the record writer, when a generation script calls it) small JSON records beside outputs.
+- **Nothing personal in the repository.** Folder locations, subject names and site-specific importers live in the user's config folder, never in the source tree.
+- **Importing is repeatable.** Running an import twice gives the same ledger. Reviews are never lost by re-importing.
+
+## Layout
+
+```
+betayaki/
+  record.py        Run-time record writer. One standalone file, see below.
+  config.py        Config loading.
+  paths.py         Root-relative path handling.
+  db.py            Ledger (SQLite): schema, migrations, helpers.
+  importers/       One module per source. See "Importers".
+    base.py          Importer protocol and the scan driver
+    comfyui_png.py   Workflow embedded in PNG files
+    a1111_png.py     `parameters` text embedded in PNG files
+    swarmui.py       Parameters embedded by SwarmUI
+    sidecar.py       Records written by record.py
+  stats.py         Statistics.
+  server.py        HTTP server and JSON API.
+  __main__.py      Command line: init, import, serve.
+web/               Interface. locales/en.json, locales/ja.json.
+tests/
+config.example.toml
+```
+
+## Configuration
+
+Looked up in this order: `--config`, the `BETAYAKI_CONFIG` environment variable, then `config.toml` in the per-user config folder (`%APPDATA%\betayaki` on Windows, `~/Library/Application Support/betayaki` on macOS, `$XDG_CONFIG_HOME/betayaki` or `~/.config/betayaki` elsewhere). See `config.example.toml` for every key.
+
+The ledger (`betayaki.sqlite`), the thumbnail cache (`thumbs/`) and user importers (`importers/*.py`) live in the same folder as the config file unless the config says otherwise.
+
+## Roots and paths
+
+A **root** is a named folder of generated files. Every asset is identified by `(root name, path below the root)`, where the relative path uses forward slashes and the exact spelling reported by the file system. Absolute paths are never stored as identity, so a ledger survives moving the folder, mounting it elsewhere or opening it from another operating system.
+
+Records and embedded metadata do contain absolute paths (a clip names its source image, a long video names its clips). `paths.resolve(absolute, roots)` maps such a path to `(root, relpath)`:
+
+1. Normalise separators to `/` and collapse `.` and `..` textually, without touching the file system.
+2. Try each root's `path` and each of its `aliases` as a prefix, longest first, matching on whole path components. Comparison is case-insensitive when the prefix looks like a Windows path (drive letter or UNC), case-sensitive otherwise.
+3. No match returns `None`; the reference is kept as text in the recipe's raw data and shown as unresolved.
+
+Aliases cover symlinks, junctions, network mounts and paths written on another machine.
+
+The **subject** of an asset is the folder name at `subject_depth` below its root (default 1), or empty when the depth is 0 or the file is shallower. It groups statistics, for example by character, product or project.
+
+## Ledger
+
+### asset
+
+One still, clip or long video.
+
+| Column | Meaning |
+|---|---|
+| id | |
+| kind | `still`, `clip` or `longform` |
+| root, relpath | Identity. Unique together. |
+| subject | Grouping label, may be empty |
+| source | Name of the importer that produced the row |
+| origin | Clips only: `standalone`, or `in_longform` when generated as a segment of a long video |
+| parent_id | The asset this one was generated from (the source still of a clip or long video) |
+| recipe_id | Generation settings |
+| template_id | Long videos: the segment template used, if known |
+| condition_key | Hash of the settings without the seed. Assets sharing it are one condition. |
+| width, height, duration_s, fps | |
+| record_status | `full`, `partial` or `unknown`: how much of the settings could be recovered |
+| file_mtime, imported_at | |
+
+### recipe
+
+| Column | Meaning |
+|---|---|
+| model, steps, cfg, sampler, scheduler, seed, size | Seed is stored as text to keep 64-bit values exact |
+| loras | JSON array of `{name, weight}` |
+| prompt | For a still, the whole prompt. For a video, the part shared by every segment. |
+| negative | |
+| tool | What generated it: a UI name or a script path as recorded |
+| tool_sha256 | Hash of the script at generation time, when known |
+| method | Free-form name of the technique or pipeline version |
+| preset | Free-form name of the preset or instruction set used |
+| raw | The source record, verbatim, as JSON |
+
+### segment
+
+One row of a long video's timeline. A standalone clip has exactly one.
+
+`asset_id`, `idx`, `start_s`, `end_s`, `clip_id` (the clip asset for this segment), `prompt` (the part specific to this segment), `seed`, `extra` (JSON, open-ended).
+
+### segment_facet
+
+`asset_id`, `idx`, `key`, `value`. The segment prompt split into named facets such as motion or camera. Keys are free-form; the config lists the ones to display and in what order.
+
+### tag
+
+`asset_id`, `tag`, `negative` (0/1). A still's prompt split on commas, with weights and brackets stripped and whitespace collapsed.
+
+### verdict, verdict_reason, reason
+
+- `verdict`: `id`, `asset_id`, `passed`, `note`, `created_at`. Append-only; the newest row per asset counts.
+- `verdict_reason`: `verdict_id`, `reason_code`, `segment_idx` (optional; where in a long video it happened).
+- `reason`: `code`, `level` (`still`, `clip`, `longform`), `label`, `key` (keyboard shortcut, unique per level), `active`. Seeded once in the configured locale; afterwards the user owns the list.
+
+Default reasons:
+
+| Level | Reasons |
+|---|---|
+| still | broken hands, broken face, broken body, wrong composition, ignores the prompt, low quality |
+| clip | weak motion, broken body, face changes, ignores the prompt, low quality |
+| longform | visible seam, face changes, degrades over time, bad pacing, too little variation, abrupt change |
+
+### comparison
+
+`id`, `a_id`, `b_id`, `changed` (what differs), `winner` (`a`, `b`, `draw`), `note`, `created_at`.
+
+### template
+
+`id`, `name` (unique), `segments` (JSON: durations and facets). A reusable long-video structure.
+
+### metric
+
+`asset_id`, `key`, `value`. Numeric measurements supplied by an importer.
+
+## Run-time records
+
+`betayaki/record.py` is a single file with no imports from the rest of the package, compatible with Python 3.9+, so it can be copied beside a generation script. Called once at the end of a run, it writes `<output file name>.betayaki.json` next to the output:
+
+```json
+{
+  "schema": 1,
+  "kind": "longform",
+  "final": "/outputs/project/run-12/final.mp4",
+  "subject": "project",
+  "tool": "/scripts/make_longform.py",
+  "tool_sha256": "…",
+  "method": "pipeline-v3",
+  "preset": "slow-build",
+  "source_image": "/outputs/project/stills/0042.png",
+  "prompt": "the part shared by every segment",
+  "negative": "…",
+  "params": { "model": "…", "steps": 4, "cfg": 1.0, "size": "1280x720", "fps": 24 },
+  "template": "slow-build-12",
+  "segments": [
+    {
+      "idx": 0, "start_s": 0.0, "end_s": 5.0,
+      "clip": "/outputs/project/run-12/clips/00.mp4",
+      "prompt": "the part specific to this segment",
+      "facets": { "motion": "…", "camera": "…" },
+      "seed": 123,
+      "extra": {}
+    }
+  ],
+  "gen_min": 12.3,
+  "created_at": "2026-01-01T10:00:00+09:00"
+}
+```
+
+Rules:
+
+- Required: `final`, `kind`, and at least one segment with `idx` and `prompt` (exactly one for a clip). Everything else is optional and written as `null` when unknown.
+- **A partial record beats no record.** An unusable optional value is written as `null` and named in a single warning line on stderr. Only an unusable required value or an unwritable folder prevents writing.
+- **Never interrupt generation.** No exception escapes; failure returns `None`.
+- Paths are written absolute with forward slashes, exactly as the script sees them. Mapping them to roots is the importer's job.
+- Values scripts really hold are accepted: objects with `.item()` (NumPy and tensor scalars), path objects, tuples and sets.
+- The write is atomic. `load(path)` reads a record back, validates required fields strictly and keeps unknown keys.
+
+## Importers
+
+An importer turns files into ledger rows. Each is a module exposing:
+
+```python
+NAME = "comfyui_png"
+
+def claims(path: pathlib.PurePosixPath) -> bool: ...   # cheap test on the name
+def read(file: pathlib.Path, ctx: Context) -> Record | None: ...
+```
+
+`Record` is a plain dataclass mirroring the ledger: kind, recipe fields, tags, segments with facets, references to other files as absolute paths, metrics and record status. The scan driver in `importers/base.py` walks each root, offers every file to the importers in a fixed order, resolves references to assets, computes `condition_key` and writes the ledger in one transaction per file. A file nobody claims, or whose importer returns `None`, is skipped; images without readable settings are not indexed, which keeps extracted video frames out.
+
+Importers placed in the user's `importers/` folder are loaded after the built-in ones. This is where site-specific formats belong.
+
+`python -m betayaki import` prints how many files were imported, skipped and failed, with reasons.
+
+## Statistics
+
+- **Per condition** (stills and standalone clips): reviewed count, passes, pass rate for each `condition_key`.
+- **Per ingredient**: for each tag, model, LoRA, step count, cfg, sampler and segment facet value, the pass rate with it and without it, and the sample sizes. Below `min_samples` the row is shown as undecided.
+- **Long videos**: wins, losses and draws from comparisons, grouped by what changed and by template.
+- Everything can be filtered by subject. Standalone clips and clips inside long videos are never mixed.
+
+## Interface
+
+1. **Browse**: thumbnail grid filtered by kind, subject, review state and record status.
+2. **Review**: one asset at a time with its settings beside it. `1` pass, `2` fail, letter keys toggle reasons, `Enter` confirms and advances, arrow keys move, `u` undoes the last verdict.
+3. **Long video**: player with the timeline beside it. The current segment is highlighted; clicking a segment seeks. Links to the source still and to each clip.
+4. **Compare**: two videos side by side with synchronised playback, their settings diffed, and a verdict.
+5. **Statistics**: the tables above; each row links to the assets behind it.
+
+The server binds to `127.0.0.1` by default, serves media only from inside configured roots, supports HTTP range requests for video, and works under a configurable base path.
