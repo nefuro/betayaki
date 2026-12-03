@@ -1,0 +1,106 @@
+import json
+import sqlite3
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from betayaki import db
+
+
+class LedgerTests(unittest.TestCase):
+    def setUp(self):
+        self.conn = db.connect(":memory:")
+        self.addCleanup(self.conn.close)
+        db.init(self.conn, "en")
+
+    def asset(self, path="still.png", **fields):
+        return db.upsert_asset(self.conn, "outputs", path, kind="still", subject="",
+                               source="test", **fields)
+
+    def scalar(self, query):
+        return self.conn.execute(query).fetchone()[0]
+
+    def test_seed_once(self):
+        for locale, label in (("en", "broken hands"), ("ja", "手の崩れ")):
+            with self.subTest(locale=locale):
+                conn = db.connect(":memory:")
+                self.addCleanup(conn.close)
+                db.init(conn, locale)
+                where = "WHERE code='still_broken_hands'"
+                self.assertEqual(conn.execute("SELECT label FROM reason " + where).fetchone()[0], label)
+                conn.execute("UPDATE reason SET label='custom', active=0 " + where)
+                db.init(conn, "en")
+                self.assertEqual(tuple(conn.execute("SELECT label, active FROM reason " + where).fetchone()),
+                                 ("custom", 0))
+                self.assertEqual(conn.execute("SELECT count(*) FROM reason").fetchone()[0], 17)
+                self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 1)
+
+    def test_file_connection(self):
+        with TemporaryDirectory() as folder:
+            conn = db.connect(Path(folder) / "ledger.sqlite")
+            try:
+                self.assertEqual(conn.execute("PRAGMA foreign_keys").fetchone()[0], 1)
+                self.assertEqual(conn.execute("PRAGMA journal_mode").fetchone()[0], "wal")
+            finally:
+                conn.close()
+
+    def test_reimport_and_undo(self):
+        a = self.asset(width=10, record_status="full")
+        b = self.asset("other.png")
+        recipe = db.set_recipe(self.conn, a, seed=2**64-1, raw={"key": 3})
+        self.assertEqual(self.scalar("SELECT seed FROM recipe"), str(2**64-1))
+        self.assertEqual(json.loads(self.scalar("SELECT raw FROM recipe")), {"key": 3})
+        first = db.add_verdict(self.conn, a, True)
+        second = db.add_verdict(self.conn, a, False, reasons=["still_broken_hands"])
+        self.conn.execute("INSERT INTO comparison(a_id,b_id,winner) VALUES (?,?,'draw')", (a, b))
+        self.assertEqual(self.asset(), a)
+        row = self.conn.execute("SELECT width,record_status,recipe_id FROM asset WHERE id=?", (a,)).fetchone()
+        self.assertEqual(tuple(row), (None, "unknown", recipe))
+        self.assertEqual(db.set_recipe(self.conn, a, steps=3), recipe)
+        self.assertIsNone(self.scalar("SELECT raw FROM recipe"))
+        self.assertEqual(self.scalar("SELECT count(*) FROM recipe"), 1)
+        self.assertEqual(self.scalar("SELECT count(*) FROM comparison"), 1)
+        self.assertEqual(db.latest_verdicts(self.conn, [a])[a]["id"], second)
+        self.assertEqual(db.latest_verdicts(self.conn, [b]), {})
+        db.undo_verdict(self.conn, a)
+        self.assertEqual(self.scalar("SELECT count(*) FROM verdict_reason"), 0)
+        self.assertEqual(db.latest_verdicts(self.conn)[a]["id"], first)
+
+    def test_replacements_and_savepoints(self):
+        a = self.asset()
+        template = db.get_or_create_template(self.conn, "short", [1, 2])
+        self.assertEqual(db.get_or_create_template(self.conn, "short"), template)
+        self.conn.execute("BEGIN")
+        db.replace_tags(self.conn, a, [("sky", False)])
+        db.replace_metrics(self.conn, a, {"score": 3})
+        segment = {"idx": 0, "facets": {"camera": "pan"}, "extra": [4], "seed": 2**64}
+        db.replace_segments(self.conn, a, [segment])
+        with self.assertRaises(sqlite3.IntegrityError):
+            db.replace_segments(self.conn, a, [segment, segment])
+        self.assertEqual(self.scalar("SELECT value FROM segment_facet"), "pan")
+        self.assertEqual(self.scalar("SELECT seed FROM segment"), str(2**64))
+        db.replace_segments(self.conn, a, [])
+        self.assertEqual(self.scalar("SELECT count(*) FROM segment_facet"), 0)
+        with self.assertRaises(sqlite3.IntegrityError):
+            db.add_verdict(self.conn, a, False, reasons=["missing"])
+        self.assertEqual(db.latest_verdicts(self.conn), {})
+        self.conn.rollback()
+        for table in ("metric", "tag"):
+            self.assertEqual(self.scalar(f"SELECT count(*) FROM {table}"), 0)
+
+    def test_checks(self):
+        a = self.asset()
+        b = self.asset("other.png")
+        for query, params in [
+            ("UPDATE asset SET kind='other'", ()),
+            ("UPDATE asset SET kind='clip'", ()),
+            ("UPDATE asset SET origin='standalone'", ()),
+            ("UPDATE asset SET kind='clip', origin='other'", ()),
+            ("UPDATE asset SET record_status='other'", ()),
+            ("UPDATE reason SET level='other' WHERE code='still_broken_hands'", ()),
+            ("INSERT INTO comparison(a_id,b_id,winner) VALUES (?,?,'other')", (a, b)),
+            ("INSERT INTO comparison(a_id,b_id,winner) VALUES (?,?,'a')", (a, a)),
+        ]:
+            with self.subTest(query=query), self.assertRaises(sqlite3.IntegrityError):
+                self.conn.execute(query, params)
+        self.conn.execute("UPDATE asset SET kind='clip', origin='standalone' WHERE id=?", (a,))

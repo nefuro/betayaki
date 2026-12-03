@@ -1,0 +1,84 @@
+import os
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from betayaki import config, paths
+from betayaki.config import Root
+
+
+class ConfigTests(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.folder = Path(temp.name)
+
+    def test_lookup(self):
+        user = self.folder / "betayaki" / "config.toml"
+        user.parent.mkdir()
+        env = self.folder / "env.toml"
+        explicit = self.folder / "explicit.toml"
+        for i, path in enumerate((user, env, explicit), 1):
+            path.write_text(f"min_samples = {i}", encoding="utf-8")
+        with patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.folder)}, clear=True), \
+                patch.object(sys, "platform", "linux"):
+            self.assertEqual(config.load().min_samples, 1)
+            os.environ["BETAYAKI_CONFIG"] = str(env)
+            self.assertEqual(config.load().min_samples, 2)
+            settings = config.load(explicit)
+            self.assertEqual(settings.min_samples, 3)
+            self.assertEqual(settings.ledger_path, self.folder / "betayaki.sqlite")
+            self.assertEqual(settings.thumbs_path, self.folder / "thumbs")
+            self.assertEqual(settings.importers_path, self.folder / "importers")
+
+    def test_invalid_config(self):
+        path = self.folder / "config.toml"
+        with self.assertRaisesRegex(FileNotFoundError, "config.example.toml"):
+            config.load(path)
+        for data, message in [
+            ('locale = "other"', "locale"), ("min_samples = true", "min_samples"),
+            ("facets = [1]", "facets"), ("server.port = 'a'", "port"),
+            ("roots = ['a']", "roots"), ("ledger_path = 1", "ledger_path"),
+            ("[[roots]]\nname=' '\npath='/outputs'", "root names"),
+            ("[[roots]]\nname='a'\npath='/outputs'\n" * 2, "unique"),
+            ("[[roots]]\nname='a'\npath='/outputs'\naliases=1", "aliases"),
+        ]:
+            with self.subTest(data=data), self.assertRaisesRegex(ValueError, message):
+                path.write_text(data, encoding="utf-8")
+                config.load(path)
+
+    def test_cli(self):
+        path = self.folder / "config.toml"
+        path.write_text('ledger_path = "data/ledger.sqlite"', encoding="utf-8")
+        for _ in range(2):
+            result = subprocess.run([sys.executable, "-m", "betayaki", "init", "--config", str(path)],
+                                    check=True, capture_output=True, text=True)
+            self.assertEqual(result.stdout.strip(), "1")
+        self.assertTrue((self.folder / "data" / "ledger.sqlite").is_file())
+
+
+class PathTests(unittest.TestCase):
+    def test_resolve(self):
+        roots = (Root("base", "/outputs", aliases=("C:/outputs", "//host/share")),
+                 Root("deep", "/outputs/project"))
+        for spelling, result in [
+            (r"c:\Outputs\.\Other\one\..\File.png", ("base", "Other/File.png")),
+            (r"\\HOST\Share\Dir\File.png", ("base", "Dir/File.png")),
+            ("/outputs/./other/../project/X.png", ("deep", "X.png")),
+            ("/Outputs/file", None), ("/outputs2/file", None), ("/outputs/../file", None),
+        ]:
+            with self.subTest(spelling=spelling):
+                self.assertEqual(paths.resolve(spelling, roots), result)
+
+    def test_subject_and_file(self):
+        rel = "project/series/file"
+        for depth, expected in enumerate(("", "project", "series", "")):
+            self.assertEqual(paths.subject_of(rel, depth), expected)
+        root = Root("outputs", "outputs")
+        self.assertEqual(paths.to_file(root, rel), Path("outputs", "project", "series", "file"))
+        for invalid in ("/absolute", "C:/file", r"\\host\share", "a/../b", r"..\b", "a/D:file"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                paths.to_file(root, invalid)
