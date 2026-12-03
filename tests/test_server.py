@@ -7,6 +7,7 @@ import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, redirect_stderr
+from datetime import datetime, timedelta, timezone
 from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
@@ -71,6 +72,25 @@ class ServerTest(unittest.TestCase):
         for query, total in [("tag=clouds&polarity=0", 1), ("tag=clouds&polarity=1", 0),
                              ("facet=motion&value=slow", 1), ("cohort=conditions", 2)]:
             self.assertEqual(self.data("/api/assets?"+query)["total"], total)
+
+    def test_local_review_days(self):
+        day = datetime.now(timezone.utc).date() - timedelta(days=3)
+        with closing(db.connect(self.config.ledger_path)) as conn, conn:
+            conn.execute("UPDATE verdict SET created_at=?", (f"{day} 23:30:00",))
+        for offset, expected in [(840, day + timedelta(days=1)), (-840, day), (0, day)]:
+            query = f"offset_minutes={offset}"
+            days = self.data("/api/stats/overview?" + query)["days"]
+            self.assertEqual([r["day"] for r in days if r["reviewed"]], [str(expected)])
+            self.assertEqual(self.data(f"/api/assets?day={expected}&{query}")["total"], 1)
+        for invalid in ("841", "-841", "text", "1.5"):
+            self.assertEqual(self.request("/api/stats/overview?offset_minutes=" + invalid)[0], 400)
+
+    def test_latest_failure_reason_filter(self):
+        with closing(db.connect(self.config.ledger_path)) as conn:
+            db.add_verdict(conn, self.still, False, reasons=["still_low_quality"])
+            self.assertEqual(self.data("/api/assets?reason=still_low_quality")["total"], 1)
+            db.add_verdict(conn, self.still, True)
+            self.assertEqual(self.data("/api/assets?reason=still_low_quality")["total"], 0)
 
     def test_templates(self):
         with closing(db.connect(self.config.ledger_path)) as conn:

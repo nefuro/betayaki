@@ -8,8 +8,9 @@ const dimensions = ['tag', 'negative_tag', 'model', 'lora', 'steps', 'cfg', 'sam
 const percent = n => n == null ? '—' : n.toLocaleString(document.documentElement.lang,
   {style: 'percent', maximumFractionDigits: 1});
 
-function rate(value, interval) {
+function rate(value, interval, passed, reviewed) {
   const cell = el('span', percent(value), 'stat-rate');
+  if (reviewed != null) cell.append(el('small', number(passed) + '/' + number(reviewed)));
   if (value == null) return cell;
   const track = el('span', null, 'stat-track');
   const fill = el('span', null, 'stat-fill');
@@ -26,6 +27,58 @@ function rate(value, interval) {
   return cell;
 }
 
+function difference(value, maximum) {
+  if (value == null) return '—';
+  const amount = (100 * value).toLocaleString(document.documentElement.lang,
+    {signDisplay: 'exceptZero', maximumFractionDigits: 1});
+  const cell = el('span', t('percentagePoints', {amount}), 'stat-difference');
+  const track = el('span', null, 'difference-track');
+  const fill = el('span', null, value < 0 ? 'difference-negative' : 'difference-positive');
+  fill.style.width = (maximum ? 50 * Math.abs(value) / maximum : 0) + '%';
+  track.append(fill);
+  cell.append(track);
+  return cell;
+}
+
+function reviewDays(days, browse, offset) {
+  const strip = el('div', null, 'review-days');
+  const max = Math.max(1, ...days.map(d => d.reviewed));
+  for (const {day, reviewed} of days) {
+    const date = new Date(day + 'T00:00:00Z').toLocaleDateString(document.documentElement.lang,
+      {dateStyle:'medium', timeZone:'UTC'});
+    const text = t('dailyCount', {date, count:number(reviewed)});
+    const bar = link('', browse({cohort:'independent',day,offset_minutes:offset}));
+    bar.title = text;
+    bar.setAttribute('aria-label', text);
+    const fill = el('span');
+    fill.style.height = (100 * reviewed / max) + '%';
+    bar.append(fill);
+    strip.append(bar);
+  }
+  return strip;
+}
+
+function failureBars(rows, browse) {
+  const chart = el('div', null, 'failure-reasons');
+  if (!rows.length) chart.append(el('p', t('emptyStats')));
+  for (const kind of ['still','clip','longform']) {
+    const reasons = rows.filter(r => r.level === kind);
+    if (!reasons.length) continue;
+    chart.append(el('h3', t(kind)));
+    const max = reasons[0].failures;
+    for (const reason of reasons) {
+      const row = link('', browse({cohort:'independent',kind,reason:reason.code,passed:0}));
+      const track = el('span', null, 'reason-track');
+      const fill = el('span');
+      fill.style.width = (100 * reason.failures / max) + '%';
+      track.append(fill);
+      row.append(el('span',reason.label), track, el('span',number(reason.failures)));
+      chart.append(row);
+    }
+  }
+  return chart;
+}
+
 export async function render(container, params, signal) {
   const meta = await metadata;
   const tab = tabs.includes(params.get('tab')) ? params.get('tab') : 'overview';
@@ -37,7 +90,7 @@ export async function render(container, params, signal) {
     return hash('statistics', p);
   }
   const browse = filters => hash('browse', {...scope, ...filters});
-  const nav = el('nav', null, 'segmented');
+  const nav = el('nav', null, 'segmented stats-tabs');
   nav.setAttribute('aria-label', t('statistics'));
   for (const name of tabs) {
     const a = link(t(name), target({tab:name, template:null, sort:null, group:null,
@@ -76,11 +129,12 @@ export async function render(container, params, signal) {
   const id = tab === 'templates' && params.get('template');
   const endpoint = tab === 'templates' ? (id ? 'templates/'+encodeURIComponent(id) : 'templates') : 'stats/'+tab;
   const query = {...scope};
+  if (tab === 'overview') query.offset_minutes = -new Date().getTimezoneOffset();
   if (tab === 'ingredients') Object.assign(query, {dimension, all:params.get('all') || '0'});
   const data = await api(endpoint, query, {signal});
   if (signal.aborted) return;
 
-  function table(title, columns, rows, url, custom={}) {
+  function table(title, columns, rows, url, custom={}, labels={}) {
     container.append(el('h2', t(title)));
     if (!rows.length) { container.append(el('p', t('emptyStats'))); return; }
     const sort = params.get('group') === title ? params.get('sort') || '' : '';
@@ -98,7 +152,7 @@ export async function render(container, params, signal) {
       const th = el('th');
       th.scope = 'col';
       if (col === key) th.setAttribute('aria-sort', sort.startsWith('-') ? 'descending' : 'ascending');
-      th.append(link(t(col), target({group:title,sort:sort===col ? '-'+col : col})));
+      th.append(link(t(labels[col] || col), target({group:title,sort:sort===col ? '-'+col : col})));
       head.append(th);
     }
     const body = grid.createTBody();
@@ -124,25 +178,32 @@ export async function render(container, params, signal) {
   }
   const undecided = r => r.undecided ? t('undecided') : '—';
   if (tab === 'overview') {
-    table('overview', ['kind','assets','reviewed','passed'], data.kinds,
-      r => browse({cohort:'independent',kind:r.kind}), {kind:r=>t(r.kind)});
-    table('dailyReviews', ['day','reviewed'], data.days, r=>browse({cohort:'independent',day:r.day}));
-    table('failureReasons',['label','level','failures'], data.reasons,
-      r=>browse({cohort:'independent',kind:r.level,reason:r.code}), {level:r=>t(r.level)});
+    const kinds = data.kinds.map(r => ({...r, rate:r.reviewed ? r.passed/r.reviewed : null}));
+    table('overview', ['kind','assets','reviewed','passed','rate'], kinds,
+      r => browse({cohort:'independent',kind:r.kind}), {kind:r=>t(r.kind),rate:r=>rate(r.rate)});
+    container.append(el('h2',t('dailyReviews')),reviewDays(data.days,browse,query.offset_minutes),
+      el('h2',t('failureReasons')),failureBars(data.reasons,browse));
   } else if (tab === 'conditions') {
-    table(tab,['condition_key','model','prompt','assets','reviewed','passed','rate','undecided'],data,
+    table(tab,['prompt','model','reviewed','passed','rate','undecided'],data,
       r=>browse({cohort:'conditions',condition:r.condition_key}),
-      {condition_key:r=>r.condition_key.slice(0,12),rate:r=>rate(r.rate),undecided});
+      {prompt:r=>{
+        const cell = el('span', r.prompt || '—');
+        cell.append(el('code',r.condition_key.slice(0,12),'stat-hash'));
+        return cell;
+      },reviewed:r=>number(r.reviewed)+'/'+number(r.assets),rate:r=>rate(r.rate),undecided},
+      {reviewed:'seedsReviewed'});
   } else if (tab === 'ingredients') {
-    container.append(el('p',t('ingredientHint')));
-    table(tab,['value','with_reviewed','with_passed','with_rate','without_reviewed','without_passed',
-      'without_rate','difference','undecided'],data,r=>{
+    container.append(el('p',t('ingredientHint'),'stat-hint'));
+    const max = data.reduce((m,r)=>Math.max(m,Math.abs(r.difference || 0)),0);
+    const rows = data.map(r=>({...r, evidence:r.in_every_result ? t('everyResult') : r.undecided ? t('undecided') : t('decided')}));
+    table(tab,['value','with_rate','without_rate','difference','evidence'],rows,r=>{
         let filter = {[dimension]:r.value};
         if (['tag','negative_tag'].includes(dimension)) filter = {tag:r.value,polarity:dimension==='tag' ? 0 : 1};
         if (dimension.startsWith('facet:')) filter = {kind:'clip',facet:dimension.slice(6),value:r.value};
         return browse({cohort:'conditions',reviewed:'yes',...filter});
-      },{with_rate:r=>rate(r.with_rate,r.interval),without_rate:r=>rate(r.without_rate),
-         difference:r=>percent(r.difference),undecided});
+      },{with_rate:r=>rate(r.with_rate,r.interval,r.with_passed,r.with_reviewed),
+         without_rate:r=>rate(r.without_rate,r.without_interval,r.without_passed,r.without_reviewed),
+         difference:r=>difference(r.difference,max)}, {with_rate:'withValue',without_rate:'withoutValue'});
   } else if (tab === 'comparisons') {
     table('byChange',['changed','wins','losses','draws'],data.changed,
       r=>browse({kind:scope.kind || 'longform',changed:r.changed}),{changed:r=>r.changed || '—'});

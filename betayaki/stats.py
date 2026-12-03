@@ -93,9 +93,11 @@ def ingredients(conn, dimension, *, subject=None, kind=None, min_samples=1, all=
         without_rate = _rate(without_passed, without_reviewed)
         row.update(without_reviewed=without_reviewed, without_passed=without_passed,
                    with_rate=with_rate, without_rate=without_rate, interval=_wilson(passed, reviewed),
+                   without_interval=_wilson(without_passed, without_reviewed),
+                   in_every_result=total > 0 and without_reviewed == 0,
                    undecided=min(reviewed, without_reviewed) < min_samples,
                    difference=None if with_rate is None or without_rate is None else with_rate - without_rate)
-    return rows
+    return sorted(rows, key=lambda r: (r["undecided"], r["difference"] is None, -abs(r["difference"] or 0)))
 
 
 def comparisons(conn, *, subject=None, kind=None):
@@ -123,8 +125,17 @@ def comparisons(conn, *, subject=None, kind=None):
     return {"changed": changed, "pairs": pairs}
 
 
-def overview(conn, *, subject=None, kind=None):
-    """Summarize current judgments, their UTC dates, and their failure reasons."""
+def utc_offset(minutes):
+    """Validate a whole-minute offset east of UTC."""
+    offset = int(minutes)
+    if not -840 <= offset <= 840:
+        raise ValueError("Invalid UTC offset")
+    return offset
+
+
+def overview(conn, *, subject=None, kind=None, offset_minutes=0):
+    """Summarize current judgments, their local dates, and their failure reasons."""
+    offset = utc_offset(offset_minutes)
     where, args = _scope(subject, kind, include_longform=True)
     source = f"FROM asset a {_LATEST}"
     rows = _rows(conn, f"""SELECT a.kind,count(*) AS assets,count(v.id) AS reviewed,
@@ -132,11 +143,11 @@ def overview(conn, *, subject=None, kind=None):
     counts = {row["kind"]: row for row in rows}
     rows = [counts.get(k, dict(kind=k, assets=0, reviewed=0, passed=0))
             for k in ([kind] if kind else ("still", "clip", "longform"))]
-    today = datetime.now(timezone.utc).date()
+    today = (datetime.now(timezone.utc) + timedelta(minutes=offset)).date()
     start = today - timedelta(days=29)
-    daily = dict(conn.execute(f"""SELECT date(v.created_at),count(*) {source}
-        WHERE {where} AND date(v.created_at) BETWEEN ? AND ? GROUP BY date(v.created_at)""",
-                              [*args, start.isoformat(), today.isoformat()]))
+    daily = dict(conn.execute(f"""SELECT date(v.created_at, ?) AS day,count(*) {source}
+        WHERE {where} AND day BETWEEN ? AND ? GROUP BY day""",
+                              [f"{offset} minutes", *args, start.isoformat(), today.isoformat()]))
     days = [(start + timedelta(days=n)).isoformat() for n in range(30)]
     reasons = _rows(conn, f"""SELECT r.level,r.code,r.label,count(DISTINCT v.id) AS failures
         {source} JOIN verdict_reason vr ON vr.verdict_id=v.id JOIN reason r ON r.code=vr.reason_code

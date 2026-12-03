@@ -80,6 +80,8 @@ def dispatch(handler, conn, route, params):
             conn, params.get("dimension", "tag"), all=params.get("all") in ("1", "true"), **scope)
         handler.respond(200, _order(rows, sort, limit))
     elif read and endpoint in ("overview", "comparisons"):
+        if endpoint == "overview":
+            scope["offset_minutes"] = params.get("offset_minutes", 0)
         groups = getattr(stats, endpoint)(conn, **scope)
         handler.respond(200, {k: _order(rows, sort, limit) for k, rows in groups.items()})
     elif route == "/api/templates" and handler.command == "POST":

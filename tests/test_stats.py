@@ -53,6 +53,27 @@ class StatisticsTests(unittest.TestCase):
         self.assertEqual((row["value"],row["with_reviewed"],row["without_rate"]), ("slow",1,None))
         self.assertEqual(stats.ingredients(self.conn,"facet:motion",kind="still"), [])
 
+    def test_default_ingredient_order(self):
+        # Six reviewed assets, half passed. The rare value has a large difference
+        # but only one observation, and the universal value has no comparison.
+        for i in range(6):
+            aid = db.upsert_asset(self.conn, "r", str(i), kind="still", subject="order", source="test")
+            db.add_verdict(self.conn, aid, i < 3)
+            tags = ["universal"]
+            if i >= 3:
+                tags.append("negative")
+            if i in (0, 1, 3):
+                tags.append("mixed")
+            if i == 0:
+                tags.append("rare")
+            db.replace_tags(self.conn, aid, [(tag, False) for tag in tags])
+        rows = stats.ingredients(self.conn, "tag", subject="order", min_samples=2, all=True)
+        self.assertEqual([r["value"] for r in rows], ["negative", "mixed", "rare", "universal"])
+        self.assertEqual([r["undecided"] for r in rows], [False, False, True, True])
+        self.assertEqual([r["in_every_result"] for r in rows], [False, False, False, True])
+        self.assertIsNone(rows[-1]["without_interval"])
+        self.assertAlmostEqual(rows[0]["without_interval"][1], 1)
+
     def test_overview(self):
         data = stats.overview(self.conn, subject="group")
         self.assertEqual([(r["assets"],r["reviewed"],r["passed"]) for r in data["kinds"]], [(3,2,1),(1,1,1),(0,0,0)])
