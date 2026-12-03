@@ -56,7 +56,7 @@ class ConfigTests(unittest.TestCase):
         for _ in range(2):
             result = subprocess.run([sys.executable, "-m", "betayaki", "init", "--config", str(path)],
                                     check=True, capture_output=True, text=True)
-            self.assertEqual(result.stdout.strip(), "1")
+            self.assertEqual(result.stdout.strip(), "2")
         self.assertTrue((self.folder / "data" / "ledger.sqlite").is_file())
 
 

@@ -127,7 +127,11 @@ def _initial_schema(conn, locale):
                          (f"{level}_{slug}", level, label, key))
 
 
-_MIGRATIONS = (_initial_schema,)
+def _file_size(conn, locale):
+    conn.execute("ALTER TABLE asset ADD COLUMN file_size INTEGER")
+
+
+_MIGRATIONS = (_initial_schema, _file_size)
 
 
 def init(conn, locale):
@@ -141,7 +145,7 @@ def init(conn, locale):
 
 
 _ASSET_FIELDS = ("origin", "parent_id", "template_id", "condition_key", "width", "height",
-                 "duration_s", "fps", "record_status", "file_mtime", "imported_at")
+                 "duration_s", "fps", "record_status", "file_mtime", "file_size", "imported_at")
 _RECIPE_FIELDS = ("model", "steps", "cfg", "sampler", "scheduler", "seed", "size", "loras",
                   "prompt", "negative", "tool", "tool_sha256", "method", "preset", "raw")
 
