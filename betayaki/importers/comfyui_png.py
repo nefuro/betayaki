@@ -1,11 +1,11 @@
 """Import the API-format graph embedded by ComfyUI."""
 import json
-import re
 from collections import deque
 from pathlib import Path, PurePosixPath
 
 from .base import Context, Record
 from .png import read_png
+from .prompt import prompt_tags
 
 NAME = "comfyui_png"
 
@@ -51,19 +51,6 @@ def _text(nodes, link, branch):
             for value in inputs.values():
                 if isinstance(value, str):
                     return value
-
-
-def _tags(prompt):
-    tags = []
-    text = re.sub(r"<[^>]*>", "", prompt or "")
-    text = re.sub(r":\s*[-+]?(?:\d+(?:\.\d*)?|\.\d+)[ \t]*(?=[])},\n]|$)", "", text)
-    # Match escape pairs first so escaped delimiters survive verbatim.
-    text = re.sub(r"\\.|[][(){}]", lambda m: m[0] if m[0].startswith("\\") else "", text)
-    for token in re.split(r"[,\n]|\bBREAK\b", text):
-        tag = " ".join(token.split())
-        if tag and tag not in tags:
-            tags.append(tag)
-    return tags
 
 
 def _scalar(inputs, key, types):
@@ -122,8 +109,7 @@ def read(file: Path, ctx: Context) -> Record | None:
         if isinstance(source.get("width"), int) and isinstance(source.get("height"), int):
             rec.size = f"{source['width']}x{source['height']}"
             break
-    rec.tags = [(tag, negative) for negative, prompt in ((False, rec.prompt), (True, rec.negative))
-                for tag in _tags(prompt)]
+    rec.tags = prompt_tags(rec.prompt, rec.negative)
     if rec.model and rec.seed is not None and rec.steps is not None and rec.prompt:
         rec.record_status = "full"
     return rec

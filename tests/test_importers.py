@@ -9,10 +9,12 @@ from contextlib import redirect_stderr
 from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
-from betayaki import db
+from betayaki import db, record
 from betayaki.config import Root, load
-from betayaki.importers import comfyui_png
+from betayaki.importers import a1111_png, comfyui_png, swarmui
+from betayaki.importers.probe import probe
 from betayaki.importers.base import Record, Report, condition_key, scan
 from betayaki.importers.png import read_png
 
@@ -137,6 +139,138 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(condition_key(a), condition_key(b))
         b.loras[0]["weight"] = 1.25
         self.assertNotEqual(condition_key(a), condition_key(b))
+
+
+    def test_sidecar_timeline(self):
+        self.write_graph(graph())
+        final, clip = self.root / "final.mp4", self.root / "part.mp4"
+        final.touch()
+        clip.touch()
+        segments = [dict(idx=0, start_s=0, end_s=2, prompt="hold"),
+                    dict(idx=1, start_s=2, end_s=5, clip=clip, prompt="turn", seed=42,
+                         facets={"motion": "turn"}, extra={"scale": 2})]
+        params = dict(model="model", steps=4, cfg=1.5, sampler="sample", scheduler="normal",
+                      seed=2**64-1, size="80x60", loras=[{"name": "shape", "weight": 0.5}],
+                      metrics={"score": 3, "note": "omit", "flag": True})
+        sidecar = record.write(final, kind="longform", segments=segments, params=params,
+                               method="pipeline", preset="slow", prompt="shared", negative="blur",
+                               source_image=self.file, template="sequence", gen_min=1.2)
+        with patch("betayaki.importers.probe.shutil.which", return_value=None):
+            report = scan(self.conn, self.config)
+        self.assertEqual((report.imported, report.failed, report.unresolved), (2, 0, []))
+        assets = {r["relpath"]: r for r in self.conn.execute("SELECT * FROM asset")}
+        movie, part = assets[final.name], assets[clip.name]
+        for asset in (movie, part):
+            self.assertEqual(asset["parent_id"], assets[self.file.name]["id"])
+            self.assertEqual(asset["record_status"], "full")
+            self.assertIsNone(asset["fps"])
+            recipe = self.conn.execute("SELECT * FROM recipe WHERE id=?", (asset["recipe_id"],)).fetchone()
+            self.assertEqual((recipe["seed"], recipe["cfg"], recipe["prompt"]),
+                             (str(2**64-1), 1.5, "shared"))
+            self.assertEqual(json.loads(recipe["raw"]), record.load(sidecar))
+        self.assertEqual(part["origin"], "in_longform")
+        seg = self.conn.execute("SELECT * FROM segment WHERE asset_id=? AND idx=1", (movie["id"],)).fetchone()
+        self.assertEqual((seg["start_s"], seg["end_s"], seg["clip_id"], seg["seed"]), (2, 5, part["id"], "42"))
+        self.assertEqual(json.loads(seg["extra"]), {"scale": 2})
+        child = self.conn.execute("SELECT * FROM segment WHERE asset_id=?", (part["id"],)).fetchone()
+        self.assertEqual((child["idx"], child["start_s"], child["end_s"], child["prompt"], child["seed"]),
+                         (0, 0, 3, "turn", "42"))
+        self.assertEqual(list(r[0] for r in self.conn.execute("SELECT value FROM segment_facet")), ["turn"] * 2)
+        self.assertEqual(dict(self.conn.execute("SELECT key,value FROM metric")), {"score": 3, "gen_min": 1.2})
+        template = self.conn.execute("SELECT segments FROM template WHERE id=?", (movie["template_id"],)).fetchone()
+        self.assertEqual(json.loads(template[0]), [{"duration_s": 2, "facets": {}},
+                                                  {"duration_s": 3, "facets": {"motion": "turn"}}])
+
+    def test_sidecar_precedence(self):
+        self.write_graph(graph())
+        record.write(self.file, kind="still", prompt="sidecar prompt", params={"model": "preferred"},
+                     segments=[{"idx": 0, "prompt": "sidecar prompt"}])
+        with patch("betayaki.importers.probe.shutil.which", return_value=None), \
+                patch.object(comfyui_png, "read", side_effect=AssertionError("covered by sidecar")):
+            for full in (False, False, True):
+                if full:
+                    png(self.file, chunk(b"tEXt", b"prompt\0" + json.dumps(graph(), indent=2).encode()))
+                result = scan(self.conn, self.config, full=full)
+                self.assertEqual(result.failed, 0, result.reasons)
+                row = self.conn.execute("SELECT source, prompt FROM asset JOIN recipe ON recipe.id=recipe_id")
+                self.assertEqual([tuple(r) for r in row], [("sidecar", "sidecar prompt")])
+
+    def test_probe_video(self):
+        data = {"streams": [{"codec_type": "audio"}, {"codec_type": "video", "width": 80, "height": 60,
+                 "avg_frame_rate": "0/0", "r_frame_rate": "30000/1001"}], "format": {"duration": "3.25"}}
+        with patch("betayaki.importers.probe.shutil.which", return_value="ffprobe"), \
+                patch("betayaki.importers.probe.subprocess.run") as run:
+            run.return_value.stdout = json.dumps(data)
+            self.assertEqual(probe(self.file), dict(width=80, height=60, fps=30000/1001, duration_s=3.25))
+            self.assertGreater(run.call_args.kwargs["timeout"], 0)
+            run.side_effect = subprocess.TimeoutExpired("ffprobe", 10)
+            self.assertTrue(all(v is None for v in probe(self.file).values()))
+
+    def test_standalone_clip_and_unresolved_parent(self):
+        final = self.root / "clip.mp4"
+        final.touch()
+        outside = self.root.parent / "missing.png"
+        record.write(final, kind="clip", segments=[{"idx": 0, "prompt": "pan", "clip": final}],
+                     source_image=outside, params={"model": ["wrong type"], "steps": True})
+        with patch("betayaki.importers.sidecar.probe",
+                   return_value=dict(width=80, height=60, duration_s=2.5, fps=24)) as mocked:
+            report = scan(self.conn, self.config)
+        mocked.assert_called_once_with(final)
+        self.assertEqual((report.failed, report.imported, len(report.unresolved)), (0, 1, 1))
+        row = self.conn.execute("SELECT origin, record_status, width, height, duration_s, fps, "
+                                "model, steps, raw FROM asset JOIN recipe ON recipe_id=recipe.id").fetchone()
+        self.assertEqual(tuple(row)[:-1], ("standalone", "partial", 80, 60, 2.5, 24, None, None))
+        self.assertEqual(json.loads(row["raw"])["source_image"], outside.as_posix())
+
+    def test_a1111_blocks(self):
+        settings = ('Steps: 12, Sampler: Euler, Schedule type: Normal, CFG scale: 7.5, Seed: 42, '
+                    'Size: 80x60, Model: "sample, version 2", Model hash: abc123, Extra: "a, b"')
+        for neg in ("", "Negative prompt: blur,\nnoise\n"):
+            text = "Shape,\n(Line:1.2), <lora:form:0.5>\n" + neg + settings
+            png(self.file, chunk(b"tEXt", b"parameters\0" + text.encode()))
+            rec = a1111_png.read(self.file, None)
+            self.assertEqual((rec.steps, rec.sampler, rec.scheduler, rec.cfg, rec.seed, rec.size),
+                             (12, "Euler", "Normal", 7.5, 42, "80x60"))
+            self.assertEqual(rec.model, "sample, version 2")
+            self.assertEqual(rec.prompt, "Shape,\n(Line:1.2), <lora:form:0.5>")
+            self.assertEqual(rec.negative, "blur,\nnoise" if neg else None)
+            self.assertEqual(rec.loras, [{"name": "form", "weight": 0.5}])
+            self.assertEqual(rec.tags, [("Shape", False), ("Line", False)] +
+                             ([("blur", True), ("noise", True)] if neg else []))
+            self.assertEqual(rec.raw["parameters"]["Extra"], "a, b")
+            self.assertEqual(rec.raw["parameters"]["Model hash"], "abc123")
+            self.assertEqual(rec.raw["text"], text)
+        self.assertEqual(scan(self.conn, self.config).imported, 1)
+        self.assertEqual(self.conn.execute("SELECT source FROM asset").fetchone()[0], "a1111_png")
+
+    def test_swarm_metadata(self):
+        params = dict(Model="model", Steps="12.0", CFGScale="3.5", sampler="sample", scheduler="normal",
+                      width="80", height=60, Prompt="Shape, <lora:line:0.75>", NegativePrompt="blur",
+                      loras=["form", "line"], loraweights=["0.5", "0.75"], future={"other": 1})
+        keys = []
+        for seed in ("18446744073709551615", "7"):
+            params["seed"] = seed
+            raw = {"sui_image_params": params, "extra": "future"}
+            png(self.file, chunk(b"tEXt", b"parameters\0" + json.dumps(raw).encode()))
+            rec = swarmui.read(self.file, None)
+            self.assertEqual(rec.raw, raw)
+            self.assertEqual((rec.steps, rec.cfg, rec.seed, rec.size), (12, 3.5, int(seed), "80x60"))
+            self.assertEqual(rec.tags, [("Shape", False), ("blur", True)])
+            self.assertEqual(rec.loras, [{"name": "form", "weight": .5}, {"name": "line", "weight": .75}])
+            keys.append(condition_key(rec))
+            params.update(loras="form", loraweights="0.5")
+        self.assertEqual(*keys)
+        self.assertIsNone(a1111_png.read(self.file, None))
+        self.assertEqual(scan(self.conn, self.config).imported, 1)
+        self.assertEqual(self.conn.execute("SELECT source FROM asset").fetchone()[0], "swarmui")
+
+    def test_upgrade_reconsiders_previously_declined_png(self):
+        png(self.file, chunk(b"tEXt", b"parameters\0Shape\nSteps: 12, Model: sample"))
+        self.assertEqual(scan(self.conn, self.config, importers=[comfyui_png]).skipped, 1)
+        self.conn.execute("PRAGMA user_version = 3")
+        db.init(self.conn, "en")
+        self.assertEqual(scan(self.conn, self.config).imported, 1)
+        self.assertEqual(self.conn.execute("SELECT source FROM asset").fetchone()[0], "a1111_png")
 
     def test_incremental(self):
         data = graph()
