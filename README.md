@@ -6,7 +6,24 @@ A contact sheet for generated images and videos.
 
 [日本語の説明](README.ja.md)
 
-> Status: early development. Nothing here is usable yet.
+Betayaki is usable and pre-1.0. File formats and interfaces may change.
+
+## Quick start
+
+From the checkout, create a config and set your output folder as a root, then run the following commands. [Set up the config](docs/getting-started.md)
+
+```sh
+python -m betayaki init
+python -m betayaki import
+python -m betayaki serve
+```
+
+## Documentation
+
+- [Getting started](docs/getting-started.md) · [日本語](docs/getting-started.ja.md)
+- [Record a generation run](docs/recording.md)
+- [Write an importer](docs/importers.md)
+- [Serve to other devices](docs/serving.md)
 
 ## The problem
 

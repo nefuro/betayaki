@@ -52,7 +52,7 @@ class ImportTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        folder = Path(tmp.name)
+        folder = Path(tmp.name).resolve()
         self.root = folder / "media"
         self.root.mkdir()
         self.file = self.root / "image.png"
@@ -79,7 +79,7 @@ class ImportTests(unittest.TestCase):
         self.assertEqual((rec.seed, rec.steps, rec.cfg, rec.model, rec.sampler, rec.scheduler),
                          (0, 12, 4.5, "model", "sample", "normal"))
         self.assertEqual((rec.width, rec.height, rec.size, rec.record_status), (12, 8, "48x32", "full"))
-        self.assertEqual(rec.tags, [("Shape", False), ("Line", False), ("noise", True), ("blur", True)])
+        self.assertEqual(rec.tags, [("Shape", False, 0), ("Line", False, 1), ("noise", True, 0), ("blur", True, 1)])
         self.assertEqual(rec.raw, data)
 
     def test_loras_and_linked_text(self):
@@ -119,7 +119,7 @@ class ImportTests(unittest.TestCase):
         data = graph()
         data["pos"]["inputs"]["text"] = r"({[tag a], (tag b:0.8)}:1.2), name \(series\)"
         rec = self.write_graph(data)
-        self.assertEqual([tag for tag, neg in rec.tags if not neg], ["tag a", "tag b", r"name \(series\)"])
+        self.assertEqual([tag for tag, neg, _ in rec.tags if not neg], ["tag a", "tag b", r"name \(series\)"])
 
     def test_unknown_graph(self):
         data = graph()
@@ -235,8 +235,8 @@ class ImportTests(unittest.TestCase):
             self.assertEqual(rec.prompt, "Shape,\n(Line:1.2), <lora:form:0.5>")
             self.assertEqual(rec.negative, "blur,\nnoise" if neg else None)
             self.assertEqual(rec.loras, [{"name": "form", "weight": 0.5}])
-            self.assertEqual(rec.tags, [("Shape", False), ("Line", False)] +
-                             ([("blur", True), ("noise", True)] if neg else []))
+            self.assertEqual(rec.tags, [("Shape", False, 0), ("Line", False, 1)] +
+                             ([("blur", True, 0), ("noise", True, 1)] if neg else []))
             self.assertEqual(rec.raw["parameters"]["Extra"], "a, b")
             self.assertEqual(rec.raw["parameters"]["Model hash"], "abc123")
             self.assertEqual(rec.raw["text"], text)
@@ -255,7 +255,7 @@ class ImportTests(unittest.TestCase):
             rec = swarmui.read(self.file, None)
             self.assertEqual(rec.raw, raw)
             self.assertEqual((rec.steps, rec.cfg, rec.seed, rec.size), (12, 3.5, int(seed), "80x60"))
-            self.assertEqual(rec.tags, [("Shape", False), ("blur", True)])
+            self.assertEqual(rec.tags, [("Shape", False, 0), ("blur", True, 0)])
             self.assertEqual(rec.loras, [{"name": "form", "weight": .5}, {"name": "line", "weight": .75}])
             keys.append(condition_key(rec))
             params.update(loras="form", loraweights="0.5")
@@ -266,8 +266,12 @@ class ImportTests(unittest.TestCase):
 
     def test_upgrade_reconsiders_previously_declined_png(self):
         png(self.file, chunk(b"tEXt", b"parameters\0Shape\nSteps: 12, Model: sample"))
-        self.assertEqual(scan(self.conn, self.config, importers=[comfyui_png]).skipped, 1)
+        self.conn = db.connect(":memory:")
+        self.addCleanup(self.conn.close)
+        for migration in db._MIGRATIONS[:3]:
+            migration(self.conn, "en")
         self.conn.execute("PRAGMA user_version = 3")
+        self.assertEqual(scan(self.conn, self.config, importers=[comfyui_png]).skipped, 1)
         db.init(self.conn, "en")
         self.assertEqual(scan(self.conn, self.config).imported, 1)
         self.assertEqual(self.conn.execute("SELECT source FROM asset").fetchone()[0], "a1111_png")

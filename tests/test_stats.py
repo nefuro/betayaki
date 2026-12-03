@@ -117,7 +117,7 @@ class IngredientPerformanceTests(unittest.TestCase):
                 SELECT i,'still','media',i,'sample','test' FROM n""")
             conn.execute("INSERT INTO verdict(asset_id,passed) SELECT id,id%2 FROM asset")
             conn.execute("""WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i<39)
-                INSERT INTO tag SELECT a.id,'tag'||((a.id+i)%200),0 FROM asset a CROSS JOIN n""")
+                INSERT INTO tag(asset_id,tag,negative,position) SELECT a.id,'tag'||((a.id+i)%200),0,i FROM asset a CROSS JOIN n""")
             conn.commit()
             start = time.perf_counter()
             rows = stats.ingredients(conn,"tag",min_samples=4)

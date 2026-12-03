@@ -4,7 +4,7 @@ import {saveTemplate} from '../templates.js';
 import {api, metadata} from '../api.js';
 import {t} from '../i18n.js';
 import {canUndo, judge, undo} from '../judgments.js';
-import {badge, button, el, filters, hash, link, number, reviewLink, shortcuts, toast} from '../ui.js';
+import {badge, button, el, filters, hash, link, number, reviewLink, shortcuts, toast, localTime} from '../ui.js';
 
 function settings(recipe, item) {
   const list = el('dl');
@@ -202,7 +202,7 @@ export async function render(container, params, signal) {
   for (const v of item.verdicts) {
     const row = el('p');
     const labels = v.reasons.map(r => r.segment_idx == null ? r.label : r.label + ' · ' + segmentName(r.segment_idx));
-    row.append(badge(v), ' ', [v.created_at, ...labels, v.note].filter(Boolean).join(' · '));
+    row.append(badge(v), ' ', [localTime(v.created_at), ...labels, v.note].filter(Boolean).join(' · '));
     panel.append(row);
   }
   const raw = el('details');

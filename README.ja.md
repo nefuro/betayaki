@@ -6,7 +6,24 @@
 
 [English](README.md)
 
-> 状態: 開発初期。まだ使えるものはありません。
+現在のバージョンで取り込み・閲覧・レビューができます。1.0 リリース前のため、ファイル形式やインターフェースは変更されることがあります。
+
+## クイックスタート
+
+設定ファイルを作って出力フォルダを登録したら、リポジトリのフォルダで次のコマンドを実行してください。[設定の手順](docs/getting-started.ja.md)
+
+```sh
+python -m betayaki init
+python -m betayaki import
+python -m betayaki serve
+```
+
+## ドキュメント
+
+- [はじめて使う方へ](docs/getting-started.ja.md)・[English](docs/getting-started.md)
+- [生成スクリプトから記録する（英語）](docs/recording.md)
+- [インポーターを書く（英語）](docs/importers.md)
+- [ほかの端末から使う（英語）](docs/serving.md)
 
 ## 解決したいこと
 

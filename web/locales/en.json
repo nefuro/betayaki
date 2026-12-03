@@ -181,5 +181,7 @@
   "settingsDiff": "Settings comparison",
   "whatChanged": "What changed",
   "judgment": "Record a result",
-  "segmentClips": "Segment clips"
+  "segmentClips": "Segment clips",
+  "emptyRoot": "Add your output folder as a [[roots]] entry in config.toml.",
+  "emptyImport": "Run python -m betayaki import, then reload Browse."
 }

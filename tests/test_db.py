@@ -33,7 +33,7 @@ class LedgerTests(unittest.TestCase):
                 self.assertEqual(tuple(conn.execute("SELECT label, active FROM reason " + where).fetchone()),
                                  ("custom", 0))
                 self.assertEqual(conn.execute("SELECT count(*) FROM reason").fetchone()[0], 17)
-                self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 5)
+                self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 6)
 
     def test_upgrade_preserves_comparisons(self):
         old = db.connect(":memory:")
@@ -49,6 +49,20 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(db.list_comparisons(old), before)
         db.undo_comparison(old, 12)
         self.assertGreater(db.add_comparison(old, *videos, "seed", "b"), 12)
+
+    def test_tag_upgrade_invalidates_scan_cache_once(self):
+        old = db.connect(":memory:")
+        self.addCleanup(old.close)
+        for migration in db._MIGRATIONS[:5]:
+            migration(old, "en")
+        old.execute("PRAGMA user_version=5")
+        cached = ("output", "sample.png", 5, 1, "sample", "imported")
+        old.execute("INSERT INTO scan_file VALUES (?,?,?,?,?,?)", cached)
+        db.init(old, "en")
+        self.assertEqual(old.execute("SELECT count(*) FROM scan_file").fetchone()[0], 0)
+        old.execute("INSERT INTO scan_file VALUES (?,?,?,?,?,?)", cached)
+        db.init(old, "en")
+        self.assertEqual(old.execute("SELECT count(*) FROM scan_file").fetchone()[0], 1)
 
     def test_file_connection(self):
         with TemporaryDirectory() as folder:

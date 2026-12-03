@@ -35,7 +35,8 @@ class Config:
     importers_path: Path
 
 
-def _default_path():
+def default_path() -> Path:
+    """Return the platform default configuration file location."""
     if sys.platform == "win32":
         folder = Path(os.environ["APPDATA"])
     elif sys.platform == "darwin":
@@ -60,7 +61,7 @@ def _strings(table, key, default):
 
 
 def load(path: str | Path | None = None) -> Config:
-    path = Path(path or os.environ.get("BETAYAKI_CONFIG") or _default_path()).absolute()
+    path = Path(path or os.environ.get("BETAYAKI_CONFIG") or default_path()).absolute()
     try:
         with path.open("rb") as stream:
             data = tomllib.load(stream)

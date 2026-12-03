@@ -6,6 +6,10 @@ import {button, el, filters, hash, link, number, reviewLink, shortcuts} from '..
 export async function render(container, params, signal) {
   const meta = await metadata;
   if (signal.aborted) return;
+  if (Object.values(meta.counts).every(count => count === 0)) {
+    container.append(el('p', t('emptyRoot')), el('p', t('emptyImport')));
+    return;
+  }
   params = filters(params);
   const form = el('form', null, 'filters');
   const kinds = el('div', null, 'segmented');

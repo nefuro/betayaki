@@ -124,7 +124,7 @@ class _Handler(BaseHTTPRequestHandler):
             raise _Error(404)
         with path.open("rb") as stream:
             size = os.fstat(stream.fileno()).st_size
-            mime = {".js": "text/javascript", ".json": "application/json"}.get(path.suffix.lower())
+            mime = {".js": "text/javascript", ".json": "application/json", ".svg": "image/svg+xml"}.get(path.suffix.lower())
             mime = mime or mimetypes.guess_type(path.name)[0] or "application/octet-stream"
             extra = dict(headers or {})
             if ranges:
@@ -242,6 +242,8 @@ class _Handler(BaseHTTPRequestHandler):
             read = self.command in ("GET", "HEAD")
             if read and route == "/":
                 return self.file(_WEB / "index.html")
+            if read and route == "/favicon.ico":
+                return self.file(_WEB / "favicon.svg")
             if read and route.startswith("/static/"):
                 parts = route.removeprefix("/static/").split("/")
                 if any(p in ("", ".", "..") or "\\" in p or PureWindowsPath(p).drive for p in parts):
@@ -358,6 +360,10 @@ def create_server(config, *, port=None):
 
 def serve(config):
     with create_server(config) as server:
+        with closing(db.connect(config.ledger_path)) as conn:
+            if not conn.execute("SELECT 1 FROM asset LIMIT 1").fetchone():
+                messages = json.loads((_WEB / "locales" / f"{config.locale}.json").read_text(encoding="utf-8"))
+                print(messages["emptyRoot"], messages["emptyImport"], sep="\n")
         print(f"http://{config.server.host}:{server.server_port}{config.server.base_path.rstrip('/')}/", flush=True)
         try:
             server.serve_forever()

@@ -30,6 +30,10 @@ export function button(text, action, key) {
   return node;
 }
 
+export function localTime(utc) {
+  return new Date(utc).toLocaleString();
+}
+
 export function number(n) {
   return n.toLocaleString(document.documentElement.lang);
 }

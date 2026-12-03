@@ -164,7 +164,12 @@ def _comparison_ids(conn, locale):
     conn.execute("ALTER TABLE comparison_new RENAME TO comparison")
 
 
-_MIGRATIONS = (_initial_schema, _file_size, _scan_files, _rescan_image_metadata, _comparison_ids)
+def _tag_positions(conn, locale):
+    conn.execute("ALTER TABLE tag ADD COLUMN position INTEGER")
+    conn.execute("DELETE FROM scan_file")
+
+
+_MIGRATIONS = (_initial_schema, _file_size, _scan_files, _rescan_image_metadata, _comparison_ids, _tag_positions)
 
 
 def init(conn, locale):
@@ -248,11 +253,12 @@ def replace_segments(conn, asset_id, segments):
 
 
 def replace_tags(conn, asset_id, tags):
-    """Replace (tag, negative) pairs."""
+    """Replace ordered (tag, negative, position) entries or legacy pairs."""
     with _atomic(conn):
         conn.execute("DELETE FROM tag WHERE asset_id=?", (asset_id,))
-        conn.executemany("INSERT INTO tag(asset_id,tag,negative) VALUES (?,?,?)",
-                         ((asset_id, tag, negative) for tag, negative in tags))
+        conn.executemany("INSERT INTO tag(asset_id,tag,negative,position) VALUES (?,?,?,?)",
+                         ((asset_id, *entry) if len(entry) == 3 else (asset_id, *entry, i)
+                          for i, entry in enumerate(tags)))
 
 
 def replace_metrics(conn, asset_id, metrics):
@@ -325,7 +331,8 @@ def list_comparisons(conn, asset_id=None):
     where = "" if asset_id is None else "WHERE ? IN (c.a_id,c.b_id)"
     limit = "LIMIT 50" if asset_id is None else ""
     return [dict(row) for row in conn.execute(
-        f"SELECT c.*, a.relpath AS a_path,b.relpath AS b_path FROM comparison c "
+        "SELECT c.id,c.a_id,c.b_id,c.changed,c.winner,c.note,strftime('%Y-%m-%dT%H:%M:%SZ',c.created_at) AS created_at, "
+        "a.relpath AS a_path,b.relpath AS b_path FROM comparison c "
         f"JOIN asset a ON a.id=c.a_id JOIN asset b ON b.id=c.b_id {where} "
         f"ORDER BY c.created_at DESC,c.id DESC {limit}", () if asset_id is None else (asset_id,))]
 
