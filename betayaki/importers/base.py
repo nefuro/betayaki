@@ -127,13 +127,20 @@ class Report:
 
 def _store(conn, root, rel, rec, source, stat, refs):
     template = None
-    if rec.template:
+    if rec.template or rec.kind == "longform":
         timeline = []
         for seg in sorted(rec.segments, key=lambda s: s["idx"]):
             start, end = seg.get("start_s"), seg.get("end_s")
             duration = end - start if start is not None and end is not None else None
-            timeline.append({"duration_s": duration, "facets": seg.get("facets", {})})
-        template = db.get_or_create_template(conn, rec.template, timeline)
+            timeline.append({"idx": seg["idx"], "duration_s": duration, "facets": seg.get("facets", {})})
+        if rec.template:
+            template = db.get_or_create_template(conn, rec.template, timeline)
+        else:
+            # A reviewer can save an unnamed timeline as a template between scans.
+            previous = conn.execute("SELECT t.id,t.segments FROM asset a JOIN template t ON t.id=a.template_id "
+                                    "WHERE a.root=? AND a.relpath=?", (root.name, rel)).fetchone()
+            if previous and json.loads(previous["segments"] or "[]") == timeline:
+                template = previous["id"]
     subject = root.subject if root.subject is not None else paths.subject_of(rel, root.subject_depth)
     asset = db.upsert_asset(conn, root.name, rel, kind=rec.kind, origin=rec.origin,
                             subject=subject, source=source,

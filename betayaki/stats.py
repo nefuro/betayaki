@@ -1,0 +1,144 @@
+"""Aggregate the ledger at the asset's most recent verdict."""
+import math
+from datetime import datetime, timedelta, timezone
+
+_LATEST = """LEFT JOIN verdict v ON v.id=(SELECT id FROM verdict WHERE asset_id=a.id
+              ORDER BY created_at DESC,id DESC LIMIT 1)"""
+SETTINGS = ("model", "steps", "cfg", "sampler", "scheduler", "size")
+
+
+def _scope(subject, kind, *, include_longform=False):
+    if kind not in (None, "still", "clip", "longform"):
+        raise ValueError("Unknown kind")
+    terms = ["(a.kind != 'clip' OR a.origin='standalone')"]
+    if not include_longform:
+        terms.append("a.kind != 'longform'")
+    params = []
+    for key, value in (("subject", subject), ("kind", kind)):
+        if value is not None:
+            terms.append(f"a.{key}=?")
+            params.append(value)
+    return " AND ".join(terms), params
+
+
+def _rows(conn, sql, args):
+    return [dict(r) for r in conn.execute(sql, args)]
+
+
+def _rate(passed, reviewed):
+    return passed / reviewed if reviewed else None
+
+
+def _wilson(passed, n):
+    if not n:
+        return None
+    z = 1.959963984540054
+    p = passed / n
+    divisor = 1 + z**2 / n
+    center = (p + z**2 / (2*n)) / divisor
+    radius = z * math.sqrt(p * (1-p) / n + z**2 / (4*n**2)) / divisor
+    return [max(0, center - radius), min(1, center + radius)]
+
+
+def conditions(conn, *, subject=None, kind=None, min_samples=1):
+    """Group independent assets by seed-independent generation settings."""
+    where, args = _scope(subject, kind)
+    rows = _rows(conn, f"""
+        WITH groups AS (
+            SELECT a.condition_key, min(a.id) AS asset_id, count(*) AS assets,
+                   count(v.id) AS reviewed, coalesce(sum(v.passed),0) AS passed
+            FROM asset a {_LATEST} WHERE {where} AND a.condition_key IS NOT NULL
+            GROUP BY a.condition_key)
+        SELECT groups.*, r.model, substr(r.prompt,1,100) AS prompt FROM groups
+        JOIN asset a ON a.id=groups.asset_id LEFT JOIN recipe r ON r.id=a.recipe_id
+        ORDER BY reviewed DESC, condition_key""", args)
+    for row in rows:
+        row.update(rate=_rate(row["passed"], row["reviewed"]), undecided=row["reviewed"] < min_samples)
+    return rows
+
+
+def ingredients(conn, dimension, *, subject=None, kind=None, min_samples=1, all=False):
+    """Compare the latest verdicts with and without each ingredient value."""
+    where, args = _scope(subject, kind)
+    if dimension.startswith("facet:"):
+        where += " AND a.kind='clip'"
+    cohort = f"SELECT a.id,a.recipe_id,v.passed FROM asset a {_LATEST} WHERE {where}"
+    total, passes = conn.execute(f"SELECT count(passed),coalesce(sum(passed),0) FROM ({cohort})", args).fetchone()
+    if dimension in ("tag", "negative_tag"):
+        source = "c CROSS JOIN tag t ON t.asset_id=c.id AND t.negative=?"
+        value = "t.tag"
+        args.append(int(dimension == "negative_tag"))
+    elif dimension in SETTINGS:
+        source = "c JOIN recipe r ON r.id=c.recipe_id"
+        value = "r." + dimension
+    elif dimension == "lora":
+        source = """(SELECT DISTINCT c.id, c.passed, json_extract(j.value,'$.name') AS name
+                     FROM c JOIN recipe r ON r.id=c.recipe_id JOIN json_each(r.loras) j) c"""
+        value = "c.name"
+    elif dimension.startswith("facet:") and dimension[6:]:
+        source = "c JOIN segment_facet f ON f.asset_id=c.id AND f.key=?"
+        value = "f.value"
+        args.append(dimension[6:])
+    else:
+        raise ValueError("Unknown dimension")
+    minimum = min_samples if not all and dimension in ("tag", "negative_tag") else 0
+    rows = _rows(conn, f"""WITH c AS MATERIALIZED ({cohort})
+        SELECT {value} AS value, count(c.passed) AS with_reviewed, coalesce(sum(c.passed),0) AS with_passed
+        FROM {source} WHERE {value} IS NOT NULL GROUP BY {value}
+        HAVING count(c.passed)>=? ORDER BY with_reviewed DESC,value""", [*args, minimum])
+    for row in rows:
+        reviewed, passed = row["with_reviewed"], row["with_passed"]
+        without_reviewed, without_passed = total - reviewed, passes - passed
+        with_rate = _rate(passed, reviewed)
+        without_rate = _rate(without_passed, without_reviewed)
+        row.update(without_reviewed=without_reviewed, without_passed=without_passed,
+                   with_rate=with_rate, without_rate=without_rate, interval=_wilson(passed, reviewed),
+                   undecided=min(reviewed, without_reviewed) < min_samples,
+                   difference=None if with_rate is None or without_rate is None else with_rate - without_rate)
+    return rows
+
+
+def comparisons(conn, *, subject=None, kind=None):
+    """Count left/right outcomes by change and orient template pairs by stable ID."""
+    where, args = _scope(subject, kind or "longform", include_longform=True)
+    source = f""" FROM comparison c JOIN asset a ON a.id=c.a_id JOIN asset b ON b.id=c.b_id
+        WHERE {where} AND a.kind IN ('longform','clip') AND b.kind=a.kind
+        AND (b.kind!='clip' OR b.origin='standalone')"""
+    if subject is not None:
+        source += " AND b.subject=?"
+        args.append(subject)
+    changed = _rows(conn, f"""SELECT coalesce(c.changed,'') AS changed, sum(winner='a') AS wins,
+        sum(winner='b') AS losses, sum(winner='draw') AS draws {source}
+        GROUP BY coalesce(c.changed,'') ORDER BY count(*) DESC,changed""", args)
+    # Give each pair a stable orientation, even when the two videos swap sides.
+    pairs = _rows(conn, f"""WITH matches AS (
+        SELECT min(a.template_id,b.template_id) AS first_id,max(a.template_id,b.template_id) AS second_id,
+               CASE WHEN a.template_id<=b.template_id THEN winner
+                    WHEN winner='a' THEN 'b' WHEN winner='b' THEN 'a' ELSE 'draw' END AS winner
+        {source} AND a.template_id IS NOT NULL AND b.template_id IS NOT NULL)
+        SELECT first_id, second_id, t.name AS first, u.name AS second,
+               sum(winner='a') AS wins,sum(winner='b') AS losses,
+               sum(winner='draw') AS draws FROM matches JOIN template t ON t.id=first_id
+        JOIN template u ON u.id=second_id GROUP BY first_id,second_id ORDER BY count(*) DESC,first,second""", args)
+    return {"changed": changed, "pairs": pairs}
+
+
+def overview(conn, *, subject=None, kind=None):
+    """Summarize current judgments, their UTC dates, and their failure reasons."""
+    where, args = _scope(subject, kind, include_longform=True)
+    source = f"FROM asset a {_LATEST}"
+    rows = _rows(conn, f"""SELECT a.kind,count(*) AS assets,count(v.id) AS reviewed,
+        coalesce(sum(v.passed),0) AS passed {source} WHERE {where} GROUP BY a.kind""", args)
+    counts = {row["kind"]: row for row in rows}
+    rows = [counts.get(k, dict(kind=k, assets=0, reviewed=0, passed=0))
+            for k in ([kind] if kind else ("still", "clip", "longform"))]
+    today = datetime.now(timezone.utc).date()
+    start = today - timedelta(days=29)
+    daily = dict(conn.execute(f"""SELECT date(v.created_at),count(*) {source}
+        WHERE {where} AND date(v.created_at) BETWEEN ? AND ? GROUP BY date(v.created_at)""",
+                              [*args, start.isoformat(), today.isoformat()]))
+    days = [(start + timedelta(days=n)).isoformat() for n in range(30)]
+    reasons = _rows(conn, f"""SELECT r.level,r.code,r.label,count(DISTINCT v.id) AS failures
+        {source} JOIN verdict_reason vr ON vr.verdict_id=v.id JOIN reason r ON r.code=vr.reason_code
+        WHERE {where} AND v.passed=0 GROUP BY r.code ORDER BY r.level,failures DESC,r.code""", args)
+    return {"kinds": rows, "days": [{"day": d, "reviewed": daily.get(d, 0)} for d in days], "reasons": reasons}

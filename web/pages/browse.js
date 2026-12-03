@@ -64,6 +64,8 @@ export async function render(container, params, signal) {
     if (key === 'kind' || key === 'status') display = t(value);
     if (key === 'reviewed') display = value === 'yes' ? t('reviewed') : t('pending');
     if (key === 'passed') display = value === '1' ? t('pass') : t('fail');
+    if (key === 'cohort') display = t(value === 'conditions' ? 'conditionsScope' : 'independent');
+    if (key === 'polarity') display = t(value === '1' ? 'negative_tag' : 'tag');
     chips.append(link(t('removeFilter', {title, value: display}), change(key, '')));
   }
   const more = button(t('more'), load);

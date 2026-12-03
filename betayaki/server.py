@@ -17,6 +17,7 @@ from urllib.parse import parse_qsl, unquote
 
 from . import db, paths
 from ._api import Assets
+from . import _stats_api
 
 _THUMB_SLOTS = threading.BoundedSemaphore(4)
 _WEB = Path(__file__).resolve().parent.parent / "web"
@@ -278,6 +279,8 @@ class _Handler(BaseHTTPRequestHandler):
                         raise _Error(409) from None
                     return self.respond(200, {})
                 reason = re.fullmatch(r"/api/reasons(?:/([A-Za-z0-9_-]+))?", route)
+                if _stats_api.dispatch(self, conn, route, params):
+                    return
                 if reason:
                     code = reason.group(1)
                     if read and not code:
