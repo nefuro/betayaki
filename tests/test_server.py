@@ -78,6 +78,74 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(second["items"][0]["id"], self.clip)
         self.assertNotIn("q=", self.logs.getvalue())
 
+    def test_comparisons(self):
+        route = "/api/comparisons"
+        headers = {"Content-Type": "application/json"}
+        foreign = {**headers, "Origin": "https://example.invalid"}
+        decision = dict(a_id=self.clip, b_id=self.long, changed="model", winner="a", note="motion")
+        self.assertEqual(self.request(route, "POST", decision, foreign)[0], 403)
+        self.assertEqual(self.request(route, "POST", decision)[0], 415)
+        for changes in ({"a_id": self.long}, {"a_id": self.still}, {"b_id": 10000},
+                        {"winner": "both"}, {"note": []}, {"a_id": True}):
+            self.assertEqual(self.request(route, "POST", {**decision, **changes}, headers)[0], 400)
+        self.assertEqual(self.data(route), [])
+        first = self.request(route, "POST", decision, headers)
+        self.assertEqual(first[0], 201)
+        first_id = json.loads(first[2])["id"]
+        reverse = {**decision, "a_id": self.long, "b_id": self.clip, "winner": "draw"}
+        self.assertEqual(self.request(route, "POST", reverse, headers)[0], 201)
+        self.assertEqual(self.data(route + f"?asset={self.still}"), [])
+        rows = self.data(route + f"?asset={self.clip}")
+        self.assertEqual(rows, self.data(route + f"?asset={self.long}"))
+        self.assertEqual([r["winner"] for r in rows], ["draw", "a"])
+        self.assertEqual({k: rows[1][k] for k in decision}, decision)
+        self.assertEqual(self.request(route + f"/{first_id}", "DELETE", headers=headers)[0], 409)
+        latest = route + "/" + str(rows[0]["id"])
+        self.assertEqual(self.request(latest, "DELETE", headers=foreign)[0], 403)
+        self.assertEqual(self.request(latest, "DELETE")[0], 415)
+        self.assertEqual(self.request(latest, "DELETE", headers=headers)[0], 200)
+        self.assertEqual(self.request(latest, "DELETE", headers=headers)[0], 404)
+        self.assertEqual([r["id"] for r in self.data(route)], [first_id])
+        self.assertEqual(self.request(route, "POST", decision, headers)[0], 201)
+        self.assertEqual(self.request(latest, "DELETE", headers=headers)[0], 404)
+
+    def test_segment_reasons_and_video_links(self):
+        with closing(db.connect(self.config.ledger_path)) as conn:
+            conn.execute("UPDATE asset SET parent_id=? WHERE id=?", (self.still, self.long))
+            sibling = db.upsert_asset(conn, "output", "other.mp4", kind="longform", subject="sample",
+                                      source="test", parent_id=self.still)
+            db.replace_segments(conn, self.long, [{"idx": 2, "clip_id": self.clip}, {"idx": 7, "clip_id": self.clip}])
+            conn.commit()
+        route = f"/api/assets/{self.long}"
+        reasons = [{"code": "longform_visible_seam", "segment_idx": 2},
+                   {"code": "longform_face_changes", "segment_idx": 7}]
+        self.assertEqual(self.request(route + "/verdict", "POST", {"passed": False, "reasons": reasons},
+                                      {"Content-Type": "application/json"})[0], 201)
+        detail = self.data(route)
+        self.assertEqual([{k: r[k] for k in ("code", "segment_idx")} for r in detail["verdicts"][0]["reasons"]], reasons)
+        self.assertEqual([a["id"] for a in detail["siblings"]], [sibling])
+        self.assertEqual(self.data(f"/api/assets/{self.clip}")["longforms"][0]["segment_indices"], [2, 7])
+
+    def test_host_allowlist(self):
+        routes = ("/api/meta", "/static/app.js", f"/media/{self.still}")
+        for route in routes:
+            status, headers, body = self.request(route, headers={"Host": "proxy.example.test"})
+            self.assertEqual((status, headers["Content-Type"]), (421, "text/plain"))
+            self.assertIn(b"server.allowed_hosts", body)
+            for host in ("localhost", "127.0.0.1", "[::1]:8080"):
+                self.assertEqual(self.request(route, headers={"Host": host})[0], 200)
+        path = self.config.ledger_path.parent / "config.toml"
+        path.write_text(path.read_text(encoding="utf-8").replace("[server]", '[server]\nallowed_hosts=["proxy.example.test"]'),
+                        encoding="utf-8")
+        self.server = self.enterContext(create_server(config.load(path), port=0))
+        thread = threading.Thread(target=self.server.serve_forever, args=(0.01,))
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(self.server.shutdown)
+        for route in routes:
+            self.assertEqual(self.request(route, headers={"Host": "PROXY.example.test:8080"})[0], 200)
+            self.assertEqual(self.request(route, headers={"Host": "unlisted.example.test"})[0], 421)
+
     def test_limit_cap(self):
         with closing(db.connect(self.config.ledger_path)) as conn, conn:
             for n in range(501):

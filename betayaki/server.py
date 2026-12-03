@@ -79,6 +79,16 @@ def _extract_thumbnail(ffmpeg, item, source, target):
 
 
 class _Handler(BaseHTTPRequestHandler):
+    def parse_request(self):
+        if not super().parse_request():
+            return False
+        hosts = self.headers.get_all("Host", [])
+        match = re.fullmatch(r"(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._-]+)(?::[0-9]+)?", hosts[0]) if len(hosts) == 1 else None
+        if not match or match[1].lower() not in self.server.allowed_hosts:
+            self.respond(421, "Host refused. Check server.allowed_hosts.")
+            return False
+        return True
+
     def log_request(self, code="-", size="-"):
         self.log_message("%s %s %s", self.command, self.path.partition("?")[0], code)
 
@@ -245,6 +255,28 @@ class _Handler(BaseHTTPRequestHandler):
                 params = dict(parse_qsl(query, keep_blank_values=True))
                 if read and api:
                     conn.execute("BEGIN")  # Counts, neighbors and rows share one snapshot.
+                if route == "/api/comparisons":
+                    if read:
+                        asset_id = int(params["asset"]) if "asset" in params else None
+                        return self.respond(200, db.list_comparisons(conn, asset_id))
+                    if self.command == "POST":
+                        self.check_origin()
+                        data = self.json_body()
+                        comparison_id = db.add_comparison(conn, data["a_id"], data["b_id"], data["changed"],
+                                                          data["winner"], data.get("note"))
+                        return self.respond(201, {"id": comparison_id})
+                comparison = re.fullmatch(r"/api/comparisons/([0-9]+)", route)
+                if comparison and self.command == "DELETE":
+                    self.check_origin()
+                    try:
+                        with conn:
+                            conn.execute("BEGIN IMMEDIATE")
+                            db.undo_comparison(conn, int(comparison[1]))
+                    except KeyError:
+                        raise _Error(404) from None
+                    except ValueError:
+                        raise _Error(409) from None
+                    return self.respond(200, {})
                 reason = re.fullmatch(r"/api/reasons(?:/([A-Za-z0-9_-]+))?", route)
                 if reason:
                     code = reason.group(1)
@@ -314,6 +346,9 @@ def create_server(config, *, port=None):
         db.init(conn, config.locale)
     address = (config.server.host, config.server.port if port is None else port)
     server = ThreadingHTTPServer(address, _Handler)
+    names = ("localhost", "127.0.0.1", "[::1]", config.server.host, *config.server.allowed_hosts)
+    server.allowed_hosts = {f"[{name}]" if ":" in name and not name.startswith("[") else name
+                            for name in (host.lower() for host in names)}
     server.config = config
     return server
 

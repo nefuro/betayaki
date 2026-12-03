@@ -33,7 +33,22 @@ class LedgerTests(unittest.TestCase):
                 self.assertEqual(tuple(conn.execute("SELECT label, active FROM reason " + where).fetchone()),
                                  ("custom", 0))
                 self.assertEqual(conn.execute("SELECT count(*) FROM reason").fetchone()[0], 17)
-                self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 4)
+                self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 5)
+
+    def test_upgrade_preserves_comparisons(self):
+        old = db.connect(":memory:")
+        self.addCleanup(old.close)
+        for migration in db._MIGRATIONS[:4]:
+            migration(old, "en")
+        old.execute("PRAGMA user_version=4")
+        videos = [db.upsert_asset(old, "outputs", name, kind="longform", subject="", source="test")
+                  for name in ("first.mp4", "second.mp4")]
+        old.execute("INSERT INTO comparison(id,a_id,b_id,winner,note) VALUES (12,?,?,'a','sample')", videos)
+        before = db.list_comparisons(old)
+        db.init(old, "en")
+        self.assertEqual(db.list_comparisons(old), before)
+        db.undo_comparison(old, 12)
+        self.assertGreater(db.add_comparison(old, *videos, "seed", "b"), 12)
 
     def test_file_connection(self):
         with TemporaryDirectory() as folder:

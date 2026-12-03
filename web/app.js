@@ -2,7 +2,7 @@ import {metadata} from './api.js';
 import {language, t} from './i18n.js';
 import {el, filters, hash, link, number} from './ui.js';
 
-const routes = {browse: 'browse', still: 'review', review: 'review', reasons: 'reasons'};
+const routes = {browse: 'browse', still: 'review', review: 'review', reasons: 'reasons', compare: 'compare'};
 const main = document.querySelector('main');
 let lifetime;
 
@@ -21,16 +21,16 @@ async function navigate() {
   const [page = '', search] = location.hash.slice(1).split('?');
   const name = page || 'browse';
   const params = new URLSearchParams(search);
-  const browse = filters(params);
+  const browse = name === 'compare' ? new URLSearchParams() : filters(params);
   const queue = new URLSearchParams(browse);
   queue.set('queue', '1');
   const links = [link(t('browse'), hash('browse', browse)), link(t('reviewPage'), hash('review', queue))];
-  links[name === 'browse' ? 0 : 1].setAttribute('aria-current', 'page');
-  for (const key of ['compare', 'statistics']) {
-    const future = el('a', t(key));
-    future.setAttribute('aria-disabled', 'true');
-    links.push(future);
-  }
+  links.push(link(t('compare'), hash('compare')));
+  const current = {browse: 0, compare: 2}[name] ?? 1;
+  links[current].setAttribute('aria-current', 'page');
+  const future = el('a', t('statistics'));
+  future.setAttribute('aria-disabled', 'true');
+  links.push(future);
   document.querySelector('#sections').replaceChildren(...links);
   const container = el('section');
   try {
