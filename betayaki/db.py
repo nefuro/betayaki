@@ -1,0 +1,265 @@
+"""SQLite ledger. Mutating helpers participate in an existing transaction."""
+import json
+import sqlite3
+from contextlib import contextmanager
+
+
+_SCHEMA = """
+CREATE TABLE template (
+    id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, segments TEXT
+);
+CREATE TABLE recipe (
+    id INTEGER PRIMARY KEY, model TEXT, steps INTEGER, cfg REAL, sampler TEXT,
+    scheduler TEXT, seed TEXT, size TEXT, loras TEXT, prompt TEXT, negative TEXT,
+    tool TEXT, tool_sha256 TEXT, method TEXT, preset TEXT, raw TEXT
+);
+CREATE TABLE asset (
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('still','clip','longform')),
+    root TEXT NOT NULL, relpath TEXT NOT NULL, subject TEXT NOT NULL, source TEXT NOT NULL,
+    origin TEXT CHECK (origin IN ('standalone','in_longform')),
+    parent_id INTEGER REFERENCES asset, recipe_id INTEGER REFERENCES recipe,
+    template_id INTEGER REFERENCES template, condition_key TEXT,
+    width INTEGER, height INTEGER, duration_s REAL, fps REAL,
+    record_status TEXT NOT NULL DEFAULT 'unknown' CHECK (record_status IN ('full','partial','unknown')),
+    file_mtime REAL, imported_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(root, relpath), CHECK ((kind = 'clip') = (origin IS NOT NULL))
+);
+CREATE TABLE segment (
+    asset_id INTEGER NOT NULL REFERENCES asset, idx INTEGER NOT NULL,
+    start_s REAL, end_s REAL, clip_id INTEGER REFERENCES asset, prompt TEXT, seed TEXT,
+    extra TEXT, PRIMARY KEY(asset_id, idx)
+);
+CREATE TABLE segment_facet (
+    asset_id INTEGER NOT NULL, idx INTEGER NOT NULL, key TEXT NOT NULL, value TEXT,
+    PRIMARY KEY(asset_id, idx, key),
+    FOREIGN KEY(asset_id, idx) REFERENCES segment ON DELETE CASCADE
+);
+CREATE TABLE tag (
+    asset_id INTEGER NOT NULL REFERENCES asset, tag TEXT NOT NULL,
+    negative INTEGER NOT NULL CHECK (negative IN (0,1)), PRIMARY KEY(asset_id, tag, negative)
+);
+CREATE TABLE reason (
+    code TEXT PRIMARY KEY NOT NULL, level TEXT NOT NULL CHECK (level IN ('still','clip','longform')),
+    label TEXT NOT NULL, key TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0,1)),
+    UNIQUE(level, key)
+);
+CREATE TABLE verdict (
+    id INTEGER PRIMARY KEY, asset_id INTEGER NOT NULL REFERENCES asset,
+    passed INTEGER NOT NULL CHECK (passed IN (0,1)), note TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE verdict_reason (
+    verdict_id INTEGER NOT NULL REFERENCES verdict ON DELETE CASCADE,
+    reason_code TEXT NOT NULL REFERENCES reason, segment_idx INTEGER
+);
+CREATE TABLE comparison (
+    id INTEGER PRIMARY KEY, a_id INTEGER NOT NULL REFERENCES asset,
+    b_id INTEGER NOT NULL REFERENCES asset, changed TEXT,
+    winner TEXT NOT NULL CHECK (winner IN ('a','b','draw')), note TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, CHECK (a_id <> b_id)
+);
+CREATE TABLE metric (
+    asset_id INTEGER NOT NULL REFERENCES asset, key TEXT NOT NULL, value REAL NOT NULL,
+    PRIMARY KEY(asset_id, key)
+);
+CREATE INDEX asset_kind ON asset(kind);
+CREATE INDEX asset_subject ON asset(subject);
+CREATE INDEX asset_condition ON asset(condition_key);
+CREATE INDEX asset_parent ON asset(parent_id);
+CREATE INDEX asset_template ON asset(template_id);
+CREATE INDEX segment_clip ON segment(clip_id);
+CREATE INDEX tag_tag ON tag(tag);
+CREATE INDEX verdict_latest ON verdict(asset_id, created_at DESC, id DESC);
+CREATE INDEX reason_verdict ON verdict_reason(verdict_id);
+"""
+
+# The English identifiers double as readable labels with underscores removed.
+_REASONS = {
+    "still": [
+        ("broken_hands", "手の崩れ"), ("broken_face", "顔の崩れ"),
+        ("broken_body", "体の崩れ"), ("wrong_composition", "構図のずれ"),
+        ("ignores_the_prompt", "プロンプト無視"), ("low_quality", "低品質"),
+    ],
+    "clip": [
+        ("weak_motion", "動きが弱い"), ("broken_body", "体の崩れ"),
+        ("face_changes", "顔が変わる"), ("ignores_the_prompt", "プロンプト無視"),
+        ("low_quality", "低品質"),
+    ],
+    "longform": [
+        ("visible_seam", "つなぎ目が目立つ"), ("face_changes", "顔が変わる"),
+        ("degrades_over_time", "徐々に劣化"), ("bad_pacing", "テンポが悪い"),
+        ("too_little_variation", "変化が乏しい"), ("abrupt_change", "急な変化"),
+    ],
+}
+
+
+def connect(path):
+    conn = sqlite3.connect(path)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA journal_mode = WAL")
+    return conn
+
+
+@contextmanager
+def _atomic(conn):
+    conn.execute("SAVEPOINT ledger_write")
+    try:
+        yield
+    except BaseException:
+        conn.execute("ROLLBACK TO ledger_write")
+        raise
+    finally:
+        conn.execute("RELEASE ledger_write")
+
+
+def _initial_schema(conn, locale):
+    if locale not in ("en", "ja"):
+        raise ValueError("locale must be en or ja")
+    for statement in _SCHEMA.strip().split(";"):
+        if statement.strip():
+            conn.execute(statement)
+    for level, reasons in _REASONS.items():
+        for key, (slug, japanese) in zip("asdfgh", reasons):
+            label = japanese if locale == "ja" else slug.replace("_", " ")
+            conn.execute("INSERT INTO reason(code,level,label,key) VALUES (?,?,?,?)",
+                         (f"{level}_{slug}", level, label, key))
+
+
+_MIGRATIONS = (_initial_schema,)
+
+
+def init(conn, locale):
+    with _atomic(conn):
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+        if version > len(_MIGRATIONS):
+            raise ValueError(f"Unsupported ledger schema version {version}")
+        for number, migrate in enumerate(_MIGRATIONS[version:], version + 1):
+            migrate(conn, locale)
+            conn.execute(f"PRAGMA user_version = {number}")
+
+
+_ASSET_FIELDS = ("origin", "parent_id", "template_id", "condition_key", "width", "height",
+                 "duration_s", "fps", "record_status", "file_mtime", "imported_at")
+_RECIPE_FIELDS = ("model", "steps", "cfg", "sampler", "scheduler", "seed", "size", "loras",
+                  "prompt", "negative", "tool", "tool_sha256", "method", "preset", "raw")
+
+
+def _values(fields, columns):
+    unknown = fields.keys() - set(columns)
+    if unknown:
+        raise ValueError(f"Unknown fields: {', '.join(sorted(unknown))}")
+    values = []
+    for key in columns:
+        value = fields.get(key)
+        if value is not None:
+            if key == "seed":
+                value = str(value)
+            elif key in ("raw", "loras", "extra"):
+                value = json.dumps(value, ensure_ascii=False)
+        values.append(value)
+    return values
+
+
+def upsert_asset(conn, root, relpath, *, kind, subject, source, **import_fields) -> int:
+    columns = ("kind", "subject", "source", *_ASSET_FIELDS)
+    # Leave omitted columns to their schema defaults on the proposed row.
+    supplied = [key for key in _ASSET_FIELDS if key in import_fields]
+    values = _values(import_fields, supplied)
+    names = ("root", "relpath", "kind", "subject", "source", *supplied)
+    updates = ", ".join(f"{key}=excluded.{key}" for key in columns)
+    with _atomic(conn):
+        return conn.execute(
+            f"INSERT INTO asset ({', '.join(names)}) VALUES ({', '.join('?' for _ in names)}) "
+            f"ON CONFLICT(root,relpath) DO UPDATE SET {updates} RETURNING id",
+            (root, relpath, kind, subject, source, *values),
+        ).fetchone()[0]
+
+
+def set_recipe(conn, asset_id, **fields) -> int:
+    values = _values(fields, _RECIPE_FIELDS)
+    with _atomic(conn):
+        row = conn.execute("SELECT recipe_id FROM asset WHERE id=?", (asset_id,)).fetchone()
+        if row is None:
+            raise ValueError("Unknown asset")
+        recipe_id = row[0]
+        if recipe_id is None:
+            names = ", ".join(_RECIPE_FIELDS)
+            placeholders = ", ".join("?" for _ in values)
+            recipe_id = conn.execute(f"INSERT INTO recipe ({names}) VALUES ({placeholders})",
+                                     values).lastrowid
+            conn.execute("UPDATE asset SET recipe_id=? WHERE id=?", (recipe_id, asset_id))
+        else:
+            assignments = ", ".join(f"{key}=?" for key in _RECIPE_FIELDS)
+            conn.execute(f"UPDATE recipe SET {assignments} WHERE id=?", (*values, recipe_id))
+        return recipe_id
+
+
+def replace_segments(conn, asset_id, segments):
+    """Replace segment mappings, each with an idx and optional facets mapping."""
+    columns = ("idx", "start_s", "end_s", "clip_id", "prompt", "seed", "extra")
+    with _atomic(conn):
+        conn.execute("DELETE FROM segment WHERE asset_id=?", (asset_id,))
+        for segment in segments:
+            fields = dict(segment)
+            facets = fields.pop("facets", {})
+            conn.execute("INSERT INTO segment(asset_id,idx,start_s,end_s,clip_id,prompt,seed,extra) "
+                         "VALUES (?,?,?,?,?,?,?,?)", (asset_id, *_values(fields, columns)))
+            conn.executemany("INSERT INTO segment_facet(asset_id,idx,key,value) VALUES (?,?,?,?)",
+                             ((asset_id, fields["idx"], k, v) for k, v in facets.items()))
+
+
+def replace_tags(conn, asset_id, tags):
+    """Replace (tag, negative) pairs."""
+    with _atomic(conn):
+        conn.execute("DELETE FROM tag WHERE asset_id=?", (asset_id,))
+        conn.executemany("INSERT INTO tag(asset_id,tag,negative) VALUES (?,?,?)",
+                         ((asset_id, tag, negative) for tag, negative in tags))
+
+
+def replace_metrics(conn, asset_id, metrics):
+    """Replace a mapping of measurement names to numeric values."""
+    with _atomic(conn):
+        conn.execute("DELETE FROM metric WHERE asset_id=?", (asset_id,))
+        conn.executemany("INSERT INTO metric(asset_id,key,value) VALUES (?,?,?)",
+                         ((asset_id, key, value) for key, value in metrics.items()))
+
+
+def add_verdict(conn, asset_id, passed, note=None, reasons=()) -> int:
+    """Append a verdict with reason codes or (code, segment_idx) pairs."""
+    with _atomic(conn):
+        verdict = conn.execute("INSERT INTO verdict(asset_id,passed,note) VALUES (?,?,?)",
+                               (asset_id, passed, note)).lastrowid
+        for reason in reasons:
+            code, idx = (reason, None) if isinstance(reason, str) else reason
+            conn.execute("INSERT INTO verdict_reason(verdict_id,reason_code,segment_idx) VALUES (?,?,?)",
+                         (verdict, code, idx))
+        return verdict
+
+
+def undo_verdict(conn, asset_id):
+    with _atomic(conn):
+        conn.execute("DELETE FROM verdict WHERE id=(SELECT id FROM verdict WHERE asset_id=? "
+                     "ORDER BY created_at DESC,id DESC LIMIT 1)", (asset_id,))
+
+
+def latest_verdicts(conn, asset_ids=None):
+    """Return the latest verdict row keyed by reviewed asset ID."""
+    params = () if asset_ids is None else tuple(asset_ids)
+    where = "" if asset_ids is None else f"WHERE asset_id IN ({','.join('?' for _ in params)})"
+    rows = conn.execute(f"""
+        SELECT v.* FROM verdict v JOIN (
+            SELECT id, row_number() OVER (
+                PARTITION BY asset_id ORDER BY created_at DESC, id DESC
+            ) AS rank FROM verdict {where}
+        ) latest ON latest.id=v.id WHERE latest.rank=1
+    """, params)
+    return {row["asset_id"]: row for row in rows}
+
+
+def get_or_create_template(conn, name, segments=None) -> int:
+    with _atomic(conn):
+        conn.execute("INSERT INTO template(name,segments) VALUES (?,?) ON CONFLICT(name) DO NOTHING",
+                     (name, None if segments is None else json.dumps(segments)))
+        return conn.execute("SELECT id FROM template WHERE name=?", (name,)).fetchone()[0]
