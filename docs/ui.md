@@ -1,0 +1,66 @@
+# Interface guide
+
+The interface is a contact sheet and a light table: the media is the content, everything else stays out of its way. This page fixes the look and behaviour so that pages built separately feel like one tool.
+
+## Principles
+
+- **Media first.** Chrome is thin, neutral and low-contrast; nothing is more saturated than the images.
+- **Keyboard first.** Every review action has a key, and the key is shown on the control. The mouse always works too.
+- **State is in the URL.** Filters, the current asset and the queue position live in the hash, so any view can be bookmarked, reloaded or opened in a second window.
+- **No surprises.** No animation longer than 120 ms, no layout shift when a verdict is recorded, no modal dialogs for routine actions.
+
+## Tokens
+
+Defined once as CSS custom properties on `:root` in `web/style.css`; pages never hard-code colours or sizes. Dark is the default for viewing media; light follows `prefers-color-scheme: light`.
+
+| Token | Dark | Light | Use |
+|---|---|---|---|
+| `--bg` | `#101214` | `#f4f3f0` | Page |
+| `--surface` | `#181b1f` | `#ffffff` | Panels, cells |
+| `--surface-2` | `#22262b` | `#eceae5` | Inputs, hover |
+| `--line` | `#2e333a` | `#d9d6cf` | Hairlines |
+| `--text` | `#e7e5e0` | `#1c1d1f` | Body |
+| `--muted` | `#9a9fa6` | `#666a70` | Labels, secondary |
+| `--accent` | `#f2b233` | `#b87a00` | Focus, selection, the grease-pencil mark |
+| `--pass` | `#3fae6b` | `#1f7a45` | Pass |
+| `--fail` | `#e0564f` | `#b3322c` | Fail |
+
+Spacing steps: 4, 8, 12, 16, 24, 32 px. Radius: 6 px for panels and inputs, 3 px for cells and chips. Type: `system-ui` at 14 px, 12 px for labels in `--muted` with slight letter spacing; seeds, hashes and paths in `ui-monospace`. Focus is always a 2 px `--accent` outline.
+
+## Shell
+
+A 44 px top bar: the name at the left, then the sections (Browse, Review, Compare, Statistics) as plain text links with an accent underline on the current one, and at the right the counts of stills, clips and long videos with how many are reviewed. Content below uses the full width with 16 px gutters.
+
+## Browse: the contact sheet
+
+- A filter row under the bar: kind as segmented buttons, then subject, review state and record status as compact selects, a search field, and a cell-size slider (remembered in `localStorage`). Active filters show as removable chips. The count of matching assets is shown at the right.
+- The grid is dense: cells touch with a 2 px gap, no borders, no captions. Each cell keeps the asset's aspect ratio inside a fixed-height row (justified rows are not required; `object-fit: contain` on `--surface` is fine).
+- Marks, drawn like grease pencil on a contact sheet: a pass is a 3 px `--pass` frame; a fail is a `--fail` frame with a diagonal slash across the cell; unreviewed cells have no mark. A small corner glyph distinguishes clips and long videos, with the duration.
+- Hover or keyboard focus shows a caption strip with the file name and model. Arrow keys move the focus through the grid; `Enter` opens; `1` and `2` record a verdict on the focused cell without leaving the grid.
+- Thumbnails are requested lazily and cells reserve their space before the image arrives.
+
+## Review: the light table
+
+- Two columns. The media takes all remaining width and the full height under the bar, letterboxed on `--bg`. The right panel is 380 px (it drops below the media under 900 px width) and scrolls independently.
+- Right panel, top to bottom: position in the queue ("12 / 340") with previous and next; the verdict controls; the settings; the prompt.
+- Verdict controls: two large buttons, Pass `1` and Fail `2`. Choosing Fail reveals the reason chips for the asset's level, each showing its key; chips toggle. A one-line note field. `Enter` confirms and advances; a passed verdict with no reasons confirms immediately on `1` (one key per keeper). `u` undoes the last verdict and returns to that asset. `←` and `→` move without judging. A slim toast confirms each action for one second with an undo link.
+- Settings as a two-column definition list: model, steps, cfg, sampler, scheduler, seed, size, LoRAs. Each value is a link that filters Browse by that value.
+- Prompt and negative prompt as tag chips that wrap; a toggle switches to the raw text; a copy button for each. Tags are links to Browse filtered by that tag.
+- Below: source and derived assets as a small strip of thumbnails, the verdict history, and a collapsed raw record.
+- The next asset in the queue is preloaded.
+
+## Long video
+
+The review layout with a timeline under the player: one block per segment, width proportional to duration, labelled with its first facet values; the block under the playhead is outlined in `--accent`. Clicking a block seeks. The right panel shows the shared prompt once, then the current segment's prompt and facets, updating as the video plays. Reasons recorded while failing are attached to the segment under the playhead, shown as a small `--fail` tick on that block. `Space` plays and pauses, `,` and `.` step to the previous and next segment.
+
+## Compare
+
+Two players side by side with one shared transport (play, pause, seek, speed) and one shared timeline; settings shown as a diff table with only the differing rows expanded. `1` left wins, `2` right wins, `0` draw.
+
+## Statistics
+
+Plain tables with sticky headers, sortable by any column. Rates are shown as a number with a thin horizontal bar; rows under the minimum sample size are dimmed and labelled undecided. Clicking a row opens Browse filtered to the assets behind it.
+
+## Text
+
+Every string comes from the locale files. Labels are short nouns; buttons are verbs. Numbers use the browser's locale formatting.
