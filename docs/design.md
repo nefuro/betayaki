@@ -48,7 +48,7 @@ Records and embedded metadata do contain absolute paths (a clip names its source
 
 Aliases cover symlinks, junctions, network mounts and paths written on another machine.
 
-The **subject** of an asset is the folder name at `subject_depth` below its root (default 1), or empty when the depth is 0 or the file is shallower. It groups statistics, for example by character, product or project.
+The **subject** of an asset groups statistics, for example by character, product or project. It is the root's fixed `subject` when one is configured; otherwise the folder name at `subject_depth` below the root (default 1), or empty when the depth is 0 or the file is shallower.
 
 ## Ledger
 
