@@ -63,7 +63,7 @@ Set filters in Browse, then choose **Review** to start with the first matching u
 | Escape | Leave a text field and resume shortcuts |
 | Space, `,`, `.` | Play or pause a long video, step to the previous or next segment |
 
-The first category in `[mark_categories]` with a keyword in the label wins. Matching ignores case. Running `init` or restarting the server applies changed rules. In Edit marks, set a category manually or clear it to use the rules again.
+The first category in `[mark_categories]` with a keyword in the label wins. Matching ignores case. Running `init` or restarting the server applies changed rules. In Edit marks and categories, set a category manually or clear it to use the rules again.
 
 ## Read the results
 

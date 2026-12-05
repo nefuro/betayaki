@@ -191,3 +191,6 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 @keyframes category-flash { from { background-color: color-mix(in srgb, var(--accent) 50%, var(--surface)); } to { background-color: transparent; } }
 [data-drag="good"] [data-polarity="good"], [data-drag="bad"] [data-polarity="bad"] { outline: 1px solid var(--accent); }
 .mark-zone.drop-hover { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+
+.delete-control button { font-size: 0.85em; }
+.delete-control .confirm-delete { color: var(--fail); border-color: var(--fail); }

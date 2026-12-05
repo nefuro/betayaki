@@ -430,9 +430,7 @@ class ServerTest(unittest.TestCase):
         for method, suffix, data in [("POST", "", {"name": "sample"}),
                                      ("PATCH", "/Motion", {"name": "sample"}), ("DELETE", "/Motion", None)]:
             self.assertEqual(self.request(path + suffix, method, data, {**headers, "Origin": "https://example.invalid"})[0], 403)
-        self.assertEqual(change("DELETE", "/Motion", status=409)["error"], "category_used")
-        for method in ("DELETE", "PATCH"):
-            self.assertEqual(change(method, "/Composition", {"name": "Other"}, 409)["error"], "category_config")
+        self.assertEqual(change("PATCH", "/Composition", {"name": "Other"}, 409)["error"], "category_config")
         change("PATCH", "/motion", {"name": "Movement"})
         with closing(db.connect(self.config.ledger_path)) as conn:
             db.init(conn, "en", mark_categories={"Other": ("pan",)})
@@ -445,6 +443,57 @@ class ServerTest(unittest.TestCase):
                                                 (mark["code"],)).fetchone()), ("", "manual"))
         change("DELETE", "/Movement")
         self.assertNotIn("Movement", [c["name"] for c in self.data(path)])
+
+    def test_delete_categories(self):
+        headers = {"Content-Type": "application/json"}
+        path = "/api/categories"
+        rules = {"Config": ("config",), "Mixed": ("mixed",)}
+        self.request(path, "POST", {"name": "Mixed"}, headers)
+        self.server.config = replace(self.config, mark_categories=rules)
+
+        def create(label):
+            status, _, body = self.request("/api/reasons", "POST", dict(label=label, polarity="good"), headers)
+            self.assertEqual(status, 201)
+            return json.loads(body)
+
+        for name in ("User", "Config", "Mixed"):
+            mark = create("User: sample" if name == "User" else name)
+            route = path + "/" + name.lower()
+            status, _, body = self.request(route, "DELETE", headers=headers)
+            self.assertEqual((status, json.loads(body)), (200, {"uncategorised": 1}))
+            self.assertEqual(self.request(route, "DELETE", headers=headers)[0], 404)
+            new = create(name + " example")
+            self.assertEqual(new["category"], "")
+            with closing(db.connect(self.config.ledger_path)) as conn:
+                db.init(conn, "en", mark_categories=rules)
+            listing = self.data(path)
+            self.assertEqual(listing, self.data("/api/meta")["categories"])
+            self.assertNotIn(name, [group["name"] for group in listing])
+            self.assertEqual(self.request(path, "POST", {"name": name}, headers)[0], 201)
+            marks = {row["code"]: row for row in self.data("/api/reasons")}
+            self.assertEqual(marks[mark["code"]]["category"], "")
+            self.assertEqual(marks[mark["code"]]["category_source"], "manual")
+            self.assertEqual(marks[new["code"]]["category"], name if name in rules else "")
+
+    def test_delete_mark_from_history(self):
+        headers = {"Content-Type": "application/json"}
+        code, other = "still_broken_hands", "still_low_quality"
+        route = "/api/reasons/" + code
+        with closing(db.connect(self.config.ledger_path)) as conn:
+            for passed in (True, False):
+                db.add_verdict(conn, self.long, passed, "sample", [(code, 0), code, other])
+        mark = next(m for m in self.data("/api/reasons") if m["code"] == code)
+        self.assertEqual(mark["uses"], 2)
+        self.assertEqual(self.request(route, "DELETE", headers={**headers, "Origin": "https://example.invalid"})[0], 403)
+        status, _, body = self.request(route, "DELETE", headers=headers)
+        self.assertEqual((status, json.loads(body)), (200, {"detached": 2}))
+        self.assertEqual(self.request(route, "DELETE", headers=headers)[0], 404)
+        asset = f"/api/assets/{self.long}"
+        status, _, body = self.request(asset + "/verdict", "POST", {"passed": True, "reasons": [{"code": code}]},
+                                       {"Content-Type": "application/json"})
+        self.assertEqual((status, json.loads(body)["error"]), (400, "mark_unavailable"))
+        self.assertEqual([(v["passed"], v["note"], [r["code"] for r in v["reasons"]])
+                          for v in self.data(asset)["verdicts"]], [(0, "sample", [other]), (1, "sample", [other])])
 
     def test_manage_reasons(self):
         headers = {"Content-Type": "application/json"}
