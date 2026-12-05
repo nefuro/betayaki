@@ -20,7 +20,7 @@ python -c "from pathlib import Path; from betayaki.config import default_path; p
 | macOS | `~/Library/Application Support/betayaki/config.toml` |
 | Linux | `$XDG_CONFIG_HOME/betayaki/config.toml`, or `~/.config/betayaki/config.toml` when unset |
 
-Open the copy in a text editor. Set the top-level `locale` to `"en"` or `"ja"` before the first run. Betayaki seeds the review reasons in that language. Replace the example root with your own folder.
+Open the copy in a text editor. Set the top-level `locale` to `"en"` or `"ja"` before the first run. Betayaki seeds the BAD marks in that language. Replace the example root with your own folder.
 
 ```toml
 [[roots]]
@@ -54,17 +54,20 @@ Set filters in Browse, then choose **Review** to start with the first matching u
 | Review key | Action |
 |---|---|
 | `1` | Pass and advance |
-| `2` | Select Fail and show reasons |
-| Letter on a reason | Toggle it. On long videos the reason records the current segment. |
-| Enter | Confirm the selected verdict and advance |
+| `2` | Fail with the selected marks and note, then advance |
+| `g` / `b` | Focus the GOOD or BAD mark input. Type to filter. |
+| Enter in a mark input | Select the first match, or create a mark. Use `category: label` to set its category. |
+| Letter on a mark | Toggle it. On long videos the mark records the current segment. |
 | Left / Right | Previous / next asset without judging |
 | `u` | Undo the last verdict and return to its asset |
 | Escape | Leave a text field and resume shortcuts |
 | Space, `,`, `.` | Play or pause a long video, step to the previous or next segment |
 
+The first category in `[mark_categories]` with a keyword in the label wins. Matching ignores case. Running `init` or restarting the server applies changed rules. In Edit marks, set a category manually or clear it to use the rules again.
+
 ## Read the results
 
-In Statistics, Overview shows review activity and frequent failure reasons. Conditions groups results by generation settings. Ingredients compares the pass rates with and without a tag, model or other setting and shows the difference in percentage points. Read the counts alongside each rate. Comparisons summarizes head-to-head verdicts, and Templates groups long videos by segment structure. [Open Statistics and its explanations on the default local server](http://127.0.0.1:8095/#statistics)
+In Statistics, Overview shows review activity and frequent GOOD and BAD marks. Conditions groups results by generation settings. Ingredients compares pass rates or the frequency of a selected mark with and without a tag, model or other setting and shows the difference in percentage points. Read the counts alongside each rate. Comparisons summarizes head-to-head verdicts, and Templates groups long videos by segment structure. [Open Statistics and its explanations on the default local server](http://127.0.0.1:8095/#statistics)
 
 ## Back up the ledger
 

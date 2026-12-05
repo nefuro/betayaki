@@ -45,14 +45,14 @@ export function timeline(item, facets, seek, changed = () => {}) {
   let spans = [];
   let active;
   let extent = 0;
-  const marked = new Set(item.verdicts[0]?.reasons.map(r => r.segment_idx) || []);
+  const marked = item.verdicts[0]?.reasons || [];
   const blocks = item.segments.map((s, i) => {
     const block = button('', () => seek(spans[i].start));
     block.className = 'time-block';
     const values = facetKeys(s, facets).map(k => s.facets[k]).filter(Boolean).slice(0, 2);
     block.textContent = values.join(' · ') || segmentName(s.idx);
-    if (marked.has(s.idx)) {
-      block.classList.add('has-reason');
+    for (const mark of marked.filter(r => r.segment_idx === s.idx)) {
+      block.classList.add('has-' + mark.polarity);
       block.setAttribute('aria-description', t('markedSegment'));
     }
     element.append(block);

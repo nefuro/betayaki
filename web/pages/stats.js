@@ -1,7 +1,7 @@
 import {api} from '../api.js';
 import {timeline, segmentName} from '../timeline.js';
 import {t} from '../i18n.js';
-import {el, hash, link, number} from '../ui.js';
+import {el, markOptions, hash, link, number} from '../ui.js';
 
 const tabs = ['overview', 'conditions', 'ingredients', 'comparisons', 'templates'];
 const dimensions = ['tag', 'negative_tag', 'folder', 'model', 'lora', 'steps', 'cfg', 'sampler', 'scheduler', 'size'];
@@ -58,21 +58,21 @@ function reviewDays(days, browse, offset) {
   return strip;
 }
 
-function failureBars(rows, browse) {
+function markBars(groups, browse) {
   const chart = el('div', null, 'failure-reasons');
-  if (!rows.length) chart.append(el('p', t('emptyStats')));
-  for (const kind of ['still','clip','longform']) {
-    const reasons = rows.filter(r => r.level === kind);
-    if (!reasons.length) continue;
-    chart.append(el('h3', t(kind)));
-    const max = reasons[0].failures;
+  for (const polarity of ['good','bad']) {
+    const reasons = groups[polarity];
+    chart.append(el('h3', t(polarity)));
+    if (!reasons.length) { chart.append(el('p', t('emptyStats'))); continue; }
+    const max = reasons[0].frequency;
     for (const reason of reasons) {
-      const row = link('', browse({cohort:'independent',kind,reason:reason.code,passed:0}));
+      const row = link('', browse({cohort:'independent',reason:reason.code}));
       const track = el('span', null, 'reason-track');
       const fill = el('span');
-      fill.style.width = (100 * reason.failures / max) + '%';
+      fill.style.width = (100 * reason.frequency / max) + '%';
+      if (polarity === 'good') fill.style.background = 'var(--pass)';
       track.append(fill);
-      row.append(el('span',reason.label), track, el('span',number(reason.failures)));
+      row.append(el('span',reason.label), track, el('span',number(reason.frequency)));
       chart.append(row);
     }
   }
@@ -109,6 +109,7 @@ export async function render(container, params, signal) {
     field.onchange = () => { location.hash = target({...(key === 'subject' ? {folder:null} : {}), [key]:field.value, sort:null, group:null}); };
     label.append(field);
     toolbar.append(label);
+    return field;
   }
   select('subject', [['', t('all')], ...meta.subjects.filter(Boolean).map(s => [s,s])]);
   const folders = meta.folders.map(f => f.folder);
@@ -118,6 +119,8 @@ export async function render(container, params, signal) {
   if (tab === 'comparisons') select('kind', [['',t('longform')],['clip',t('clip')]]);
   let dimension = params.get('dimension') || 'tag';
   if (tab === 'ingredients') {
+    const marks = await api('reasons', {}, {signal});
+    markOptions(select('outcome', [['', t('rate')]]), marks, params.get('outcome'));
     select('dimension', [...dimensions.map(d => [d,t(d)]), ...meta.facets.map(f => ['facet:'+f,f])]);
     if (['tag','negative_tag'].includes(dimension)) {
       const label = el('label', t('rareTags'));
@@ -134,7 +137,7 @@ export async function render(container, params, signal) {
   const endpoint = tab === 'templates' ? (id ? 'templates/'+encodeURIComponent(id) : 'templates') : 'stats/'+tab;
   const query = {...scope};
   if (tab === 'overview') query.offset_minutes = -new Date().getTimezoneOffset();
-  if (tab === 'ingredients') Object.assign(query, {dimension, all:params.get('all') || '0'});
+  if (tab === 'ingredients') Object.assign(query, {dimension, outcome:params.get('outcome') || '', all:params.get('all') || '0'});
   const data = await api(endpoint, query, {signal});
   if (signal.aborted) return;
 
@@ -193,7 +196,7 @@ export async function render(container, params, signal) {
         {rate:'withValue',without_rate:'withoutValue'});
     }
     container.append(el('h2',t('dailyReviews')),reviewDays(data.days,browse,query.offset_minutes),
-      el('h2',t('failureReasons')),failureBars(data.reasons,browse));
+      el('h2',t('reason')),markBars(data,browse));
   } else if (tab === 'conditions') {
     table(tab,['prompt','model','reviewed','passed','rate','undecided'],data,
       r=>browse({cohort:'conditions',condition:r.condition_key}),

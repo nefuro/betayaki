@@ -21,6 +21,39 @@ class LedgerTests(unittest.TestCase):
     def scalar(self, query):
         return self.conn.execute(query).fetchone()[0]
 
+    def test_shared_marks_migration(self):
+        conn = db.connect(":memory:")
+        self.addCleanup(conn.close)
+        for migration in db._MIGRATIONS[:7]:
+            migration(conn, "en", ())
+        conn.execute("PRAGMA user_version=7")
+        conn.execute("UPDATE reason SET label=' BROKEN BODY ' WHERE code='clip_broken_body'")
+        conn.execute("UPDATE reason SET key='x' WHERE code='still_broken_body'")
+        for index, shortcut in enumerate("bu09,. "):
+            conn.execute("INSERT INTO reason(code,level,label,key) VALUES(?, 'still', ?, ?)",
+                         (f"extra{index}", f"Extra {index}", shortcut))
+        expected = []
+        for kind, origin, code in [("still", None, "still_broken_body"),
+                                   ("clip", "standalone", "clip_broken_body"),
+                                   ("longform", None, "longform_face_changes")]:
+            aid = db.upsert_asset(conn, "output", kind, kind=kind, origin=origin, subject="", source="test")
+            pairs = [(code, None)]
+            if kind == "clip":
+                pairs.extend([("still_broken_body", None), (code, 0)])
+            vid = db.add_verdict(conn, aid, kind != "clip", note=kind, reasons=pairs)
+            expected.append((vid, aid, int(kind != "clip"), kind))
+        for _ in range(2):
+            db.init(conn, "en")
+            self.assertEqual([tuple(r) for r in conn.execute("SELECT id,asset_id,passed,note FROM verdict ORDER BY id")],
+                             expected)
+            links = conn.execute("SELECT verdict_id,reason_code,segment_idx FROM verdict_reason ORDER BY 1,3")
+            self.assertEqual([tuple(r) for r in links], [(1, "still_broken_body", None),
+                             (2, "still_broken_body", None), (2, "still_broken_body", 0),
+                             (3, "clip_face_changes", None)])
+            self.assertEqual(list(map(tuple, conn.execute("SELECT code,key FROM reason WHERE key IS NOT NULL"))),
+                             [("still_broken_body", "x")])
+            self.assertFalse(conn.execute("PRAGMA foreign_key_check").fetchall())
+
     def test_seed_once(self):
         for locale, label in (("en", "broken hands"), ("ja", "手の崩れ")):
             with self.subTest(locale=locale):
@@ -33,8 +66,8 @@ class LedgerTests(unittest.TestCase):
                 db.init(conn, "en")
                 self.assertEqual(tuple(conn.execute("SELECT label, active FROM reason " + where).fetchone()),
                                  ("custom", 0))
-                self.assertEqual(conn.execute("SELECT count(*) FROM reason").fetchone()[0], 17)
-                self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 7)
+                self.assertEqual(conn.execute("SELECT count(*) FROM reason").fetchone()[0], 13)
+                self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 8)
 
     def test_upgrade_backfills_folders_once(self):
         old = db.connect(":memory:")
@@ -144,7 +177,7 @@ class LedgerTests(unittest.TestCase):
             ("UPDATE asset SET origin='standalone'", ()),
             ("UPDATE asset SET kind='clip', origin='other'", ()),
             ("UPDATE asset SET record_status='other'", ()),
-            ("UPDATE reason SET level='other' WHERE code='still_broken_hands'", ()),
+            ("UPDATE reason SET polarity='other' WHERE code='still_broken_hands'", ()),
             ("INSERT INTO comparison(a_id,b_id,winner) VALUES (?,?,'other')", (a, b)),
             ("INSERT INTO comparison(a_id,b_id,winner) VALUES (?,?,'a')", (a, a)),
         ]:

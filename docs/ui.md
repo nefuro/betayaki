@@ -43,7 +43,8 @@ A 44 px top bar: the name at the left, then the sections (Browse, Review, Compar
 
 - Two columns. The media takes all remaining width and the full height under the bar, letterboxed on `--bg`. The right panel is 380 px (it drops below the media under 900 px width) and scrolls independently.
 - Right panel, top to bottom: position in the queue ("12 / 340") with previous and next; the verdict controls; the settings; the prompt.
-- Verdict controls: two large buttons, Pass `1` and Fail `2`. Choosing Fail reveals the reason chips for the asset's level, each showing its key; chips toggle. A one-line note field. `Enter` confirms and advances; a passed verdict with no reasons confirms immediately on `1` (one key per keeper). `u` undoes the last verdict and returns to that asset. `←` and `→` move without judging. A slim toast confirms each action for one second with an undo link.
+- GOOD and BAD each have a search input and chips grouped by category. Categories and labels follow the page locale, with uncategorised marks last. Selected chips use the polarity colour. Existing verdicts open with their marks selected.
+- Focus GOOD with `g` or BAD with `b`. Enter selects the first match or creates a mark, then clears the input. Escape leaves the input. Click a chip or press its shortcut to toggle it. Pass (`1`) and Fail (`2`) save immediately with the selected marks and note. The toast offers undo, and `u` returns to the undone asset. Arrow keys navigate without judging.
 - Settings as a two-column definition list: model, steps, cfg, sampler, scheduler, seed, size, LoRAs. Each value is a link that filters Browse by that value.
 - Prompt and negative prompt as tag chips that wrap; a toggle switches to the raw text; a copy button for each. Tags are links to Browse filtered by that tag.
 - Below: source and derived assets as a small strip of thumbnails, the verdict history, and a collapsed raw record.
@@ -51,7 +52,7 @@ A 44 px top bar: the name at the left, then the sections (Browse, Review, Compar
 
 ## Long video
 
-The review layout with a timeline under the player: one block per segment, width proportional to duration, labelled with its first facet values; the block under the playhead is outlined in `--accent`. Clicking a block seeks. The right panel shows the shared prompt once, then the current segment's prompt and facets, updating as the video plays. Reasons recorded while failing are attached to the segment under the playhead, shown as a small `--fail` tick on that block. `Space` plays and pauses, `,` and `.` step to the previous and next segment.
+The review layout with a timeline under the player: one block per segment, width proportional to duration, labelled with its first facet values; the block under the playhead is outlined in `--accent`. Clicking a block seeks. The right panel shows the shared prompt once, then the current segment's prompt and facets, updating as the video plays. Marks are attached to the segment under the playhead, shown as a tick in their polarity colour on that block. `Space` plays and pauses, `,` and `.` step to the previous and next segment.
 
 ## Compare
 

@@ -1,4 +1,6 @@
 """SQLite ledger. Mutating helpers participate in an existing transaction."""
+import re
+from collections import Counter
 import json
 import sqlite3
 from contextlib import contextmanager
@@ -98,6 +100,7 @@ _REASONS = {
 
 def connect(path):
     conn = sqlite3.connect(path)
+    conn.create_function("casefold", 1, lambda s: (s or "").strip().casefold(), deterministic=True)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA journal_mode = WAL")
@@ -180,11 +183,59 @@ def _asset_folders(conn, locale, roots):
     conn.execute("CREATE INDEX asset_root_subject_folder ON asset(root, subject, folder)")
 
 
+def assign_category(label, rules, *, parse_prefix=True):
+    """Return the trimmed label, category and assignment source."""
+    if parse_prefix:
+        parts = re.split(r"[:/：／]", label, maxsplit=1)
+        if len(parts) == 2:
+            category, label = (part.strip() for part in parts)
+            if not category or not label:
+                raise ValueError("invalid_label")
+            return label, category, "manual"
+    folded = label.casefold()
+    category = next((name for name, words in rules.items()
+                     if any(word.casefold() in folded for word in words)), "")
+    return label.strip(), category, "rule"
+
+
+def _shared_marks(conn, locale, roots):
+    rows = list(conn.execute("SELECT code,label,key,active FROM reason ORDER BY rowid"))
+    keys = Counter(key.lower() for _, _, key, _ in rows)
+    conn.execute("""CREATE TABLE new_reason (
+        code TEXT PRIMARY KEY NOT NULL, polarity TEXT NOT NULL CHECK(polarity IN ('good','bad')),
+        label TEXT NOT NULL, key TEXT UNIQUE COLLATE NOCASE, active INTEGER NOT NULL CHECK(active IN (0,1)),
+        category TEXT NOT NULL DEFAULT '', category_source TEXT NOT NULL DEFAULT 'rule'
+        CHECK(category_source IN ('rule','manual')))""")
+    conn.execute("CREATE TEMP TABLE mark_mapping(old TEXT PRIMARY KEY, new TEXT)")
+    labels = {}
+    for code, label, key, active in rows:
+        label = label.strip()
+        keeper = labels.setdefault(label.casefold(), code)
+        if keeper == code:
+            key = key.lower()
+            if keys[key] != 1 or key in "gbu0123456789,. ":
+                key = None
+            conn.execute("INSERT INTO new_reason(code,polarity,label,key,active) VALUES(?,'bad',?,?,?)",
+                         (code, label, key, active))
+        elif active:
+            conn.execute("UPDATE new_reason SET active=1 WHERE code=?", (keeper,))
+        conn.execute("INSERT INTO mark_mapping VALUES(?,?)", (code, keeper))
+    conn.execute("""CREATE TEMP TABLE mark_links AS SELECT DISTINCT verdict_id,new,segment_idx
+                    FROM verdict_reason JOIN mark_mapping ON old=reason_code""")
+    conn.execute("DELETE FROM verdict_reason")
+    conn.execute("DROP TABLE reason")
+    conn.execute("ALTER TABLE new_reason RENAME TO reason")
+    conn.execute("CREATE UNIQUE INDEX mark_label ON reason(polarity,casefold(label))")
+    conn.execute("INSERT INTO verdict_reason SELECT * FROM mark_links")
+    conn.execute("DROP TABLE mark_links")
+    conn.execute("DROP TABLE mark_mapping")
+
+
 _MIGRATIONS = (_initial_schema, _file_size, _scan_files, _rescan_image_metadata, _comparison_ids,
-               _tag_positions, _asset_folders)
+               _tag_positions, _asset_folders, _shared_marks)
 
 
-def init(conn, locale, roots=()):
+def init(conn, locale, roots=(), mark_categories=None):
     with _atomic(conn):
         version = conn.execute("PRAGMA user_version").fetchone()[0]
         if version > len(_MIGRATIONS):
@@ -192,6 +243,10 @@ def init(conn, locale, roots=()):
         for number, migrate in enumerate(_MIGRATIONS[version:], version + 1):
             migrate(conn, locale, roots)
             conn.execute(f"PRAGMA user_version = {number}")
+        for code, label, category in conn.execute("SELECT code,label,category FROM reason WHERE category_source='rule'"):
+            _, updated, _ = assign_category(label, mark_categories or {}, parse_prefix=False)
+            if updated != category:
+                conn.execute("UPDATE reason SET category=? WHERE code=?", (updated, code))
 
 
 _ASSET_FIELDS = ("folder", "origin", "parent_id", "template_id", "condition_key", "width", "height",

@@ -205,7 +205,7 @@ class ServerTest(unittest.TestCase):
             conn.commit()
         route = f"/api/assets/{self.long}"
         reasons = [{"code": "longform_visible_seam", "segment_idx": 2},
-                   {"code": "longform_face_changes", "segment_idx": 7}]
+                   {"code": "clip_face_changes", "segment_idx": 7}]
         self.assertEqual(self.request(route + "/verdict", "POST", {"passed": False, "reasons": reasons},
                                       {"Content-Type": "application/json"})[0], 201)
         detail = self.data(route)
@@ -256,7 +256,7 @@ class ServerTest(unittest.TestCase):
         meta = self.data("/api/meta")
         self.assertEqual((meta["locale"], meta["roots"], meta["subjects"]), ("ja", ["output"], ["sample"]))
         self.assertEqual(meta["counts"], dict(still=1, clip=1, longform=1))
-        self.assertEqual(meta["reasons"]["still"][0]["label"], "手の崩れ")
+        self.assertEqual(meta["reasons"]["bad"][0]["label"], "手の崩れ")
         item = self.data(f"/api/assets/{self.still}")
         self.assertEqual(item["recipe"]["raw"], {"seed": "11"})
         self.assertEqual(item["children"][0]["id"], self.clip)
@@ -368,12 +368,44 @@ class ServerTest(unittest.TestCase):
                 self.assertEqual(task.result().read_bytes(), b"jpeg")
         self.assertEqual(peak, 4)
 
+    def test_mark_categories_and_verdicts(self):
+        self.server.config = replace(self.config, mark_categories={"motion": ("TILT",), "camera": ("tilt",)})
+        headers = {"Content-Type": "application/json"}
+        def create(label, polarity):
+            status, _, body = self.request("/api/reasons", "POST", dict(label=label, polarity=polarity), headers)
+            self.assertEqual(status, 201)
+            return json.loads(body)
+        good = create("Smooth tilt", "good")
+        self.assertEqual((good["category"], good["category_source"]), ("motion", "rule"))
+        for sep in ":/：／":
+            bad = create("framing" + sep + " tilt " + str(ord(sep)), "bad")
+            self.assertEqual((bad["label"], bad["category"], bad["category_source"]),
+                             ("tilt " + str(ord(sep)), "framing", "manual"))
+        with closing(db.connect(self.config.ledger_path)) as conn:
+            db.init(conn, "ja", mark_categories={"camera": ["tilt"]})
+        marks = {m["code"]: m for m in self.data("/api/reasons")}
+        self.assertEqual(marks[good["code"]]["category"], "camera")
+        self.assertEqual(marks[bad["code"]]["category"], "framing")
+        route = "/api/reasons/" + bad["code"]
+        for value, expected in [("manual group", "manual group"), ("", "motion")]:
+            body = self.request(route, "PATCH", {"category": value}, headers)[2]
+            self.assertEqual(json.loads(body)["category"], expected)
+        for aid in [self.still, self.clip, self.long]:
+            for passed in [True, False]:
+                reasons = [dict(code=m["code"], segment_idx=0 if aid == self.long else None) for m in (good, bad)]
+                route = f"/api/assets/{aid}"
+                self.assertEqual(self.request(route + "/verdict", "POST", dict(passed=passed, reasons=reasons), headers)[0], 201)
+                latest = self.data(route)["verdicts"][0]
+                self.assertEqual([m["polarity"] for m in latest["reasons"]], ["good", "bad"])
+                self.assertEqual([m["segment_idx"] for m in latest["reasons"]], [r["segment_idx"] for r in reasons])
+                self.assertIn(aid, [item["id"] for item in self.data("/api/assets?reason=" + good["code"])["items"]])
+
     def test_manage_reasons(self):
         headers = {"Content-Type": "application/json"}
         path = "/api/reasons"
-        reason = {"label": "Lighting", "key": "L", "level": "still"}
+        reason = {"label": "Lighting", "key": "L", "polarity": "bad"}
         foreign = {**headers, "Origin": "https://example.invalid"}
-        for data in ({}, {**reason, "level": "bad"}, {**reason, "label": " "},
+        for data in ({}, {**reason, "polarity": "other"}, {**reason, "label": " "},
                      {**reason, "key": "u"}, {**reason, "key": "12"}, {**reason, "code": "caller"}):
             self.assertEqual(self.request(path, "POST", data, headers)[0], 400)
         self.assertEqual(self.request(path, "POST", reason, foreign)[0], 403)
@@ -384,9 +416,12 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(created["key"], "l")
         code = created["code"]
         row = path + "/" + code
-        for data in ({**reason, "label": "Noise"}, {**reason, "key": "n"}):
-            self.assertEqual(self.request(path, "POST", data, headers)[0], 409)
-        self.assertEqual(self.request(path, "POST", {**reason, "level": "clip"}, headers)[0], 201)
+        status, _, body = self.request(row, "PATCH", {"key": "b"}, headers)
+        self.assertEqual((status, json.loads(body)["error"]), (400, "invalid_key"))
+        self.assertEqual(self.request(path, "POST", {**reason, "label": "Noise"}, headers)[0], 409)
+        again = self.request(path, "POST", {**reason, "label": " lighting "}, headers)
+        self.assertEqual(json.loads(again[2])["code"], code)
+        self.assertEqual(self.request(path, "POST", {"label": "Lighting", "polarity": "good"}, headers)[0], 201)
         verdict = {"passed": False, "reasons": [{"code": code}]}
         route = f"/api/assets/{self.still}/verdict"
         self.assertEqual(self.request(route, "POST", verdict, headers)[0], 201)
@@ -394,14 +429,15 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.request(row, "PATCH", {"active": False})[0], 415)
         self.assertEqual(self.request(row, "PATCH", {"level": "clip"}, headers)[0], 400)
         self.assertEqual(self.request(row, "PATCH", {"active": "no"}, headers)[0], 400)
-        self.assertEqual(self.request(row, "PATCH", {"key": "a"}, headers)[0], 409)
+        self.assertIsNone(json.loads(self.request(row, "PATCH", {"key": None}, headers)[2])["key"])
+        self.assertEqual(self.request(row, "PATCH", {"key": "g"}, headers)[0], 400)
         self.assertEqual(self.request(row, "PATCH", {"label": "Brightness", "active": False}, headers)[0], 200)
-        self.assertEqual(self.request(route, "POST", verdict, headers)[0], 400)
+        self.assertEqual(self.request(route, "POST", verdict, headers)[0], 201)
         historical = self.data(f"/api/assets/{self.still}")["verdicts"][0]["reasons"][0]
         self.assertEqual(historical["label"], "Brightness")
         self.assertFalse(next(r["active"] for r in self.data(path) if r["code"] == code))
-        self.assertNotIn(code, [r["code"] for r in self.data("/api/meta")["reasons"]["still"]])
-        self.assertEqual(self.request(row, "PATCH", {"active": True}, headers)[0], 200)
+        self.assertNotIn(code, [r["code"] for r in self.data("/api/meta")["reasons"]["bad"]])
+        self.assertEqual(self.request(path, "POST", {**reason, "label": "Brightness"}, headers)[0], 200)
         self.assertEqual(self.request(route, "POST", verdict, headers)[0], 201)
 
     def test_route_boundaries(self):
@@ -429,7 +465,7 @@ class ServerTest(unittest.TestCase):
             self.assertEqual(self.request(route, method, payload)[0], 415)
             foreign = {**headers, "Origin": "https://example.invalid"}
             self.assertEqual(self.request(route, method, payload, foreign)[0], 403)
-        for invalid in ({}, {"passed": "yes"}, {**payload, "reasons": [{"code": "clip_weak_motion"}]},
+        for invalid in ({}, {"passed": "yes"}, {**payload, "reasons": [{"code": None}]},
                         {**payload, "reasons": [{"code": "unknown"}]}, {**payload, "reasons": "bad"}):
             self.assertEqual(self.request(route, "POST", invalid, headers)[0], 400)
         self.assertEqual(self.request(route, "POST", payload, headers)[0], 201)

@@ -77,7 +77,7 @@ def dispatch(handler, conn, route, params):
     if read and endpoint in ("conditions", "ingredients"):
         scope["min_samples"] = handler.server.config.min_samples
         rows = stats.conditions(conn, **scope) if endpoint == "conditions" else stats.ingredients(
-            conn, params.get("dimension", "tag"), all=params.get("all") in ("1", "true"), **scope)
+            conn, params.get("dimension", "tag"), outcome=params.get("outcome"), all=params.get("all") in ("1", "true"), **scope)
         handler.respond(200, _order(rows, sort, limit))
     elif read and endpoint in ("overview", "comparisons"):
         if endpoint == "overview":

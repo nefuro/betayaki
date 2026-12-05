@@ -40,3 +40,10 @@ folder_depth = 1
 # Other absolute spellings of this folder that appear inside records, for
 # example a symlink, a junction, or the path on the machine that generated them.
 aliases = []
+
+# First matching category wins. Keywords match anywhere in the label, ignoring case.
+[mark_categories]
+lighting = ["light", "shadow"]
+anatomy = ["hands", "face", "body"]
+motion = ["motion", "pacing"]
+continuity = ["seam"]
