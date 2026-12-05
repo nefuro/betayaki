@@ -260,27 +260,57 @@ export async function render(container, params, signal) {
   const actions = el('div', null, 'row');
   const editParams = new URLSearchParams(params);
   actions.append(reverse, link(t('editReasons'), hash('reasons', editParams)));
-  panel.append(controls, fields, reasons, note, actions, el('h2', t('settings')), settings(recipe, item));
+  panel.append(controls, fields, reasons, note, actions);
+  const info = el('div', null, 'review-info');
+  const left = el('div', null, 'info-column');
+  const right = el('div', null, 'info-column');
+  info.append(left, right);
+  panel.append(info);
+
+  const parameters = el('div', null, 'review-settings');
+  parameters.append(el('h2', t('settings')), settings(recipe, item));
+  left.append(parameters);
   for (const key of ['prompt', 'negative']) {
     const title = long && key === 'prompt' ? t('sharedPrompt') : t(key);
-    if (long && !recipe[key]) panel.append(el('h3', title), el('p', t('unknown')));
-    if (recipe[key]) panel.append(prompt(title, recipe[key], item.tags.filter(tag => Boolean(tag.negative) === (key === 'negative'))));
-    if (long && key === 'prompt') panel.append(long.info);
+    if (recipe[key] || long) {
+      const section = recipe[key]
+        ? prompt(title, recipe[key], item.tags.filter(tag => Boolean(tag.negative) === (key === 'negative')))
+        : el('div');
+      if (!recipe[key]) section.append(el('h3', title), el('p', t('unknown')));
+      section.className = 'review-' + key;
+      right.append(section);
+    }
+    if (long && key === 'prompt') right.append(long.info);
   }
+  const related = el('div', null, 'review-related');
   const sources = long ? [item.parent].filter(Boolean) : [item.parent, ...item.segments.map(s => s.clip)].filter(Boolean);
-  strip(panel, t('source'), sources);
-  strip(panel, t('children'), item.children);
-  videoLinks(panel, item);
-  panel.append(el('h3', t('history')));
-  if (!item.verdicts.length) panel.append(el('p', t('pending')));
+  strip(related, t('source'), sources);
+  strip(related, t('children'), item.children);
+  videoLinks(related, item);
+  if (related.childElementCount) left.append(related);
+
+  const history = el('div', null, 'review-history');
+  history.append(el('h3', t('history')));
+  if (!item.verdicts.length) history.append(el('p', t('pending')));
   for (const v of item.verdicts) {
     const row = el('p');
     row.append(badge(v), ' ', [localTime(v.created_at), v.note].filter(Boolean).join(' · '));
-    panel.append(row);
+    history.append(row);
   }
-  const raw = el('details');
+  left.append(history);
+  if (Object.keys(item.metrics).length) {
+    const metrics = el('div', null, 'review-metrics');
+    const table = el('table');
+    for (const [key, value] of Object.entries(item.metrics)) {
+      const tr = table.insertRow();
+      tr.append(el('th', key), el('td', number(value)));
+    }
+    metrics.append(el('h3', t('metrics')), table);
+    right.append(metrics);
+  }
+  const raw = el('details', null, 'review-raw');
   raw.append(el('summary', t('raw')), el('pre', JSON.stringify(recipe.raw ?? null, null, 2)));
-  panel.append(raw);
+  right.append(raw);
   if (item.kind === 'longform' && item.segments.length) panel.append(saveTemplate(item.id));
   container.append(stage, reviewDivider(container, signal), panel);
   shortcuts(signal, key => {
