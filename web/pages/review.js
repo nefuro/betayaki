@@ -139,7 +139,8 @@ export async function render(container, params, signal) {
   nav.append(prev, el('output', t('position', {position: item.position ? number(item.position) : '—', total: number(item.total)})), next);
   panel.append(nav, el('h1', item.relpath, 'path'));
   const controls = el('div', null, 'verdict-controls');
-  const reasons = el('div', null, 'chips');
+  const fields = el('div', null, 'mark-inputs');
+  const reasons = el('div', null, 'review-marks');
   const note = el('input');
   note.type = 'text';
   note.placeholder = t('note');
@@ -174,9 +175,19 @@ export async function render(container, params, signal) {
     newCategory.readOnly = true;
     try {
       const category = await mutate('categories', 'POST', {name:newCategory.value});
-      if (!categories.some(c => c.name === category.name)) categories.push(category);
+      const created = !categories.some(c => c.name === category.name);
+      if (created) categories.push(category);
       newCategory.value = '';
       redraw.forEach(draw => draw());
+      if (created) {
+        const pills = [...reasons.querySelectorAll('.mark-pill')].filter(pill => pill.dataset.category === category.name);
+        for (const pill of pills) pill.classList.add('new-category');
+        const area = reasons.getBoundingClientRect();
+        const bounds = pills.map(pill => pill.getBoundingClientRect());
+        if (bounds.length && !bounds.some(r => r.top >= area.top && r.bottom <= area.bottom)) {
+          reasons.scrollTop += bounds[0].bottom - area.bottom;
+        }
+      }
       refreshMeta();
     } catch (error) { toast(t(error.reason || 'error')); }
     finally { newCategory.readOnly = false; }
@@ -188,7 +199,8 @@ export async function render(container, params, signal) {
     inputs[polarity] = input;
     heading.append(' ', el('kbd', polarity[0].toUpperCase()), ' ', input);
     const list = el('div');
-    group.append(heading, list);
+    fields.append(heading);
+    group.append(el('h3', t(polarity)), list);
     reasons.append(group);
     const marks = [...meta.reasons[polarity]];
     for (const old of previous?.reasons || []) {
@@ -205,8 +217,10 @@ export async function render(container, params, signal) {
     }
     function draw() {
       const query = input.value.trim().toLocaleLowerCase();
-      matches = marks.filter(r => r.label.toLocaleLowerCase().includes(query)).sort(compareMarks);
-      drawGroups(list, polarity, categories, matches, mark => {
+      matches = [];
+      drawGroups(list, polarity, categories, [...marks].sort(compareMarks), mark => {
+        if (!mark.label.toLocaleLowerCase().includes(query)) return null;
+        matches.push(mark);
         const chip = button(mark.label, () => select(mark,true), mark.key?.toUpperCase());
         const attached = chosen.filter(r => r.code === mark.code);
         chip.setAttribute('aria-pressed', String(attached.length > 0));
@@ -239,13 +253,13 @@ export async function render(container, params, signal) {
     };
     draw();
   }
-  reasons.append(categoryLabel);
+  fields.append(categoryLabel);
   const reverse = button(t('undo'), () => undo({id: item.id, params}), 'U');
   reverse.disabled = !canUndo() && !item.latest_verdict;
   const actions = el('div', null, 'row');
   const editParams = new URLSearchParams(params);
   actions.append(reverse, link(t('editReasons'), hash('reasons', editParams)));
-  panel.append(controls, reasons, note, actions, el('h2', t('settings')), settings(recipe, item));
+  panel.append(controls, fields, reasons, note, actions, el('h2', t('settings')), settings(recipe, item));
   for (const key of ['prompt', 'negative']) {
     const title = long && key === 'prompt' ? t('sharedPrompt') : t(key);
     if (long && !recipe[key]) panel.append(el('h3', title), el('p', t('unknown')));
