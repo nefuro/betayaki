@@ -138,12 +138,14 @@ Default reasons:
   "schema": 1,
   "kind": "longform",
   "final": "/outputs/project/run-12/final.mp4",
+  "final_name": "final.mp4",
   "subject": "project",
   "tool": "/scripts/make_longform.py",
   "tool_sha256": "…",
   "method": "pipeline-v3",
   "preset": "slow-build",
   "source_image": "/outputs/project/stills/0042.png",
+  "source_image_rel": "../stills/0042.png",
   "prompt": "the part shared by every segment",
   "negative": "…",
   "params": { "model": "…", "steps": 4, "cfg": 1.0, "size": "1280x720", "fps": 24 },
@@ -152,6 +154,7 @@ Default reasons:
     {
       "idx": 0, "start_s": 0.0, "end_s": 5.0,
       "clip": "/outputs/project/run-12/clips/00.mp4",
+      "clip_rel": "clips/00.mp4",
       "prompt": "the part specific to this segment",
       "facets": { "motion": "…", "camera": "…" },
       "seed": 123,
@@ -168,7 +171,8 @@ Rules:
 - Required: `final`, `kind`, and at least one segment with `idx` and `prompt` (exactly one for a clip). Everything else is optional and written as `null` when unknown.
 - **A partial record beats no record.** An unusable optional value is written as `null` and named in a single warning line on stderr. Only an unusable required value or an unwritable folder prevents writing.
 - **Never interrupt generation.** No exception escapes; failure returns `None`.
-- Paths are written absolute with forward slashes, exactly as the script sees them. Mapping them to roots is the importer's job.
+- The writer keeps the absolute paths and adds `final_name` and the optional `source_image_rel` and `clip_rel` fields. Relative paths start in the record's folder, use forward slashes and can include `..`. A reference on another drive or filesystem has a null relative path.
+- If the recorded final is missing, the importer looks for its filename beside the record. For source images and clips it prefers an existing relative reference. For older records accompanying moved media, it tries the relative path inferred from the original final and reference locations. Otherwise it uses the original reference and the configured root aliases.
 - Values scripts really hold are accepted: objects with `.item()` (NumPy and tensor scalars), path objects, tuples and sets.
 - The write is atomic. `load(path)` reads a record back, validates required fields strictly and keeps unknown keys.
 

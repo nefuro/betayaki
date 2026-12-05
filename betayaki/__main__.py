@@ -1,7 +1,7 @@
 import argparse
 from contextlib import closing
 
-from . import config, db
+from . import backup, config, db, hashing
 from .importers.base import scan
 
 
@@ -13,6 +13,7 @@ def main():
     importer = commands.add_parser("import")
     importer.add_argument("--config")
     importer.add_argument("--root")
+    importer.add_argument("--hash", action="store_true")
     importer.add_argument("--full", action="store_true")
     args = parser.parse_args()
     if args.command is None:
@@ -33,7 +34,11 @@ def main():
             print(conn.execute("PRAGMA user_version").fetchone()[0])
         else:
             try:
+                backup.backup_if_changed(settings)
                 print(scan(conn, settings, root_name=args.root, full=args.full))
+                if args.hash:
+                    hashing.hash_assets(conn, settings.roots)
+                print(f"{hashing.backlog(conn)} files waiting for hashing")
             except ValueError as exc:
                 parser.exit(2, f"{exc}\n")
 

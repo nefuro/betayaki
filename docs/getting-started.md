@@ -47,6 +47,12 @@ Open the printed URL (default [local contact sheet](http://127.0.0.1:8095/)). Th
 
 To use another config, add `--config` after the subcommand, for example `python -m betayaki import --config config.toml` for a working copy in the current folder. Lookup order is the explicit path, then `BETAYAKI_CONFIG`, then the OS default.
 
+## Track moved files
+
+After a scan the server hashes files in the background. For a command-line import, add `--hash` to process the hash backlog. A rename on the same volume can be recognized before hashing finishes.
+
+Open **Unresolved files** from the Re-import result to inspect recent moves and undo a match. A count in the top bar appears when files need a decision. Choose a candidate to transfer the reviews, or choose **Declare gone** to keep the missing entry and its reviews.
+
 ## Review a queue
 
 Set filters in Browse, then choose **Review** to start with the first matching unreviewed asset. In Browse, focus a cell with Tab, move with the arrows and open it with Enter.
@@ -70,5 +76,7 @@ The first category in `[mark_categories]` with a keyword in the label wins. Matc
 In Statistics, Overview shows review activity and frequent GOOD and BAD marks. Conditions groups results by generation settings. Ingredients compares pass rates or the frequency of a selected mark with and without a tag, model or other setting and shows the difference in percentage points. Read the counts alongside each rate. Comparisons summarizes head-to-head verdicts, and Templates groups long videos by segment structure. [Open Statistics and its explanations on the default local server](http://127.0.0.1:8095/#statistics)
 
 ## Back up the ledger
+
+Before an import, betayaki takes an online snapshot of the changed ledger in the adjacent `backups/` folder. The server also checks for a backup at startup if the newest is over a day old. Set `backups_keep` to change the default retention of 10 snapshots, or to 0 to disable them.
 
 Assets, verdicts and comparisons live in one SQLite database, `betayaki.sqlite` beside the config by default. Stop the server and let any import finish so SQLite closes cleanly, then copy the ledger to your backup folder. Save the config and custom importers with it, and back up the original media separately. To restore, stop betayaki, restore the database to the configured `ledger_path`, and check that each root still points to its media.

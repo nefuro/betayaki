@@ -87,11 +87,11 @@ export function shortcuts(signal, handle) {
 }
 
 let timer;
-export function toast(message, undo) {
+export function toast(message, undo, duration = 1000) {
   const node = document.querySelector('#toast');
   node.replaceChildren(message);
   if (undo) node.append(button(t('undo'), undo, 'U'));
   node.hidden = false;
   clearTimeout(timer);
-  timer = setTimeout(() => { node.hidden = true; }, 1000);
+  timer = setTimeout(() => { node.hidden = true; }, duration);
 }

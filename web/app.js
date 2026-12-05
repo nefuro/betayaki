@@ -1,8 +1,9 @@
+import {backupTime} from './pages/unresolved.js';
 import {api, metadata, mutate, refreshMeta} from './api.js';
 import {language, t} from './i18n.js';
 import {el, filters, hash, link, number, toast} from './ui.js';
 
-const routes = {browse: 'browse', still: 'review', review: 'review', reasons: 'reasons', compare: 'compare', statistics: 'stats'};
+const routes = {unresolved: 'unresolved', browse: 'browse', still: 'review', review: 'review', reasons: 'reasons', compare: 'compare', statistics: 'stats'};
 const main = document.querySelector('main');
 let lifetime;
 
@@ -31,8 +32,15 @@ async function navigate() {
   const links = [link(t('browse'), hash('browse', browse)), link(t('reviewPage'), hash('review', queue))];
   links.push(link(t('compare'), hash('compare')));
   links.push(link(t('statistics'), hash('statistics', [...browse].filter(([key]) => ['subject','folder'].includes(key)))));
-  const current = {browse: 0, compare: 2, statistics: 3}[name] ?? 1;
-  links[current].setAttribute('aria-current', 'page');
+  const meta = await metadata;
+  if (signal.aborted) return;
+  if (meta.unresolved) {
+    const decisions = link(t('unresolved'), hash('unresolved'));
+    decisions.append(el('span', number(meta.unresolved), 'badge'));
+    links.push(decisions);
+  }
+  const current = {unresolved: 4, browse: 0, compare: 2, statistics: 3}[name] ?? 1;
+  links[current]?.setAttribute('aria-current', 'page');
   document.querySelector('#sections').replaceChildren(...links);
   const container = el('section');
   try {
@@ -67,8 +75,10 @@ async function monitor(start) {
       job = await api('import');
     }
     if (job.state === 'done') {
-      toast(t('importReport', job.report));
-      await refreshMeta();
+      const meta = await refreshMeta();
+      const message = el('span', t('importReport', job.report) + ' ' + backupTime(meta) + ' ');
+      message.append(link(t('unresolved'), hash('unresolved')));
+      toast(message, null, 10000);
       await navigate();
     } else toast(job.message || t('error'));
   } catch { toast(t('error')); }

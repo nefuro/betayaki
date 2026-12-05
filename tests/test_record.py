@@ -46,10 +46,12 @@ class RecordTests(unittest.TestCase):
         self.assertEqual(path, self.folder / "final.mp4.betayaki.json")
         data = record.load(path)
         self.assertEqual(data["final"], self.final.as_posix())
+        self.assertEqual(data["final_name"], self.final.name)
+        self.assertIsNone(data["source_image_rel"])
         self.assertEqual(data["tool"], Path(__file__).absolute().as_posix())
         self.assertEqual(data["tool_sha256"], hashlib.sha256(Path(__file__).read_bytes()).hexdigest())
         self.assertEqual(data["segments"], [dict(self.segment, start_s=None, end_s=None,
-                                                 clip=None, seed=None, facets=None, extra=None)])
+                                                 clip=None, clip_rel=None, seed=None, facets=None, extra=None)])
         for key in ("subject", "method", "preset", "source_image", "prompt", "negative",
                     "params", "gen_min", "template"):
             self.assertIsNone(data[key])
@@ -69,8 +71,9 @@ class RecordTests(unittest.TestCase):
                           params={"sizes": {32}, "value": Scalar(4), "clip": clip})
         data = record.load(path)
         self.assertEqual(data["source_image"], source.as_posix())
+        self.assertEqual(data["source_image_rel"], source.name)
         self.assertEqual(data["params"], {"sizes": [32], "value": 4, "clip": os.fspath(clip)})
-        self.assertEqual(data["segments"][1], dict(row, clip=clip.as_posix(), idx=1,
+        self.assertEqual(data["segments"][1], dict(row, clip=clip.as_posix(), clip_rel=clip.name, idx=1,
                                                    seed=2**63, extra={"token": "token"}, custom=[1, 2]))
         self.assertFalse(self.stderr.getvalue())
 

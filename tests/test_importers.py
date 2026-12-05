@@ -11,7 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from betayaki import db, record
+from betayaki import db, hashing, reconcile, record
 from betayaki.config import Root, load
 from betayaki.importers import a1111_png, comfyui_png, swarmui
 from betayaki.importers.probe import probe
@@ -180,6 +180,79 @@ class ImportTests(unittest.TestCase):
         template = self.conn.execute("SELECT segments FROM template WHERE id=?", (movie["template_id"],)).fetchone()
         self.assertEqual(json.loads(template[0]), [{"idx": 0, "duration_s": 2, "facets": {}},
                                                   {"idx": 1, "duration_s": 3, "facets": {"motion": "turn"}}])
+
+    def test_move_reviewed_clip_with_record_then_move_media_alone(self):
+        folder = self.root / "v1"
+        folder.mkdir()
+        final = folder / "clip.mp4"
+        final.write_bytes(b"clip")
+        record.write(final, kind="clip", segments=[dict(idx=0, prompt="pan", seed=7, clip=final)])
+        with patch("betayaki.importers.probe.shutil.which", return_value=None):
+            scan(self.conn, self.config)
+            hashing.hash_assets(self.conn, self.config.roots)
+            aid, fid = self.conn.execute("SELECT id,file_id FROM asset").fetchone()
+            reason = self.conn.execute("SELECT code FROM reason LIMIT 1").fetchone()[0]
+            verdict = db.add_verdict(self.conn, aid, False, reasons=[(reason, 0)])
+            moved = folder.rename(self.root / "v2")
+            report = scan(self.conn, self.config)
+            self.assertEqual((report.moved, report.failed, report.unresolved), (1, 0, []))
+            method, = self.conn.execute("SELECT method FROM asset_move").fetchone()
+            self.assertEqual(method, "file_id" if fid else "fingerprint")
+            asset, = list(self.conn.execute("SELECT * FROM asset"))
+            self.assertEqual(asset["relpath"], "v2/clip.mp4")
+            review = self.conn.execute("SELECT asset_id,reason_code,segment_idx FROM verdict "
+                                       "JOIN verdict_reason ON verdict_id=id WHERE id=?", (verdict,)).fetchone()
+            self.assertEqual(tuple(review), (asset["id"], reason, 0))
+            segment, = list(self.conn.execute("SELECT idx,prompt,seed,clip_id FROM segment WHERE asset_id=?",
+                                              (asset["id"],)))
+            self.assertEqual(tuple(segment), (0, "pan", "7", asset["id"]))
+            (moved / final.name).rename(self.root / final.name)
+            self.assertEqual(scan(self.conn, self.config).missing, 1)
+            item, = reconcile.unresolved(self.conn)
+            self.assertEqual((item["id"], item["candidates"]), (asset["id"], []))
+
+    def test_move_legacy_longform_with_windows_references(self):
+        folder = self.root / "v1"
+        clips = folder / "videos" / "clips"
+        clips.mkdir(parents=True)
+        source = folder / "source.png"
+        png(source, chunk(b"tEXt", b"prompt\0" + json.dumps(graph()).encode()))
+        final = folder / "videos" / "final.mp4"
+        final.write_bytes(b"timeline")
+        segments = []
+        for idx in range(2):
+            part = clips / f"{idx}.mp4"
+            part.write_bytes(bytes([idx]))
+            segments.append(dict(idx=idx, clip=rf"C:\outputs\v1\videos\clips\{part.name}", prompt="pan"))
+        raw = dict(schema=1, kind="longform", final=r"C:\outputs\v1\videos\final.mp4",
+                   source_image=r"C:\outputs\v1\source.png", segments=segments)
+        final.with_suffix(".mp4.betayaki.json").write_text(json.dumps(raw), encoding="utf-8")
+        self.config.roots = [Root("media", str(self.root), aliases=("C:/outputs",))]
+        with patch("betayaki.importers.probe.shutil.which", return_value=None):
+            scan(self.conn, self.config)
+            folder.rename(self.root / "v2")
+            report = scan(self.conn, self.config)
+        self.assertEqual((report.moved, report.failed, report.unresolved), (4, 0, []))
+        rows = self.conn.execute("""SELECT s.idx,c.relpath,p.relpath FROM asset a
+            JOIN segment s ON s.asset_id=a.id JOIN asset c ON c.id=s.clip_id JOIN asset p ON p.id=a.parent_id
+            WHERE a.relpath='v2/videos/final.mp4' ORDER BY s.idx""")
+        self.assertEqual([tuple(r) for r in rows],
+                         [(i, f"v2/videos/clips/{i}.mp4", "v2/source.png") for i in range(2)])
+
+    def test_existing_relative_reference_wins(self):
+        final = self.root / "final.mp4"
+        final.touch()
+        for name in ("recorded.mp4", "beside.mp4"):
+            (self.root / name).touch()
+        sidecar = record.write(final, kind="longform", segments=[
+            dict(idx=0, prompt="pan", clip=self.root / "recorded.mp4")])
+        raw = record.load(sidecar)
+        raw["segments"][0]["clip_rel"] = "beside.mp4"
+        sidecar.write_text(json.dumps(raw), encoding="utf-8")
+        with patch("betayaki.importers.probe.shutil.which", return_value=None):
+            scan(self.conn, self.config)
+        row, = list(self.conn.execute("SELECT a.relpath FROM segment JOIN asset a ON a.id=clip_id"))
+        self.assertEqual(row[0], "beside.mp4")
 
     def test_sidecar_precedence(self):
         self.write_graph(graph())

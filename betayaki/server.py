@@ -9,6 +9,8 @@ import subprocess
 import tempfile
 import threading
 import uuid
+import time
+from . import backup, hashing, reconcile
 from dataclasses import asdict
 from .importers.base import scan
 from .reconcile import delete_asset
@@ -376,7 +378,10 @@ class _Handler(BaseHTTPRequestHandler):
         def run(job):
             try:
                 with closing(db.connect(server.config.ledger_path)) as ledger:
+                    server.stop_hashing()
+                    backup.backup_if_changed(server.config)
                     report = scan(ledger, server.config)
+                server.start_hashing()
                 result = dict(state="done", report=asdict(report))
             except Exception as exc:
                 result = dict(state="failed", message=str(exc)[:200])
@@ -393,10 +398,12 @@ class _Handler(BaseHTTPRequestHandler):
                 else:
                     job = uuid.uuid4().hex
                     server.import_state = dict(state="running", id=job)
-                    threading.Thread(target=run, args=(job,), daemon=True).start()
+                    server.scan_thread = threading.Thread(target=run, args=(job,), daemon=True)
+                    server.scan_thread.start()
                     status = 202
             state = server.import_state
-        return self.respond(status, state)
+        with closing(db.connect(server.config.ledger_path)) as conn:
+            return self.respond(status, dict(state, hash_backlog=hashing.backlog(conn), hashed=server.hashed))
 
     def dispatch(self):
         config = self.server.config
@@ -428,6 +435,45 @@ class _Handler(BaseHTTPRequestHandler):
                 params = dict(parse_qsl(query, keep_blank_values=True))
                 if read and api:
                     conn.execute("BEGIN")  # Counts, neighbors and rows share one snapshot.
+                if read and route == "/api/unresolved":
+                    return self.respond(200, reconcile.unresolved(conn))
+                if read and route == "/api/moves":
+                    limit = min(500, max(0, int(params.get("limit", 50))))
+                    return self.respond(200, assets.rows("""SELECT id,moved_at,method,survivor_id,from_root,
+                        from_relpath,to_root,to_relpath,undone_at FROM asset_move ORDER BY id DESC LIMIT ?""", limit))
+                action = re.fullmatch(r"/api/(unresolved/([0-9]+)/(link|gone)|moves/([0-9]+)/undo)", route)
+                if self.command == "POST" and action:
+                    self.check_origin()
+                    with self.server.import_lock, conn:
+                        if self.server.import_state["state"] == "running":
+                            raise _Error(409)
+                        conn.execute("BEGIN IMMEDIATE")
+                        if action[4]:
+                            try:
+                                reconcile.undo_move(conn, int(action[4]), config.roots)
+                            except (ValueError, sqlite3.IntegrityError):
+                                raise _Error(409) from None
+                        else:
+                            row = conn.execute("SELECT * FROM asset WHERE id=? AND missing_since IS NOT NULL "
+                                               "AND NOT gone", (action[2],)).fetchone()
+                            if not row:
+                                raise _Error(404)
+                            if action[3] == "gone":
+                                conn.execute("UPDATE asset SET gone=1 WHERE id=?", (row["id"],))
+                            else:
+                                dest = self.json_body()["candidate_id"]
+                                options = {c["id"]: c for c in reconcile.candidates(conn, row)}
+                                if type(dest) is not int or dest not in options:
+                                    raise _Error(409)
+                                candidate = options[dest]
+                                root = next((r for r in config.roots if r.name == candidate["root"]), None)
+                                if not root:
+                                    raise _Error(409)
+                                path = paths.to_file(root, candidate["relpath"]).resolve()
+                                if not path.is_relative_to(Path(root.path).resolve()) or not path.is_file():
+                                    raise _Error(409)
+                                reconcile.merge(conn, row, dest, "manual")
+                    return self.respond(200, {})
                 if route == "/api/comparisons":
                     if read:
                         asset_id = int(params["asset"]) if "asset" in params else None
@@ -466,7 +512,8 @@ class _Handler(BaseHTTPRequestHandler):
                         return self.reason(conn, code)
                     raise _Error(404)
                 if read and route == "/api/meta":
-                    return self.respond(200, assets.meta(config, params))
+                    return self.respond(200, dict(assets.meta(config, params), newest_backup=backup.newest_backup(config),
+                                                  unresolved=len(reconcile.unresolved(conn))))
                 if read and route == "/api/assets":
                     return self.respond(200, assets.page(params))
                 match = re.fullmatch(r"/(api/assets|media|thumb)/([0-9]+)(/verdict)?", route)
@@ -530,19 +577,52 @@ class _Handler(BaseHTTPRequestHandler):
     do_GET = do_HEAD = do_POST = do_PATCH = do_DELETE = dispatch
 
 
+class _Server(ThreadingHTTPServer):
+    def start_hashing(self):
+        self.hashed = 0
+        with closing(db.connect(self.config.ledger_path)) as conn:
+            if not hashing.backlog(conn):
+                return
+        self.hash_stop = threading.Event()
+
+        def run():
+            with closing(db.connect(self.config.ledger_path)) as conn:
+                hashing.hash_assets(conn, self.config.roots, self.hash_stop,
+                                    lambda n: setattr(self, "hashed", n))
+
+        self.hash_thread = threading.Thread(target=run, daemon=True)
+        self.hash_thread.start()
+
+    def stop_hashing(self):
+        if getattr(self, "hash_thread", None):
+            self.hash_stop.set()
+            self.hash_thread.join()
+
+    def server_close(self):
+        super().server_close()
+        if getattr(self, "scan_thread", None):
+            self.scan_thread.join()
+        self.stop_hashing()
+
+
 def create_server(config, *, port=None):
     """Initialize the ledger and bind the server; use port=0 for an ephemeral port."""
     config.ledger_path.parent.mkdir(parents=True, exist_ok=True)
     with closing(db.connect(config.ledger_path)) as conn:
         db.init(conn, config.locale, config.roots, config.mark_categories)
     address = (config.server.host, config.server.port if port is None else port)
-    server = ThreadingHTTPServer(address, _Handler)
+    server = _Server(address, _Handler)
     names = ("localhost", "127.0.0.1", "[::1]", config.server.host, *config.server.allowed_hosts)
     server.allowed_hosts = {f"[{name}]" if ":" in name and not name.startswith("[") else name
                             for name in (host.lower() for host in names)}
     server.import_lock = threading.Lock()
     server.import_state = dict(state="idle")
     server.config = config
+    server.hash_thread = None
+    server.hashed = 0
+    if time.time() - (backup.newest_backup(config) or 0) > 86400:
+        backup.backup_if_changed(config)
+    server.start_hashing()
     return server
 
 

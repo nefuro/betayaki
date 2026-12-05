@@ -271,8 +271,38 @@ def _asset_presence(conn, locale, roots):
     conn.execute("CREATE INDEX asset_fingerprint ON asset(fingerprint)")
 
 
+def _identity(conn, locale, roots):
+    # Revisit records cached before moved sidecars could locate their media.
+    conn.execute("DELETE FROM scan_file WHERE importer='sidecar'")
+    # A deleted verdict id in a move snapshot must never point at a later review.
+    conn.execute("CREATE TEMP TABLE saved_marks AS SELECT * FROM verdict_reason")
+    conn.execute("""CREATE TABLE new_verdict (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, asset_id INTEGER NOT NULL REFERENCES asset,
+        passed INTEGER NOT NULL CHECK(passed IN (0,1)), note TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+    conn.execute("INSERT INTO new_verdict SELECT * FROM verdict")
+    conn.execute("DROP TABLE verdict")
+    conn.execute("ALTER TABLE new_verdict RENAME TO verdict")
+    conn.execute("INSERT INTO verdict_reason SELECT * FROM saved_marks")
+    conn.execute("DROP TABLE saved_marks")
+    conn.execute("CREATE INDEX verdict_latest ON verdict(asset_id,created_at DESC,id DESC)")
+    for column in ("file_id TEXT", "content_hash TEXT", "content_hash_size INTEGER",
+                   "content_hash_mtime REAL", "gone INTEGER NOT NULL DEFAULT 0"):
+        conn.execute(f"ALTER TABLE asset ADD COLUMN {column}")
+    for column in ("file_id", "content_hash"):
+        conn.execute(f"CREATE INDEX asset_{column} ON asset({column})")
+    conn.execute("""CREATE TABLE asset_move (
+        id INTEGER PRIMARY KEY, moved_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        method TEXT NOT NULL CHECK(method IN ('file_id','content_hash','fingerprint','legacy','manual')),
+        survivor_id INTEGER REFERENCES asset ON DELETE SET NULL, from_root TEXT, from_relpath TEXT,
+        to_root TEXT, to_relpath TEXT, snapshot TEXT NOT NULL, undone_at TEXT)""")
+    conn.execute("""CREATE TABLE asset_move_block (
+        source INTEGER REFERENCES asset ON DELETE CASCADE, target INTEGER REFERENCES asset ON DELETE CASCADE,
+        PRIMARY KEY(source,target))""")
+
+
 _MIGRATIONS = (_initial_schema, _file_size, _scan_files, _rescan_image_metadata, _comparison_ids,
-               _tag_positions, _asset_folders, _shared_marks, _mark_categories, _disabled_categories, _asset_presence)
+               _tag_positions, _asset_folders, _shared_marks, _mark_categories, _disabled_categories, _asset_presence, _identity)
 
 
 def init(conn, locale, roots=(), mark_categories=None):

@@ -1,5 +1,6 @@
 import hashlib
 import io
+import json
 import shutil
 import tempfile
 import unittest
@@ -7,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from betayaki import db
+from betayaki import db, hashing, reconcile
 from betayaki.config import Root
 from betayaki.fingerprint import fingerprint
 from betayaki.importers.base import Record, scan
@@ -81,6 +82,113 @@ class MoveTests(unittest.TestCase):
                 self.scan()
                 self.assertEqual(snapshot, list(self.conn.iterdump()))
 
+    def test_volume_identity_before_identical_copy(self):
+        original = self.a / "source"
+        original.write_bytes(b"example")
+        if not original.stat().st_ino or not original.stat().st_dev:
+            self.skipTest("Volume identity unavailable")
+        shutil.copy2(original, self.a / "copy")
+        self.scan()
+        hashing.hash_assets(self.conn, self.config.roots)
+        original.rename(self.b / "renamed")
+        self.scan()
+        move = self.conn.execute("SELECT * FROM asset_move").fetchone()
+        self.assertEqual((move["method"], move["to_root"], move["to_relpath"]), ("file_id", "b", "renamed"))
+
+    def test_reused_id_different_size(self):
+        path = self.a / "source"
+        path.write_bytes(b"a")
+        self.scan()
+        aid = self.conn.execute("SELECT id FROM asset").fetchone()[0]
+        db.add_verdict(self.conn, aid, True)
+        other = self.b / "other"
+        other.write_bytes(b"longer")
+        stat = other.stat()
+        if not stat.st_ino or not stat.st_dev:
+            self.skipTest("Volume identity unavailable")
+        self.conn.execute("UPDATE asset SET file_id=?", (f"{stat.st_dev}:{stat.st_ino}",))
+        path.unlink()
+        self.assertEqual(self.scan().missing, 1)
+
+    def test_hash_priority_collision_and_partial_backlog(self):
+        source = self.a / "source"
+        edge = b"x" * 65536
+        source.write_bytes(edge + b"a" + edge)
+        self.scan()
+        db.add_verdict(self.conn, 1, True)
+        hashing.hash_assets(self.conn, self.config.roots)
+        collision = self.b / "collision"
+        collision.write_bytes(edge + b"b" + edge)
+        self.scan()
+        source.unlink()
+        self.assertEqual(self.scan().missing, 1)
+        self.assertFalse(reconcile.unresolved(self.conn)[0]["candidates"])
+        one = self.a / "one"
+        one.write_bytes(edge + b"a" + edge)
+        shutil.copy2(one, self.b / "two")
+        self.conn.execute("UPDATE asset SET file_id=NULL WHERE id=1")
+        self.assertEqual(self.scan().ambiguous, 1)
+        self.assertEqual(len(reconcile.unresolved(self.conn)[0]["candidates"]), 2)
+        one.unlink()
+        self.scan()
+        method, = self.conn.execute("SELECT method FROM asset_move WHERE from_relpath='source'").fetchone()
+        self.assertEqual(method, "content_hash")
+
+    def test_comparison_keeps_missing_asset(self):
+        for name in ("source","peer"):
+            (self.a / name).write_bytes(name.encode())
+        self.scan()
+        ids = dict(self.conn.execute("SELECT relpath,id FROM asset"))
+        db.add_comparison(self.conn, ids["source"], ids["peer"], "change", "b")
+        (self.a / "source").unlink()
+        self.assertEqual(self.scan().missing, 1)
+        self.assertEqual(reconcile.unresolved(self.conn)[0]["id"], ids["source"])
+
+    def test_fingerprint_after_copy(self):
+        source = self.a / "source"
+        source.write_bytes(b"sample")
+        self.scan()
+        shutil.copy2(source, self.b / "copy")
+        source.unlink()
+        self.assertEqual(self.scan().moved, 1)
+        self.assertEqual(self.conn.execute("SELECT method FROM asset_move").fetchone()[0], "fingerprint")
+
+    def test_undo_and_block(self):
+        path = self.a / "source"
+        path.touch()
+        peer = self.a / "peer"
+        peer.write_bytes(b"x")
+        self.scan()
+        ids = dict(self.conn.execute("SELECT relpath,id FROM asset"))
+        aid, other = ids["source"], ids["peer"]
+        mark = self.conn.execute("SELECT code FROM reason LIMIT 1").fetchone()[0]
+        verdict = db.add_verdict(self.conn, aid, False, reasons=[(mark, 1)])
+        comparison = db.add_comparison(self.conn, other, aid, "change", "a")
+        self.conn.execute("UPDATE segment SET clip_id=? WHERE asset_id=?", (aid, other))
+        self.conn.execute("UPDATE asset SET parent_id=? WHERE id=?", (aid, other))
+        db.replace_segments(self.conn, aid, [{"idx": 1, "facets": {"motion":"slow"}}])
+        db.replace_metrics(self.conn, aid, {"quality": 1})
+        db.replace_tags(self.conn, aid, [("sample", False)])
+        path.rename(self.b / "dest")
+        self.scan()
+        move = self.conn.execute("SELECT * FROM asset_move").fetchone()
+        snap = json.loads(move["snapshot"])
+        self.assertTrue(all(snap[k] for k in ("asset","recipe","segment","segment_facet","tag","metric")))
+        recreated = reconcile.undo_move(self.conn, move["id"], self.config.roots)
+        self.assertEqual(tuple(self.conn.execute("SELECT asset_id,reason_code,segment_idx FROM verdict "
+                         "JOIN verdict_reason ON verdict_id=id WHERE id=?", (verdict,)).fetchone()), (recreated, mark, 1))
+        for table, field, key, i in (("comparison","b_id","id",comparison), ("asset","parent_id","id",other),
+                                     ("segment","clip_id","asset_id",other)):
+            self.assertEqual(self.conn.execute(f"SELECT {field} FROM {table} WHERE {key}=?", (i,)).fetchone()[0], recreated)
+        for table in ("tag", "segment", "segment_facet", "metric"):
+            expected = [dict(item, asset_id=recreated) for item in snap[table]]
+            restored = self.conn.execute(f"SELECT * FROM {table} WHERE asset_id=?", (recreated,))
+            self.assertEqual([dict(r) for r in restored], expected)
+        self.assertEqual(self.scan().missing, 1)
+        self.assertEqual(self.conn.execute("SELECT count(*) FROM asset").fetchone()[0], 3)
+        with self.assertRaises(ValueError):
+            reconcile.undo_move(self.conn, move["id"])
+
     def test_backfill_resumes_without_reading_completed_rows(self):
         for index in range(102):
             (self.a / str(index)).touch()
@@ -116,9 +224,10 @@ class MoveTests(unittest.TestCase):
         path = self.a / "sample"
         path.write_bytes(b"sample")
         self.scan()
-        self.conn.execute("UPDATE asset SET fingerprint=NULL")
+        self.conn.execute("UPDATE asset SET fingerprint=NULL,file_id=NULL")
         target = path.rename(self.b / path.name)
         self.assertEqual(self.scan().moved, 1)
+        self.assertEqual(self.conn.execute("SELECT method FROM asset_move").fetchone()[0], "legacy")
         for name in ("first", "second"):
             shutil.copy2(target, self.a / name)
         target.unlink()

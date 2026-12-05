@@ -12,9 +12,9 @@ import tempfile
 
 
 _TOP = dict(subject=str, tool=str, tool_sha256=str, method=str, preset=str,
-            source_image=str, prompt=str, negative=str, params=dict,
+            final_name=str, source_image=str, source_image_rel=str, prompt=str, negative=str, params=dict,
             gen_min=float, template=str, created_at=str)
-_SEGMENT = dict(start_s=float, end_s=float, clip=str, seed=int, facets=dict, extra=dict)
+_SEGMENT = dict(start_s=float, end_s=float, clip=str, clip_rel=str, seed=int, facets=dict, extra=dict)
 
 
 def _scalar(value):
@@ -64,6 +64,22 @@ def _safe(value, field, warnings, ancestors=frozenset()):
     except Exception:
         warnings.append(field)
         return None
+
+
+def _relative(path, folder):
+    if path is None:
+        return None
+    try:
+        relative = os.path.relpath(path, folder)
+        # Optional references may name outputs that have not been written yet.
+        existing = Path(path)
+        while not existing.exists() and existing != existing.parent:
+            existing = existing.parent
+        if existing.stat().st_dev == folder.stat().st_dev:
+            return Path(relative).as_posix()
+    except (OSError, ValueError):
+        pass
+    return None
 
 
 def _optional(name, value, expected, warnings):
@@ -157,6 +173,11 @@ def write(final, *, kind, segments, subject=None, tool=None, method=None,
                       template=template)
         for name, value in values.items():
             data[name] = _optional(name, value, _TOP[name], warnings)
+        folder = Path(final).parent
+        data["final_name"] = Path(final).name
+        data["source_image_rel"] = _relative(data["source_image"], folder)
+        for segment in data["segments"]:
+            segment["clip_rel"] = _relative(segment["clip"], folder)
         if tool is None:
             try:
                 tool = Path(sys._getframe(stacklevel).f_code.co_filename)

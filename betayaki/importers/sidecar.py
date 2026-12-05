@@ -1,6 +1,6 @@
 """Index the media and clips described by a schema-1 generation record."""
 from dataclasses import replace
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from .. import paths, record
 from .base import Context, Record
@@ -14,13 +14,20 @@ def claims(relpath: PurePosixPath) -> bool:
     return relpath.name.lower().endswith(".betayaki.json")
 
 
-def _media(absolute, roots):
+def _existing(absolute, roots):
     key = paths.resolve(absolute, roots)
     if key and key[1]:
         root = next(r for r in roots if r.name == key[0])
         file = paths.to_file(root, key[1])
         if file.resolve().is_relative_to(Path(root.path).resolve()) and file.is_file():
-            return probe(file)
+            return file
+    return None
+
+
+def _media(absolute, roots):
+    file = _existing(absolute, roots)
+    if file:
+        return probe(file)
     return dict(width=None, height=None, duration_s=None, fps=None)
 
 
@@ -44,15 +51,35 @@ def read(file: Path, ctx: Context) -> Record | None:
     metrics = {k: v for k, v in metrics.items() if type(v) in (int, float)} if isinstance(metrics, dict) else {}
     if raw.get("gen_min") is not None:
         metrics["gen_min"] = raw["gen_min"]
+    roots = ctx.config.roots
+    final = raw["final"]
+    target = final
+    if not _existing(final, roots):
+        name = raw.get("final_name") or PureWindowsPath(final).name
+        if name and name == PureWindowsPath(name).name:
+            adjacent = _existing(file.parent / name, roots)
+            if adjacent:
+                target = adjacent.as_posix()
+
+    def reference(item, key):
+        absolute = item.get(key)
+        relative = item.get(key + "_rel")
+        inferred = paths.relative_to_record(absolute, final) if target != final else None
+        for spelling in (relative, inferred):
+            if spelling and not PureWindowsPath(spelling).anchor:
+                candidate = _existing(file.parent / spelling.replace("\\", "/"), roots)
+                if candidate:
+                    return candidate.as_posix()
+        return absolute
+
     segments = []
     for item in raw["segments"]:
         seg = {k: item.get(k) for k in ("idx", "start_s", "end_s", "clip", "prompt", "seed", "extra")}
+        seg["clip"] = reference(item, "clip")
         seg["facets"] = item.get("facets") or {}
         segments.append(seg)
-    roots = ctx.config.roots
-    target = raw["final"]
     rec = Record(kind=raw["kind"], origin="standalone" if raw["kind"] == "clip" else None,
-                 target=target, parent=raw.get("source_image"), raw=raw, segments=segments,
+                 target=target, parent=reference(raw, "source_image"), raw=raw, segments=segments,
                  template=raw.get("template"), metrics=metrics, **recipe, **_media(target, roots))
     rec.record_status = "full" if rec.model and all(s["prompt"].strip() for s in segments) else "partial"
     if rec.kind == "still":
