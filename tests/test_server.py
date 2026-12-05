@@ -88,6 +88,28 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.request(f"/media/{self.clip}")[0], 404)
         self.assertEqual(self.data("/api/meta")["missing"], 1)
 
+    def test_unresolved_moves_and_origin(self):
+        with closing(db.connect(self.config.ledger_path)) as conn, conn:
+            conn.execute("UPDATE asset SET missing_since=CURRENT_TIMESTAMP WHERE id=?", (self.still,))
+            conn.execute("UPDATE asset SET fingerprint='sample'")
+        item, = self.data("/api/unresolved")
+        self.assertEqual({c["id"] for c in item["candidates"]}, {self.clip,self.long})
+        (Path(self.config.roots[0].path) / "clip.mp4").touch()
+        endpoint = f"/api/unresolved/{self.still}"
+        headers = {"Content-Type":"application/json"}
+        foreign = {**headers, "Origin":"http://example.invalid"}
+        payload = {"candidate_id":self.clip}
+        for route in (endpoint + "/link", endpoint + "/gone", "/api/moves/1/undo"):
+            self.assertEqual(self.request(route, "POST", payload, foreign)[0], 403)
+        self.assertEqual(self.request(endpoint + "/link", "POST", payload, headers)[0], 200)
+        move, = self.data("/api/moves?limit=1")
+        self.assertEqual(move["method"], "manual")
+        (Path(self.config.roots[0].path) / "sample.png").unlink()
+        self.assertEqual(self.request(f"/api/moves/{move['id']}/undo", "POST", {}, headers)[0], 200)
+        item, = self.data("/api/unresolved")
+        self.assertEqual(self.request(f"/api/unresolved/{item['id']}/gone", "POST", {}, headers)[0], 200)
+        self.assertEqual(self.data("/api/unresolved"), [])
+
     def test_import_job(self):
         from betayaki.importers.base import scan
         entered, release = threading.Event(), threading.Event()

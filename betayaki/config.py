@@ -35,6 +35,7 @@ class Config:
     thumbs_path: Path
     importers_path: Path
     mark_categories: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    backups_keep: int = 10
 
 
 def default_path() -> Path:
@@ -100,6 +101,9 @@ def load(path: str | Path | None = None) -> Config:
     if samples < 1:
         raise ValueError("min_samples must be positive")
     categories = _get(data, "mark_categories", {})
+    keep = _get(data, "backups_keep", 10)
+    if keep < 0:
+        raise ValueError("backups_keep must be non-negative")
     return Config(
         locale, samples, _strings(data, "facets", ["motion", "camera", "pose", "expression", "audio"]),
         Server(_get(server, "host", "127.0.0.1"), port, _get(server, "base_path", ""),
@@ -107,5 +111,5 @@ def load(path: str | Path | None = None) -> Config:
         tuple(roots), path.parent / _get(data, "ledger_path", "betayaki.sqlite"),
         path.parent / _get(data, "thumbs_path", "thumbs"),
         path.parent / _get(data, "importers_path", "importers"),
-        {name: _strings(categories, name, []) for name in categories},
+        {name: _strings(categories, name, []) for name in categories}, keep,
     )

@@ -1,10 +1,11 @@
 """Resolve moves after all importers have finished."""
-from collections import defaultdict
+import json
 from pathlib import Path
 from stat import S_ISREG
 
 from . import db, paths
 from .fingerprint import fingerprint
+from .hashing import digest
 
 
 def delete_asset(conn, row, survivor=None):
@@ -21,8 +22,25 @@ def delete_asset(conn, row, survivor=None):
                  "(SELECT 1 FROM asset WHERE recipe_id=recipe.id)", (row["recipe_id"],))
 
 
-def _merge(conn, row, dest):
+def _rows(conn, query, args):
+    return [dict(r) for r in conn.execute(query, args)]
+
+
+def merge(conn, row, dest, method):
+    """Record the merge and move dependent rows inside the caller's transaction."""
     aid = row["id"]
+    target = conn.execute("SELECT * FROM asset WHERE id=?", (dest,)).fetchone()
+    snapshot = dict(asset=dict(row), template_id=target["template_id"])
+    for table in ("segment", "segment_facet", "metric", "tag"):
+        snapshot[table] = _rows(conn, f"SELECT * FROM {table} WHERE asset_id=?", (aid,))
+    snapshot["recipe"] = _rows(conn, "SELECT * FROM recipe WHERE id=?", (row["recipe_id"],))
+    for key, query in (("verdicts", "SELECT id FROM verdict WHERE asset_id=?"),
+                       ("parents", "SELECT id,root,relpath FROM asset WHERE parent_id=?"),
+                       ("clips", "SELECT asset_id,idx,root,relpath FROM segment JOIN asset ON id=asset_id WHERE clip_id=?")):
+        snapshot[key] = [tuple(r) for r in conn.execute(query, (aid,))]
+    snapshot["prior_moves"] = [r[0] for r in conn.execute("SELECT id FROM asset_move WHERE survivor_id=?", (aid,))]
+    snapshot["comparisons"] = []
+    snapshot["dropped"] = []
     conn.execute("UPDATE verdict SET asset_id=? WHERE asset_id=?", (dest, aid))
     for c in conn.execute("SELECT * FROM comparison WHERE a_id=? OR b_id=?", (aid, aid)).fetchall():
         a, b = (dest if c[k] == aid else c[k] for k in ("a_id", "b_id"))
@@ -30,19 +48,160 @@ def _merge(conn, row, dest):
                                  "changed IS ? AND winner=? AND note IS ? AND created_at=?",
                                  (a, b, c["changed"], c["winner"], c["note"], c["created_at"])).fetchone()
         if a != b and not duplicate:
+            snapshot["comparisons"].append((c["id"], "a_id" if c["a_id"] == aid else "b_id"))
             conn.execute("UPDATE comparison SET a_id=?,b_id=? WHERE id=?", (a, b, c["id"]))
+        else:
+            snapshot["dropped"].append(dict(c))
+    conn.execute("""INSERT INTO asset_move(method,survivor_id,from_root,from_relpath,to_root,to_relpath,snapshot)
+                 VALUES(?,?,?,?,?,?,?)""", (method, dest, row["root"], row["relpath"], target["root"],
+                                           target["relpath"], json.dumps(snapshot)))
     conn.execute("UPDATE asset SET template_id=coalesce(template_id,?) WHERE id=?", (row["template_id"], dest))
     delete_asset(conn, row, dest)
 
 
+def _insert(conn, table, row):
+    return conn.execute(f"INSERT INTO {table} ({','.join(row)}) VALUES ({','.join('?' for _ in row)})",
+                        tuple(row.values())).lastrowid
+
+
+def undo_move(conn, move_id, roots=()):
+    with db._atomic(conn):
+        move = conn.execute("SELECT * FROM asset_move WHERE id=?", (move_id,)).fetchone()
+        if not move or move["undone_at"] or not move["survivor_id"]:
+            raise ValueError("Move is unavailable")
+        dest = move["survivor_id"]
+        snap = json.loads(move["snapshot"])
+        row = snap["asset"]
+        old = row.pop("id")
+        for recipe in snap["recipe"]:
+            recipe.pop("id")
+            row["recipe_id"] = _insert(conn, "recipe", recipe)
+        root = next((r for r in roots if r.name == row["root"]), None)
+        present = root and paths.to_file(root, row["relpath"]).is_file()
+        row["missing_since"] = None if present else move["moved_at"]
+        if not conn.execute("SELECT 1 FROM asset WHERE id=?", (old,)).fetchone():
+            row["id"] = old
+        if row["parent_id"] and not conn.execute("SELECT 1 FROM asset WHERE id=?", (row["parent_id"],)).fetchone():
+            row["parent_id"] = None
+        aid = _insert(conn, "asset", row)
+        conn.executemany("UPDATE asset_move SET survivor_id=? WHERE id=? AND survivor_id IS NULL",
+                         ((aid, i) for i in snap["prior_moves"]))
+        for table in ("segment", "segment_facet", "tag", "metric"):
+            for item in snap[table]:
+                item["asset_id"] = aid
+                if item.get("clip_id") == old:
+                    item["clip_id"] = aid
+                elif item.get("clip_id") and not conn.execute("SELECT 1 FROM asset WHERE id=?",
+                                                              (item["clip_id"],)).fetchone():
+                    item["clip_id"] = None
+                _insert(conn, table, item)
+        conn.executemany("UPDATE verdict SET asset_id=? WHERE id=? AND asset_id=?",
+                         ((aid, i, dest) for i, in snap["verdicts"]))
+        conn.executemany("UPDATE asset SET parent_id=? WHERE id=? AND root=? AND relpath=? AND parent_id=?",
+                         ((aid, i, root_name, rel, dest) for i, root_name, rel in snap["parents"]))
+        conn.executemany("""UPDATE segment SET clip_id=? WHERE asset_id=? AND idx=? AND clip_id=? AND EXISTS
+                            (SELECT 1 FROM asset WHERE id=segment.asset_id AND root=? AND relpath=?)""",
+                         ((aid, owner, idx, dest, root_name, rel) for owner, idx, root_name, rel in snap["clips"]))
+        for i, field in snap["comparisons"]:
+            conn.execute(f"UPDATE comparison SET {field}=? WHERE id=? AND {field}=?", (aid, i, dest))
+        for item in snap["dropped"]:
+            for field in ("a_id", "b_id"):
+                if item[field] == old:
+                    item[field] = aid
+            if all(conn.execute("SELECT 1 FROM asset WHERE id=?", (item[k],)).fetchone() for k in ("a_id","b_id")):
+                _insert(conn, "comparison", item)
+        conn.execute("UPDATE asset SET template_id=? WHERE id=?", (snap["template_id"], dest))
+        conn.execute("INSERT INTO asset_move_block VALUES(?,?)", (aid, dest))
+        conn.execute("UPDATE asset_move SET undone_at=CURRENT_TIMESTAMP WHERE id=?", (move_id,))
+        return aid
+
+
+def candidates(conn, row, scanning=False):
+    # Index each signal independently. Legacy names apply only to older ledgers.
+    checks = [("file_id", "file_id=? AND file_size=?", (row["file_id"], row["file_size"])),
+              ("content_hash", "content_hash=?", (row["content_hash"],)),
+              ("fingerprint", "fingerprint=?", (row["fingerprint"],))]
+    if not row["fingerprint"]:
+        checks.append(("legacy", "file_size=? AND file_mtime=?", (row["file_size"], row["file_mtime"])))
+    found = {}
+    for method, condition, args in checks:
+        if args[0] is None:
+            continue
+        scope = "id IN (SELECT id FROM scan_present)" if scanning else "missing_since IS NULL"
+        for other in conn.execute(f"SELECT * FROM asset WHERE {condition} AND {scope} AND id<>?", (*args,row["id"])):
+            if method == "legacy" and Path(other["relpath"]).name != Path(row["relpath"]).name:
+                continue
+            if method == "fingerprint" and row["content_hash"] and other["content_hash"] not in (None,row["content_hash"]):
+                continue
+            found.setdefault(other["id"], dict(id=other["id"], root=other["root"], relpath=other["relpath"],
+                                                 signals=[]))["signals"].append(method)
+    return list(found.values())
+
+
+def unresolved(conn):
+    items = []
+    for row in conn.execute("SELECT * FROM asset WHERE missing_since IS NOT NULL AND NOT gone ORDER BY id"):
+        options = candidates(conn, row)
+        if options or _reviewed(conn, row["id"]):
+            items.append(dict(id=row["id"], root=row["root"], relpath=row["relpath"], candidates=options))
+    return items
+
+
+def _reviewed(conn, aid):
+    return conn.execute("SELECT 1 FROM verdict WHERE asset_id=? UNION ALL SELECT 1 FROM comparison "
+                        "WHERE a_id=? OR b_id=? LIMIT 1", (aid, aid, aid)).fetchone()
+
+
+def _match(conn, row, options, roots, report):
+    volume = [c["id"] for c in options if "file_id" in c["signals"]]
+    if volume:
+        return "file_id", volume
+    # Check all as-yet-unhashed copies before declaring a known hash unique.
+    confirmed = []
+    unverified = []
+    for candidate in options:
+        signals = candidate["signals"]
+        if not row["content_hash"] or "fingerprint" not in signals or "content_hash" in signals:
+            continue
+        other = conn.execute("SELECT * FROM asset WHERE id=?", (candidate["id"],)).fetchone()
+        try:
+            value = digest(other, roots[other["root"]])
+        except (OSError, ValueError) as exc:
+            report.warnings.append(str(exc))
+            value = None
+        signals.remove("fingerprint")
+        if not value:
+            unverified.append(other["id"])
+        else:
+            with db._atomic(conn):
+                conn.execute("UPDATE asset SET content_hash=?,content_hash_size=file_size,"
+                             "content_hash_mtime=file_mtime WHERE id=?", (value, other["id"]))
+            if value == row["content_hash"]:
+                confirmed.append(other["id"])
+    hashed = [c["id"] for c in options if "content_hash" in c["signals"]]
+    if unverified:
+        # Leave the decision pending until every possible copy can be read.
+        return None, hashed + confirmed + unverified
+    if hashed or confirmed:
+        return ("content_hash" if hashed else "fingerprint"), hashed + confirmed
+    for method in ("fingerprint", "legacy"):
+        matches = [c["id"] for c in options if method in c["signals"]]
+        if matches:
+            return method, matches
+    return None, []
+
+
 def reconcile(conn, roots, observed, original, report):
-    hashes, names = defaultdict(list), defaultdict(list)
+    conn.execute("CREATE TEMP TABLE IF NOT EXISTS scan_present(id INTEGER PRIMARY KEY)")
+    present = []
     missing, absent, unknown = [], set(), set()
     updates = []
 
     def flush():
         with db._atomic(conn):
-            conn.executemany("UPDATE asset SET fingerprint=?,file_size=?,file_mtime=?,missing_since=NULL WHERE id=?", updates)
+            conn.executemany("""UPDATE asset SET content_hash=CASE WHEN file_id IS NOT NULL AND file_id IS NOT ?
+                                THEN NULL ELSE content_hash END, fingerprint=?,file_size=?,file_mtime=?,file_id=?,
+                                missing_since=NULL,gone=0 WHERE id=?""", updates)
         updates.clear()
 
     def file_stat(key):
@@ -72,30 +231,41 @@ def reconcile(conn, roots, observed, original, report):
         try:
             info = file_stat(key)
             if not info:
-                missing.append(row)
+                missing.append(row["id"])
                 continue
+            dev, ino = getattr(info, "st_dev", 0), getattr(info, "st_ino", 0)
+            fid = f"{dev}:{ino}" if dev and ino else None
+            replaced = row["file_id"] and fid and row["file_id"] != fid
             value = row["fingerprint"]
             changed = (row["file_size"], row["file_mtime"]) != (info.st_size, info.st_mtime)
-            if not value or changed:
+            if not value or changed or replaced:
                 value = fingerprint(paths.to_file(roots[key[0]], key[1]))
         except (OSError, ValueError, RuntimeError) as exc:
             report.warnings.append(f"{key[0]}/{key[1]}: {exc}")
             continue
-        if changed or not row["fingerprint"] or row["missing_since"]:
-            updates.append((value, info.st_size, info.st_mtime, row["id"]))
+        if fid != row["file_id"] or changed or not row["fingerprint"] or row["missing_since"]:
+            updates.append((fid, value, info.st_size, info.st_mtime, fid, row["id"]))
             if len(updates) == 100:
                 flush()
-        hashes[value].append(row["id"])
-        names[(Path(key[1]).name, info.st_size, info.st_mtime)].append(row["id"])
+        present.append((row["id"],))
     flush()
+    with db._atomic(conn):
+        conn.execute("DELETE FROM scan_present")
+        conn.executemany("INSERT INTO scan_present VALUES(?)", present)
+        conn.execute("""UPDATE asset SET content_hash=NULL WHERE content_hash IS NOT NULL AND
+                        (content_hash_size IS NOT file_size OR content_hash_mtime IS NOT file_mtime)""")
     report.warnings.extend(f"Unconfigured root: {name}" for name in sorted(unknown))
-    for row in missing:
-        aid = row["id"]
-        matches = (hashes[row["fingerprint"]] if row["fingerprint"] else
-                   names[(Path(row["relpath"]).name, row["file_size"], row["file_mtime"])])
+    for aid in missing:
+        row = conn.execute("SELECT * FROM asset WHERE id=?", (aid,)).fetchone()
+        if not row:
+            continue
+        blocked = {r[0] for r in conn.execute("SELECT target FROM asset_move_block WHERE source=? UNION "
+                                               "SELECT source FROM asset_move_block WHERE target=?", (aid, aid))}
+        options = [c for c in candidates(conn, row, scanning=True) if c["id"] not in blocked and not row["gone"]]
+        method, matches = _match(conn, row, options, roots, report)
         with db._atomic(conn):
-            if len(matches) == 1:
-                _merge(conn, row, matches[0])
+            if method and len(matches) == 1:
+                merge(conn, row, matches[0], method)
                 if matches[0] in original:
                     report.merged += 1
                 else:
@@ -104,8 +274,7 @@ def reconcile(conn, roots, observed, original, report):
             if matches:
                 report.ambiguous += 1
                 report.warnings.append(f"Ambiguous move: {row['root']}/{row['relpath']}")
-            elif conn.execute("SELECT 1 FROM verdict WHERE asset_id=? UNION ALL "
-                              "SELECT 1 FROM comparison WHERE a_id=? OR b_id=? LIMIT 1", (aid, aid, aid)).fetchone():
+            elif blocked or row["gone"] or _reviewed(conn, aid):
                 report.missing += 1
             else:
                 delete_asset(conn, row)

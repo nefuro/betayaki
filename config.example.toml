@@ -9,6 +9,9 @@
 # Language of the interface and of the built-in failure reasons: "en" or "ja".
 locale = "en"
 
+# Ledger snapshots retained beside the database. Set to 0 to disable backups.
+backups_keep = 10
+
 # Statistics with fewer reviewed results than this are shown as undecided.
 min_samples = 8
 
