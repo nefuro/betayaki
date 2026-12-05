@@ -1,4 +1,10 @@
 {
+  "reimport": "Re-import",
+  "missing": "Missing files",
+  "removeAsset": "Remove from ledger",
+  "confirmRemove": "Confirm removal",
+  "missingStats": "Reviews of missing files count toward these statistics.",
+  "importReport": "Imported {imported}, moved {moved}, merged {merged}, missing {missing}, removed {removed}, ambiguous {ambiguous}.",
   "withValue": "With",
   "withoutValue": "Without",
   "evidence": "Status",

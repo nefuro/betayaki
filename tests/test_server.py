@@ -5,6 +5,7 @@ import json
 import os
 import re
 import tempfile
+import time
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -65,6 +66,65 @@ class ServerTest(unittest.TestCase):
         status, _, body = self.request(route)
         self.assertEqual(status, 200)
         return json.loads(body)
+
+    def test_missing_assets(self):
+        headers = {"Content-Type": "application/json"}
+        endpoint = f"/api/assets/{self.still}"
+        self.assertEqual(self.request(endpoint, "DELETE", headers=headers)[0], 409)
+        media = Path(self.config.roots[0].path) / "sample.png"
+        media.unlink()
+        self.assertEqual(self.request(f"/thumb/{self.still}")[0], 404)
+        self.assertEqual(self.data("/api/meta")["missing"], 1)
+        self.assertEqual(self.data("/api/assets")["total"], 2)
+        self.assertEqual(self.data("/api/assets?missing=include")["total"], 3)
+        self.assertEqual(self.data("/api/assets?missing=only")["items"][0]["id"], self.still)
+        self.assertEqual(self.data("/api/stats/overview?kind=still")["kinds"][0]["reviewed"], 1)
+        media.touch()
+        self.assertEqual(self.request(endpoint, "DELETE", headers=headers)[0], 409)
+        media.unlink()
+        self.assertEqual(self.request(endpoint, "DELETE", headers={**headers, "Origin":"http://example.invalid"})[0], 403)
+        self.assertEqual(self.request(endpoint, "DELETE", headers=headers)[0], 200)
+        self.assertEqual(self.request(endpoint)[0], 404)
+        self.assertEqual(self.request(f"/media/{self.clip}")[0], 404)
+        self.assertEqual(self.data("/api/meta")["missing"], 1)
+
+    def test_import_job(self):
+        from betayaki.importers.base import scan
+        entered, release = threading.Event(), threading.Event()
+        headers = {"Content-Type":"application/json"}
+
+        def delayed(*args):
+            entered.set()
+            release.wait(5)
+            return scan(*args)
+
+        def finish():
+            for _ in range(200):
+                state = self.data("/api/import")
+                if state["state"] != "running":
+                    return state
+                time.sleep(.01)
+            self.fail("scan did not finish")
+
+        self.assertEqual(self.data("/api/import")["state"], "idle")
+        with patch("betayaki.server.scan", side_effect=delayed):
+            status, _, body = self.request("/api/import", "POST", headers=headers)
+            try:
+                self.assertEqual(status, 202)
+                self.assertTrue(entered.wait(2))
+                self.assertEqual(self.data("/api/import"), json.loads(body))
+                busy, _, running = self.request("/api/import", "POST", headers=headers)
+                self.assertEqual(busy, 409)
+                self.assertEqual(json.loads(running), json.loads(body))
+            finally:
+                release.set()
+            state = finish()
+            self.assertEqual(state["state"], "done")
+            self.assertEqual(state["report"]["removed"], 2)
+        with patch("betayaki.server.scan", side_effect=ValueError("sample error")):
+            self.assertEqual(self.request("/api/import", "POST", headers=headers)[0], 202)
+            state = finish()
+            self.assertEqual((state["state"], state["message"]), ("failed", "sample error"))
 
     def test_folder_filter_and_counts(self):
         with closing(db.connect(self.config.ledger_path)) as conn, conn:

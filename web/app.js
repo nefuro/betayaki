@@ -1,6 +1,6 @@
-import {metadata} from './api.js';
+import {api, metadata, mutate, refreshMeta} from './api.js';
 import {language, t} from './i18n.js';
-import {el, filters, hash, link, number} from './ui.js';
+import {el, filters, hash, link, number, toast} from './ui.js';
 
 const routes = {browse: 'browse', still: 'review', review: 'review', reasons: 'reasons', compare: 'compare', statistics: 'stats'};
 const main = document.querySelector('main');
@@ -49,6 +49,33 @@ async function navigate() {
 
 await language((await metadata.catch(() => ({locale: 'en'}))).locale);
 document.title = document.querySelector('#brand').textContent = t('brand');
+const reimport = document.querySelector('#reimport');
+reimport.textContent = t('reimport');
+async function monitor(start) {
+  reimport.disabled = true;
+  try {
+    let job;
+    if (start) {
+      try { job = await mutate('import', 'POST', {}); }
+      catch (error) { if (error.message !== '409') throw error; }
+    }
+    job ??= await api('import');
+    if (!start && job.state !== 'running') return;
+    while (job.state === 'running') {
+      reimport.classList.add('running');
+      await new Promise(resolve => setTimeout(resolve, 400));
+      job = await api('import');
+    }
+    if (job.state === 'done') {
+      toast(t('importReport', job.report));
+      await refreshMeta();
+      await navigate();
+    } else toast(job.message || t('error'));
+  } catch { toast(t('error')); }
+  finally { reimport.disabled = false; reimport.classList.remove('running'); }
+}
+reimport.onclick = () => monitor(true);
+monitor(false);
 counts();
 window.addEventListener('metadata', counts);
 window.addEventListener('hashchange', navigate);

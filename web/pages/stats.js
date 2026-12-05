@@ -132,7 +132,7 @@ export async function render(container, params, signal) {
       toolbar.append(label);
     }
   }
-  container.append(nav, toolbar);
+  container.append(nav, toolbar, el('p', t('missingStats')));
   const id = tab === 'templates' && params.get('template');
   const endpoint = tab === 'templates' ? (id ? 'templates/'+encodeURIComponent(id) : 'templates') : 'stats/'+tab;
   const query = {...scope};
