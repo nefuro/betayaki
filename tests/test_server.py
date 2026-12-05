@@ -66,6 +66,27 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(status, 200)
         return json.loads(body)
 
+    def test_folder_filter_and_counts(self):
+        with closing(db.connect(self.config.ledger_path)) as conn, conn:
+            conn.execute("UPDATE asset SET folder='v2' WHERE id=?", (self.still,))
+            for root, subject, path in (("output", "sample", "other"), ("output", "another", "other"),
+                                        ("secondary", "sample", "other")):
+                aid = db.upsert_asset(conn, root, path + subject, kind="still", subject=subject,
+                                      source="test", folder="v10")
+                db.add_verdict(conn, aid, False)
+        query = "root=output&subject=sample&folder=v10&kind=still"
+        folders = self.data("/api/meta?" + query)["folders"]
+        self.assertEqual(folders, [dict(folder="v2", count=1), dict(folder="v10", count=1)])
+        self.assertEqual(self.data("/api/meta?" + query + "&passed=1")["folders"], folders[:1])
+        self.assertEqual(self.data("/api/assets?" + query)["total"], 1)
+        ingredients = self.data("/api/stats/ingredients?dimension=folder&subject=sample&kind=still")
+        row = next(r for r in ingredients if r["value"] == "v2")
+        self.assertEqual((row["with_rate"], row["without_rate"], row["without_reviewed"]), (1, 0, 2))
+        overview = self.data("/api/stats/overview?folder=v2&kind=still")
+        self.assertEqual(overview["kinds"][0]["assets"], 1)
+        self.assertIsNone(overview["folders"][0]["without_rate"])
+        self.assertEqual(self.data("/api/stats/conditions?folder=v10"), [])
+
     def test_statistics_routes(self):
         overview = self.data("/api/stats/overview?kind=still&subject=sample")
         self.assertEqual(overview["kinds"], [dict(kind="still", assets=1, reviewed=1, passed=1)])

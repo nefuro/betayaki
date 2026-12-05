@@ -13,6 +13,11 @@ function settings(recipe, item) {
     dd.append(link(caption ?? String(value), hash('browse', {[key]: value})));
     list.append(el('dt', t(key)), dd);
   }
+  if (item.folder) {
+    const dd = el('dd');
+    dd.append(link(item.folder, hash('browse', {root:item.root, subject:item.subject, folder:item.folder})));
+    list.append(el('dt', t('folder')), dd);
+  }
   for (const key of ['model', 'steps', 'cfg', 'sampler', 'scheduler', 'seed', 'size']) {
     const value = recipe[key];
     if (value != null) row(key, value, typeof value === 'number' ? number(value) : value);

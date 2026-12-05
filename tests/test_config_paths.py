@@ -64,11 +64,26 @@ class ConfigTests(unittest.TestCase):
         for _ in range(2):
             result = subprocess.run([sys.executable, "-m", "betayaki", "init", "--config", str(path)],
                                     check=True, capture_output=True, text=True)
-            self.assertEqual(result.stdout.strip(), "6")
+            self.assertEqual(result.stdout.strip(), "7")
         self.assertTrue((self.folder / "data" / "ledger.sqlite").is_file())
 
 
 class PathTests(unittest.TestCase):
+    def test_folder_depth_and_subject(self):
+        for separator in ("/", "\\"):
+            path = separator.join(("group", "subject", "version", "batch", "image.png"))
+            for subject, expected in ((None, ("", "version", "version/batch")),
+                                      ("fixed", ("", "group", "group/subject"))):
+                for depth, folder in enumerate(expected):
+                    root = Root("output", "/outputs", subject_depth=2, subject=subject, folder_depth=depth)
+                    with self.subTest(separator=separator, subject=subject, depth=depth):
+                        self.assertEqual(paths.folder_of(path, root), folder)
+                        self.assertEqual(paths.folder_of("image.png", root), "")
+
+    def test_natural_folder_order(self):
+        ordered = ["v2", "v2.5", "v2.10", "v10", "v11.1", ".hidden", "_archive"]
+        self.assertEqual(sorted(reversed(ordered), key=paths.folder_sort_key), ordered)
+
     def test_resolve(self):
         roots = (Root("base", "/outputs", aliases=("C:/outputs", "//host/share")),
                  Root("deep", "/outputs/project"))

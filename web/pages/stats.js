@@ -1,10 +1,10 @@
-import {api, metadata} from '../api.js';
+import {api} from '../api.js';
 import {timeline, segmentName} from '../timeline.js';
 import {t} from '../i18n.js';
 import {el, hash, link, number} from '../ui.js';
 
 const tabs = ['overview', 'conditions', 'ingredients', 'comparisons', 'templates'];
-const dimensions = ['tag', 'negative_tag', 'model', 'lora', 'steps', 'cfg', 'sampler', 'scheduler', 'size'];
+const dimensions = ['tag', 'negative_tag', 'folder', 'model', 'lora', 'steps', 'cfg', 'sampler', 'scheduler', 'size'];
 const percent = n => n == null ? '—' : n.toLocaleString(document.documentElement.lang,
   {style: 'percent', maximumFractionDigits: 1});
 
@@ -80,10 +80,11 @@ function failureBars(rows, browse) {
 }
 
 export async function render(container, params, signal) {
-  const meta = await metadata;
   const tab = tabs.includes(params.get('tab')) ? params.get('tab') : 'overview';
   const scope = {};
-  for (const key of ['subject','kind']) if (params.get(key)) scope[key] = params.get(key);
+  for (const key of ['subject','kind','folder']) if (params.get(key)) scope[key] = params.get(key);
+  const meta = await api('meta', scope, {signal});
+  if (signal.aborted) return;
   function target(changes) {
     const p = new URLSearchParams(params);
     for (const [key,v] of Object.entries(changes)) v ? p.set(key,v) : p.delete(key);
@@ -105,11 +106,14 @@ export async function render(container, params, signal) {
     const field = el('select');
     for (const [value,text] of options) field.add(new Option(text, value));
     field.value = options.some(([v])=>v===params.get(key)) ? params.get(key) : options[0][0];
-    field.onchange = () => { location.hash = target({[key]:field.value, sort:null, group:null}); };
+    field.onchange = () => { location.hash = target({...(key === 'subject' ? {folder:null} : {}), [key]:field.value, sort:null, group:null}); };
     label.append(field);
     toolbar.append(label);
   }
   select('subject', [['', t('all')], ...meta.subjects.filter(Boolean).map(s => [s,s])]);
+  const folders = meta.folders.map(f => f.folder);
+  if (scope.folder && !folders.includes(scope.folder)) folders.push(scope.folder);
+  select('folder', [['', t('all')], ...folders.map(f => [f,f])]);
   if (!['comparisons','templates'].includes(tab)) select('kind', ['', 'still','clip'].map(k => [k,t(k || 'all')]));
   if (tab === 'comparisons') select('kind', [['',t('longform')],['clip',t('clip')]]);
   let dimension = params.get('dimension') || 'tag';
@@ -181,6 +185,13 @@ export async function render(container, params, signal) {
     const kinds = data.kinds.map(r => ({...r, rate:r.reviewed ? r.passed/r.reviewed : null}));
     table('overview', ['kind','assets','reviewed','passed','rate'], kinds,
       r => browse({cohort:'independent',kind:r.kind}), {kind:r=>t(r.kind),rate:r=>rate(r.rate)});
+    if (data.folders.length) {
+      const rows = data.folders.map(r => ({...r, rate:r.reviewed ? r.passed/r.reviewed : null}));
+      table('folder', ['folder','kind','assets','reviewed','passed','rate','without_rate'], rows,
+        r => browse({cohort:'independent',kind:r.kind,folder:r.folder}), {kind:r=>t(r.kind),rate:r=>rate(r.rate),
+          without_rate:r=>rate(r.without_rate,null,r.without_passed,r.without_reviewed)},
+        {rate:'withValue',without_rate:'withoutValue'});
+    }
     container.append(el('h2',t('dailyReviews')),reviewDays(data.days,browse,query.offset_minutes),
       el('h2',t('failureReasons')),failureBars(data.reasons,browse));
   } else if (tab === 'conditions') {

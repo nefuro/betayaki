@@ -50,6 +50,8 @@ Aliases cover symlinks, junctions, network mounts and paths written on another m
 
 The **subject** of an asset groups statistics, for example by character, product or project. It is the root's fixed `subject` when one is configured; otherwise the folder name at `subject_depth` below the root (default 1), or empty when the depth is 0 or the file is shallower.
 
+The **folder** groups assets within a subject. Take up to `folder_depth` directory components after the subject (from the root for a fixed subject), joined with `/`. The default is 1. A depth of 0 or no remaining directories gives an empty folder.
+
 ## Ledger
 
 ### asset
@@ -62,6 +64,7 @@ One still, clip or long video.
 | kind | `still`, `clip` or `longform` |
 | root, relpath | Identity. Unique together. |
 | subject | Grouping label, may be empty |
+| folder | Root-relative grouping within a subject, indexed with root and subject |
 | source | Name of the importer that produced the row |
 | origin | Clips only: `standalone`, or `in_longform` when generated as a segment of a long video |
 | parent_id | The asset this one was generated from (the source still of a clip or long video) |

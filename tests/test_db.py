@@ -5,6 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from betayaki import db
+from betayaki.config import Root
 
 
 class LedgerTests(unittest.TestCase):
@@ -33,7 +34,22 @@ class LedgerTests(unittest.TestCase):
                 self.assertEqual(tuple(conn.execute("SELECT label, active FROM reason " + where).fetchone()),
                                  ("custom", 0))
                 self.assertEqual(conn.execute("SELECT count(*) FROM reason").fetchone()[0], 17)
-                self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 6)
+                self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 7)
+
+    def test_upgrade_backfills_folders_once(self):
+        old = db.connect(":memory:")
+        self.addCleanup(old.close)
+        for migration in db._MIGRATIONS[:6]:
+            migration(old, "en")
+        old.execute("PRAGMA user_version=6")
+        for name in ("derived", "fixed", "missing"):
+            old.execute("INSERT INTO asset(root,relpath,kind,subject,source) "
+                        "VALUES (?,'group/version/image.png','still','group','test')", (name,))
+        roots = [Root("derived", "/outputs"), Root("fixed", "/fixed", subject="group", folder_depth=2)]
+        for _ in range(2):
+            db.init(old, "en", roots)
+            self.assertEqual(dict(old.execute("SELECT root,folder FROM asset")),
+                             {"derived": "version", "fixed": "group/version", "missing": ""})
 
     def test_upgrade_preserves_comparisons(self):
         old = db.connect(":memory:")
@@ -41,7 +57,8 @@ class LedgerTests(unittest.TestCase):
         for migration in db._MIGRATIONS[:4]:
             migration(old, "en")
         old.execute("PRAGMA user_version=4")
-        videos = [db.upsert_asset(old, "outputs", name, kind="longform", subject="", source="test")
+        videos = [old.execute("INSERT INTO asset(root,relpath,kind,subject,source) "
+                              "VALUES ('outputs',?,'longform','','test')", (name,)).lastrowid
                   for name in ("first.mp4", "second.mp4")]
         old.execute("INSERT INTO comparison(id,a_id,b_id,winner,note) VALUES (12,?,?,'a','sample')", videos)
         before = db.list_comparisons(old)

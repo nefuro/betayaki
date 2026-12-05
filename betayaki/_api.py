@@ -1,5 +1,6 @@
 """Read models for the local JSON API."""
 import json
+from .paths import folder_sort_key
 from .stats import utc_offset
 
 
@@ -40,7 +41,7 @@ class Assets:
         terms = ["1"]
         values = []
         for key, column in (("kind", "a.kind"), ("subject", "a.subject"), ("root", "a.root"),
-                            ("passed", "v.passed"), ("status", "a.record_status"),
+                            ("folder", "a.folder"), ("passed", "v.passed"), ("status", "a.record_status"),
                             ("parent", "a.parent_id"), ("condition", "a.condition_key"),
                             ("template", "a.template_id"), ("asset", "a.id")):
             if key in query:
@@ -79,9 +80,10 @@ class Assets:
             comparison = ["a.id IN (c.a_id,c.b_id)", "x.kind=?", "y.kind=x.kind",
                           "(x.kind!='clip' OR (x.origin='standalone' AND y.origin='standalone'))"]
             values.append(query.get("kind", "longform"))
-            if "subject" in query:
-                comparison.extend(["x.subject=?", "y.subject=?"])
-                values.extend([query["subject"]] * 2)
+            for key in ("subject", "folder"):
+                if key in query:
+                    comparison.extend([f"x.{key}=?", f"y.{key}=?"])
+                    values.extend([query[key]] * 2)
             if "changed" in query:
                 comparison.append("coalesce(c.changed,'')=?")
                 values.append(query["changed"])
@@ -156,7 +158,7 @@ class Assets:
                 item["next_media"] = {k: rows[0][k] for k in ("kind", "media_url")} if rows else None
         return item
 
-    def meta(self, config):
+    def meta(self, config, query):
         kinds = ("still", "clip", "longform")
         counts = dict.fromkeys(kinds, 0)
         counts.update(self.conn.execute("SELECT kind,count(*) FROM asset GROUP BY kind"))
@@ -166,6 +168,10 @@ class Assets:
         reasons = {kind: [] for kind in kinds}
         for row in self.rows("SELECT * FROM reason WHERE active=1 ORDER BY rowid"):
             reasons[row["level"]].append(row)
-        return dict(locale=config.locale, facets=config.facets, roots=[r.name for r in config.roots],
+        where, args = self.filters({k: v for k, v in query.items() if k != "folder"})
+        folders = self.rows(f"SELECT a.folder, count(*) AS count {_SOURCE} "
+                            f"WHERE {where} AND a.folder!='' GROUP BY a.folder", *args)
+        folders.sort(key=lambda row: folder_sort_key(row["folder"]))
+        return dict(folders=folders, locale=config.locale, facets=config.facets, roots=[r.name for r in config.roots],
                     subjects=[r[0] for r in self.conn.execute("SELECT DISTINCT subject FROM asset ORDER BY subject")],
                     reasons=reasons, counts=counts, reviewed=reviewed)

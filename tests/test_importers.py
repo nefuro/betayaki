@@ -345,7 +345,7 @@ class ImportTests(unittest.TestCase):
         root = Root("media", str(self.root), aliases=("/outputs",))
         self.config.roots = [root]
         self.file.touch()
-        clip_path = "/outputs/clip.mp4"
+        clip_path = "/outputs/group/version/clip.mp4"
         clip = Record(kind="clip", origin="in_longform", metrics={"score": 1})
         video = Record(kind="longform", template="sample", extra_assets={clip_path: clip},
                        segments=[{"idx": 0, "clip": clip_path, "facets": {"motion": "slow"}}])
@@ -353,7 +353,8 @@ class ImportTests(unittest.TestCase):
         report = scan(self.conn, self.config, importers=[module])
         self.assertEqual((report.imported, report.failed, report.missing, report.unresolved), (1, 0, 1, []))
         row = self.conn.execute("SELECT a.relpath FROM segment s JOIN asset a ON a.id=s.clip_id").fetchone()
-        self.assertEqual(row[0], "clip.mp4")
+        self.assertEqual(row[0], "group/version/clip.mp4")
+        self.assertEqual(self.conn.execute("SELECT folder FROM asset WHERE kind='clip'").fetchone()[0], "version")
 
     def test_target_and_scan_history(self):
         config = self.root.parent / "config.toml"
