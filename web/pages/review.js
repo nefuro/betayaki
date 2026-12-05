@@ -1,3 +1,4 @@
+import {markGroups} from '../mark-groups.js';
 import {longVideo, videoLinks} from '../long-video.js';
 import {segmentName} from '../timeline.js';
 import {saveTemplate} from '../templates.js';
@@ -160,6 +161,26 @@ export async function render(container, params, signal) {
   const pass = button(t('pass'), () => save(true), '1');
   const fail = button(t('fail'), () => save(false), '2');
   controls.append(pass, fail);
+  const redraw = [];
+  const categories = [...meta.categories];
+  const drawGroups = markGroups(reasons, () => { redraw.forEach(draw => draw()); refreshMeta(); });
+  const newCategory = el('input');
+  newCategory.placeholder = t('addCategory');
+  const categoryLabel = el('label', t('category'));
+  categoryLabel.append(' ', el('kbd', 'C'), ' ', newCategory);
+  newCategory.onkeydown = async e => {
+    if (e.key !== 'Enter' || e.isComposing || newCategory.readOnly || !newCategory.value.trim()) return;
+    e.preventDefault();
+    newCategory.readOnly = true;
+    try {
+      const category = await mutate('categories', 'POST', {name:newCategory.value});
+      if (!categories.some(c => c.name === category.name)) categories.push(category);
+      newCategory.value = '';
+      redraw.forEach(draw => draw());
+      refreshMeta();
+    } catch (error) { toast(t(error.reason || 'error')); }
+    finally { newCategory.readOnly = false; }
+  };
   for (const polarity of ['good', 'bad']) {
     const group = el('section', null, 'mark-group ' + polarity);
     const heading = el('label', t(polarity));
@@ -185,22 +206,16 @@ export async function render(container, params, signal) {
     function draw() {
       const query = input.value.trim().toLocaleLowerCase();
       matches = marks.filter(r => r.label.toLocaleLowerCase().includes(query)).sort(compareMarks);
-      list.replaceChildren();
-      let category, chips;
-      for (const mark of matches) {
-        if (category !== mark.category) {
-          category = mark.category;
-          chips = el('div', null, 'chips');
-          list.append(el('h4', category || t('uncategorised')), chips);
-        }
+      drawGroups(list, polarity, categories, matches, mark => {
         const chip = button(mark.label, () => select(mark,true), mark.key?.toUpperCase());
         const attached = chosen.filter(r => r.code === mark.code);
         chip.setAttribute('aria-pressed', String(attached.length > 0));
         for (const r of attached) if (r.segment_idx != null) chip.append(' · ' + segmentName(r.segment_idx));
-        chips.append(chip);
-      }
+        return chip;
+      });
     }
     for (const mark of marks) if (mark.key) toggles.set(mark.key, () => select(mark,true));
+    redraw.push(draw);
     input.oninput = draw;
     input.onkeydown = async e => {
       if (e.key !== 'Enter' || e.isComposing || !input.value.trim() || input.readOnly) return;
@@ -211,6 +226,10 @@ export async function render(container, params, signal) {
         if (!mark) {
           mark = await mutate('reasons','POST',{label:input.value, polarity});
           if (!marks.some(r => r.code === mark.code)) marks.push(mark);
+          if (mark.category && !categories.some(c => c.name === mark.category)) {
+            categories.push({name:mark.category});
+            redraw.forEach(draw => draw());
+          }
           refreshMeta();
         }
         input.value = '';
@@ -220,6 +239,7 @@ export async function render(container, params, signal) {
     };
     draw();
   }
+  reasons.append(categoryLabel);
   const reverse = button(t('undo'), () => undo({id: item.id, params}), 'U');
   reverse.disabled = !canUndo() && !item.latest_verdict;
   const actions = el('div', null, 'row');
@@ -254,6 +274,7 @@ export async function render(container, params, signal) {
     else if (long && key === '.') long.step(1);
     else if (key === '1') save(true);
     else if (key === '2') save(false);
+    else if (key === 'c') newCategory.focus();
     else if (key === 'g' || key === 'b') inputs[key === 'g' ? 'good' : 'bad'].focus();
     else if (key === 'ArrowLeft') go(item.previous);
     else if (key === 'ArrowRight') go(item.next);

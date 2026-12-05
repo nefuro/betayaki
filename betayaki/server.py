@@ -202,6 +202,51 @@ class _Handler(BaseHTTPRequestHandler):
             verdict = db.add_verdict(assets.conn, aid, data["passed"], note, pairs)
         self.respond(201, {"id": verdict})
 
+    def category(self, conn, old):
+        rules = self.server.config.mark_categories
+        if self.command in ("GET", "HEAD") and old is None:
+            return self.respond(200, list(db.categories(conn, rules).values()))
+        if self.command not in (("POST",) if old is None else ("PATCH", "DELETE")):
+            raise _Error(404)
+        self.check_origin()
+        if self.command != "DELETE":
+            data = self.json_body()
+            name = data.get("name")
+            if data.keys() != {"name"} or not isinstance(name, str) or not self.valid_category(name.strip()):
+                return self.respond(400, {"error": "invalid_category"})
+            name = name.strip()
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            known = db.categories(conn, rules)
+            status = 200
+            if old is not None:
+                row = known.get(old.casefold())
+                if row is None:
+                    raise _Error(404)
+                if row["source"] == "config":
+                    return self.respond(409, {"error": "category_config"})
+                if self.command == "DELETE" and (row["good"] or row["bad"]):
+                    return self.respond(409, {"error": "category_used"})
+                if self.command == "PATCH":
+                    if name.casefold() != old.casefold() and name.casefold() in known:
+                        return self.respond(409, {"error": "category_exists"})
+                    conn.execute("UPDATE reason SET category=?,category_source='manual' "
+                                 "WHERE casefold(category)=casefold(?)", (name, old))
+                conn.execute("DELETE FROM mark_category WHERE casefold(name)=casefold(?)", (old,))
+            elif name.casefold() in known:
+                return self.respond(200, known[name.casefold()])
+            else:
+                status = 201
+            result = {}
+            if self.command != "DELETE":
+                conn.execute("INSERT INTO mark_category(name) VALUES(?)", (name,))
+                result = db.categories(conn, rules)[name.casefold()]
+        self.respond(status, result)
+
+    @staticmethod
+    def valid_category(name):
+        return 0 < len(name) <= 40 and ":" not in name and "/" not in name
+
     def reason(self, conn, code):
         self.check_origin()
         changes = self.json_body()
@@ -242,14 +287,17 @@ class _Handler(BaseHTTPRequestHandler):
                     item.update(category=category, category_source=source)
             if "category" in changes:
                 category = changes["category"]
-                if not isinstance(category, str):
+                if category is None:
+                    _, item["category"], item["category_source"] = db.assign_category(label, rules, parse_prefix=False)
+                elif isinstance(category, str) and (category == "" or self.valid_category(category.strip())):
+                    item.update(category=category.strip(), category_source="manual")
+                else:
                     return error("invalid_category")
-                category = category.strip()
-                item["category_source"] = "manual" if category else "rule"
-                item["category"] = category or db.assign_category(label, rules, parse_prefix=False)[1]
             key = item["key"]
             if key is not None:
-                if not isinstance(key, str) or not re.fullmatch("[a-zA-Z]", key) or key.lower() in "gbu":
+                if not isinstance(key, str) or not re.fullmatch("[a-zA-Z]", key):
+                    return error("invalid_key")
+                if key.lower() in "gbcu" and (creating or key.lower() != row["key"]):
                     return error("invalid_key")
                 item["key"] = key.lower()
             match = conn.execute("SELECT * FROM reason WHERE polarity=? AND casefold(label)=casefold(?) AND code<>?",
@@ -262,6 +310,12 @@ class _Handler(BaseHTTPRequestHandler):
                 creating = False
             if conn.execute("SELECT 1 FROM reason WHERE key=:key AND code<>:code", item).fetchone():
                 return error("duplicate_key", 409)
+            if item["category"]:
+                known = db.categories(conn, rules).get(item["category"].casefold())
+                if known:
+                    item["category"] = known["name"]
+                elif item["category_source"] == "manual":
+                    conn.execute("INSERT INTO mark_category(name) VALUES(?)", (item["category"],))
             conn.execute("""INSERT INTO reason(code,polarity,label,key,active,category,category_source)
                          VALUES(:code,:polarity,:label,:key,:active,:category,:category_source)
                          ON CONFLICT(code) DO UPDATE SET label=excluded.label,key=excluded.key,active=excluded.active,
@@ -318,6 +372,9 @@ class _Handler(BaseHTTPRequestHandler):
                     except ValueError:
                         raise _Error(409) from None
                     return self.respond(200, {})
+                category = re.fullmatch(r"/api/categories(?:/([^/]+))?", route)
+                if category:
+                    return self.category(conn, category[1].strip() if category[1] else None)
                 reason = re.fullmatch(r"/api/reasons(?:/([A-Za-z0-9_-]+))?", route)
                 if _stats_api.dispatch(self, conn, route, params):
                     return

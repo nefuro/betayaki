@@ -67,7 +67,7 @@ class LedgerTests(unittest.TestCase):
                 self.assertEqual(tuple(conn.execute("SELECT label, active FROM reason " + where).fetchone()),
                                  ("custom", 0))
                 self.assertEqual(conn.execute("SELECT count(*) FROM reason").fetchone()[0], 13)
-                self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 8)
+                self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 9)
 
     def test_upgrade_backfills_folders_once(self):
         old = db.connect(":memory:")
