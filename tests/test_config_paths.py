@@ -76,6 +76,16 @@ class ConfigTests(unittest.TestCase):
 
 
 class PathTests(unittest.TestCase):
+    def test_relative_to_record(self):
+        for reference, final, expected in (
+                ("/outputs/stills/image.png", "/outputs/run/final.mp4", "../stills/image.png"),
+                (r"c:\OUTPUTS\run\clips\01.mp4", "C:/outputs/run/final.mp4", "clips/01.mp4"),
+                (r"\\host\media\clip.mp4", "//HOST/media/run/final.mp4", "../clip.mp4"),
+                ("D:/clips/01.mp4", "C:/outputs/final.mp4", None),
+                ("//host/other/clip.mp4", "//host/media/final.mp4", None)):
+            with self.subTest(reference=reference):
+                self.assertEqual(paths.relative_to_record(reference, final), expected)
+
     def test_folder_depth_and_subject(self):
         for separator in ("/", "\\"):
             path = separator.join(("group", "subject", "version", "batch", "image.png"))

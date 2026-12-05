@@ -47,6 +47,8 @@ def read(file: Path, ctx: Context) -> Record | None:
 
 ## Choose the record fields
 
+An importer that sets `Record.target` must resolve the target relative to the record file when the recorded absolute path no longer exists. For a sidecar, look for the media filename in `file.parent`. Resolve any relative clip and source references from that folder too. Keep the original metadata in `raw` so the recorded paths remain available.
+
 | Fields | What to supply |
 |---|---|
 | `kind`, `origin`, `record_status` | Default kind is `still`. For `clip`, set origin to `standalone` or `in_longform`. For `longform` leave origin unset. Status is `full`, `partial` or `unknown`. |

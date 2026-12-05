@@ -65,4 +65,6 @@ Add the output folder to the configured roots, then run:
 python -m betayaki import
 ```
 
-The importer reads changed records first, maps absolute paths through roots and aliases, and links each asset to its source and clips. If a reference is unresolved, check the root mappings and run `python -m betayaki import --full` to retry unchanged records. [Configure roots and aliases](getting-started.md)
+Keep the record beside the final media when moving a run. The writer includes `final_name`, `source_image_rel` and each segment's `clip_rel` alongside the original paths. The relative paths use the record's folder as their starting point. A reference on another drive or filesystem has a null relative path.
+
+On import, a missing final is looked up by name beside its record. The importer prefers existing relative references to source images and clips. For older schema-1 records it can infer these paths when the final has moved. It keeps the recorded path when a relative reference cannot be found. To retry records already scanned at their new location, run `python -m betayaki import --full`. [Configure roots and aliases](getting-started.md)

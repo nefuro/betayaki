@@ -1,4 +1,6 @@
 """Map recorded paths without consulting the host filesystem."""
+import ntpath
+import posixpath
 import re
 from pathlib import Path, PureWindowsPath
 
@@ -46,6 +48,17 @@ def resolve(absolute, roots) -> tuple[str, str] | None:
                 best_length = length
                 result = root.name, "/".join(parts[length:])
     return result
+
+
+def relative_to_record(absolute, final):
+    """Express a recorded reference relative to the original output folder."""
+    reference, output = _parts(absolute), _parts(final)
+    if not reference or not output or reference[0].casefold() != output[0].casefold():
+        return None
+    flavor = posixpath if output[0] == "/" else ntpath
+    reference = flavor.join(*reference)
+    folder = flavor.dirname(flavor.join(*output))
+    return flavor.relpath(reference, folder).replace("\\", "/")
 
 
 def subject_of(relpath, subject_depth) -> str:

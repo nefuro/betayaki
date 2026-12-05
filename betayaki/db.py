@@ -272,6 +272,8 @@ def _asset_presence(conn, locale, roots):
 
 
 def _identity(conn, locale, roots):
+    # Revisit records cached before moved sidecars could locate their media.
+    conn.execute("DELETE FROM scan_file WHERE importer='sidecar'")
     # A deleted verdict id in a move snapshot must never point at a later review.
     conn.execute("CREATE TEMP TABLE saved_marks AS SELECT * FROM verdict_reason")
     conn.execute("""CREATE TABLE new_verdict (
