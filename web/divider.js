@@ -53,6 +53,8 @@ export function reviewDivider(layout, signal) {
   }
   divider.onpointerdown = e => {
     if (pointer !== null || e.button !== 0) return;
+    // Keep the information control focused while dragging across column widths.
+    if (layout.querySelector('.review-info')?.contains(document.activeElement)) e.preventDefault();
     pointer = e.pointerId;
     origin = e.clientX;
     startWidth = width;

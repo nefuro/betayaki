@@ -8,6 +8,42 @@ import {t} from '../i18n.js';
 import {canUndo, judge, undo} from '../judgments.js';
 import {badge, compareMarks, button, el, filters, hash, link, number, reviewLink, shortcuts, toast, localTime} from '../ui.js';
 
+export const INFO_COLUMN_WIDTHS = [700, 1050, 1400];
+
+const columnPlans = [
+  [["settings", "prompt", "segment", "negative", "related", "metrics", "history", "raw"]],
+  [["settings", "related", "history"], ["prompt", "segment", "negative", "metrics", "raw"]],
+  [["settings", "related", "history"], ["prompt", "segment"], ["negative", "metrics", "raw"]],
+  [["settings"], ["prompt", "segment"], ["negative", "metrics"], ["related", "history", "raw"]]
+];
+
+function arrangeInfo(info, sections, signal) {
+  let count = 0;
+  function arrange(next) {
+    if (next === count) return;
+    count = next;
+    const oldColumns = [...info.children];
+    for (const names of columnPlans[count - 1]) {
+      const items = names.map(name => sections[name]).filter(Boolean);
+      if (!items.length) continue;
+      const column = el('div', null, 'info-column');
+      info.append(column);
+      for (const item of items) {
+        if (item.isConnected) column.moveBefore(item, null);
+        else column.append(item);
+      }
+    }
+    for (const column of oldColumns) column.remove();
+  }
+  arrange(1);
+  const observer = new ResizeObserver(([entry]) => {
+    const stacked = getComputedStyle(info).flexDirection === 'column';
+    arrange(stacked ? 1 : 1 + INFO_COLUMN_WIDTHS.filter(width => entry.contentRect.width >= width).length);
+  });
+  observer.observe(info);
+  signal.addEventListener('abort', () => observer.disconnect(), {once: true});
+}
+
 function settings(recipe, item) {
   const list = el('dl');
   function row(key, value, caption) {
@@ -262,14 +298,12 @@ export async function render(container, params, signal) {
   actions.append(reverse, link(t('editReasons'), hash('reasons', editParams)));
   panel.append(controls, fields, reasons, note, actions);
   const info = el('div', null, 'review-info');
-  const left = el('div', null, 'info-column');
-  const right = el('div', null, 'info-column');
-  info.append(left, right);
+  const sections = {};
   panel.append(info);
 
   const parameters = el('div', null, 'review-settings');
   parameters.append(el('h2', t('settings')), settings(recipe, item));
-  left.append(parameters);
+  sections.settings = parameters;
   for (const key of ['prompt', 'negative']) {
     const title = long && key === 'prompt' ? t('sharedPrompt') : t(key);
     if (recipe[key] || long) {
@@ -278,16 +312,16 @@ export async function render(container, params, signal) {
         : el('div');
       if (!recipe[key]) section.append(el('h3', title), el('p', t('unknown')));
       section.className = 'review-' + key;
-      right.append(section);
+      sections[key] = section;
     }
-    if (long && key === 'prompt') right.append(long.info);
+    if (long && key === 'prompt') sections.segment = long.info;
   }
   const related = el('div', null, 'review-related');
   const sources = long ? [item.parent].filter(Boolean) : [item.parent, ...item.segments.map(s => s.clip)].filter(Boolean);
   strip(related, t('source'), sources);
   strip(related, t('children'), item.children);
   videoLinks(related, item);
-  if (related.childElementCount) left.append(related);
+  if (related.childElementCount) sections.related = related;
 
   const history = el('div', null, 'review-history');
   history.append(el('h3', t('history')));
@@ -297,7 +331,7 @@ export async function render(container, params, signal) {
     row.append(badge(v), ' ', [localTime(v.created_at), v.note].filter(Boolean).join(' · '));
     history.append(row);
   }
-  left.append(history);
+  sections.history = history;
   if (Object.keys(item.metrics).length) {
     const metrics = el('div', null, 'review-metrics');
     const table = el('table');
@@ -306,11 +340,12 @@ export async function render(container, params, signal) {
       tr.append(el('th', key), el('td', number(value)));
     }
     metrics.append(el('h3', t('metrics')), table);
-    right.append(metrics);
+    sections.metrics = metrics;
   }
   const raw = el('details', null, 'review-raw');
   raw.append(el('summary', t('raw')), el('pre', JSON.stringify(recipe.raw ?? null, null, 2)));
-  right.append(raw);
+  sections.raw = raw;
+  arrangeInfo(info, sections, signal);
   if (item.kind === 'longform' && item.segments.length) panel.append(saveTemplate(item.id));
   container.append(stage, reviewDivider(container, signal), panel);
   shortcuts(signal, key => {
