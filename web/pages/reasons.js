@@ -3,9 +3,46 @@ import {api, mutate, refreshMeta} from '../api.js';
 import {t} from '../i18n.js';
 import {button, compareMarks, el, link, reviewLink, toast} from '../ui.js';
 
+function deleteControl(label, confirmation, remove) {
+  const control = el('span', null, 'delete-control');
+  let timer;
+  function reset() {
+    clearTimeout(timer);
+    timer = undefined;
+    action.textContent = label;
+    action.classList.remove('confirm-delete');
+    if (document.activeElement === cancel) action.focus();
+    cancel.hidden = true;
+  }
+  const action = button(label, async () => {
+    if (timer === undefined) {
+      action.textContent = confirmation;
+      action.classList.add('confirm-delete');
+      cancel.hidden = false;
+      timer = setTimeout(reset, 6000);
+      return;
+    }
+    reset();
+    action.disabled = true;
+    try { await remove(); }
+    catch (error) { toast(t(error.reason || 'error')); }
+    finally { action.disabled = false; }
+  });
+  const cancel = button(t('cancelDelete'), reset);
+  cancel.hidden = true;
+  control.append(action, cancel);
+  control.onkeydown = event => {
+    if (event.repeat && ['Enter', ' '].includes(event.key)) event.preventDefault();
+    if (event.key === 'Escape') reset();
+  };
+  control.onfocusout = event => {
+    if (!control.contains(event.relatedTarget)) reset();
+  };
+  return control;
+}
+
 export async function render(container, params, signal) {
-  const [rows, initial] = await Promise.all(['reasons','categories'].map(path => api(path, {}, {signal})));
-  let groups = initial;
+  let [rows, groups] = await Promise.all(['reasons','categories'].map(path => api(path, {}, {signal})));
   const picker = el('select');
   for (const value of ['', 'good','bad']) picker.add(new Option(t(value || 'all'), value));
   const label = el('label', t('markPolarity'));
@@ -13,26 +50,34 @@ export async function render(container, params, signal) {
   const table = el('table');
   const board = el('div', null, 'mark-board');
   async function reload() {
-    const meta = await refreshMeta();
+    const [meta, marks] = await Promise.all([refreshMeta(), api('reasons')]);
+    rows = marks;
     groups = meta.categories;
     if (!signal.aborted) draw();
   }
   const drawGroups = markGroups(board, () => reload().catch(() => toast(t('error'))));
+  function markDelete(mark) {
+    return deleteControl(t('deleteMark'), t('confirmMarkDelete', {count:mark.uses}), async () => {
+      const {detached} = await mutate('reasons/' + mark.code, 'DELETE');
+      await reload();
+      toast(t('markDeleted', {count:detached}));
+    });
+  }
   function categoryControls(heading, group) {
     if (group.source !== 'user') heading.append(' ', el('small', t('fromConfig')));
-    if (group.source === 'config') return;
     async function change(method, name) {
       // A trailing encoded space keeps dot-only names from becoming URL navigation.
       const segment = /^\.{1,2}$/.test(group.name) ? group.name + ' ' : group.name;
       const path = 'categories/' + encodeURIComponent(segment);
       try {
         const result = await mutate(path, method, method === 'PATCH' ? {name} : undefined);
-        if (method === 'PATCH') for (const row of rows) {
-          if (row.category === group.name) Object.assign(row, {category:result.name, category_source:'manual'});
-        }
         await reload();
+        if (method === 'DELETE') toast(t('categoryDeleted', {count:result.uncategorised}));
       } catch (error) { toast(t(error.reason || 'error')); }
     }
+    heading.append(' ', deleteControl(t('removeCategory'),
+      t('confirmCategoryDelete', {count:group.good + group.bad}), () => change('DELETE')));
+    if (group.source === 'config') return;
     heading.append(' ', button(t('renameCategory'), () => {
       const form = el('form');
       const input = el('input');
@@ -45,7 +90,6 @@ export async function render(container, params, signal) {
       heading.replaceChildren(form);
       input.select();
     }));
-    if (!group.good && !group.bad) heading.append(' ', button(t('removeCategory'), () => change('DELETE')));
   }
   container.className = 'reason-editor';
   container.append(link(t('returnReview'), reviewLink(params, params.get('id'))), el('h1', t('editReasons')),
@@ -59,10 +103,14 @@ export async function render(container, params, signal) {
       column.append(el('h3', t(polarity)), list);
       board.append(column);
       drawGroups(list, polarity, groups, rows.filter(r => r.polarity === polarity).sort(compareMarks),
-        mark => button(mark.label, () => document.getElementById('category-' + mark.code)?.focus()), categoryControls);
+        mark => {
+          const chip = el('span');
+          chip.append(button(mark.label, () => document.getElementById('category-' + mark.code)?.focus()), markDelete(mark));
+          return chip;
+        }, categoryControls);
     }
     const head = table.createTHead().insertRow();
-    for (const key of ['markPolarity','reasonLabel','category','shortcut','active','save']) head.append(el('th',t(key)));
+    for (const key of ['markPolarity','reasonLabel','category','shortcut','active','save','deleteMark']) head.append(el('th',t(key)));
     const body = table.createTBody();
     for (const mark of rows.filter(r => !picker.value || r.polarity === picker.value).sort(compareMarks)) {
       const row = body.insertRow();
@@ -103,6 +151,7 @@ export async function render(container, params, signal) {
         } catch (e) { toast(t(e.reason || 'error')); }
         finally { row.inert = false; }
       }));
+      row.insertCell().append(markDelete(mark));
     }
   }
   picker.onchange = draw;

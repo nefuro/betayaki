@@ -196,7 +196,7 @@ class _Handler(BaseHTTPRequestHandler):
                     raise _Error(400)
                 pair = (reason["code"], idx)
                 if pair[0] not in valid and pair not in retained:
-                    raise _Error(400)
+                    return self.respond(400, {"error": "mark_unavailable"})
                 if pair not in pairs:
                     pairs.append(pair)
             verdict = db.add_verdict(assets.conn, aid, data["passed"], note, pairs)
@@ -219,27 +219,39 @@ class _Handler(BaseHTTPRequestHandler):
             conn.execute("BEGIN IMMEDIATE")
             known = db.categories(conn, rules)
             status = 200
+            result = {}
             if old is not None:
                 row = known.get(old.casefold())
                 if row is None:
                     raise _Error(404)
-                if row["source"] == "config":
-                    return self.respond(409, {"error": "category_config"})
-                if self.command == "DELETE" and (row["good"] or row["bad"]):
-                    return self.respond(409, {"error": "category_used"})
-                if self.command == "PATCH":
+                if self.command == "DELETE":
+                    conn.execute("UPDATE reason SET category='',category_source='manual' "
+                                 "WHERE casefold(category)=casefold(?)", (old,))
+                    result = {"uncategorised": row["good"] + row["bad"]}
+                else:
+                    if row["source"] == "config":
+                        return self.respond(409, {"error": "category_config"})
                     if name.casefold() != old.casefold() and name.casefold() in known:
                         return self.respond(409, {"error": "category_exists"})
                     conn.execute("UPDATE reason SET category=?,category_source='manual' "
                                  "WHERE casefold(category)=casefold(?)", (name, old))
                 conn.execute("DELETE FROM mark_category WHERE casefold(name)=casefold(?)", (old,))
+                if self.command == "DELETE" and row["source"] in ("both", "config"):
+                    conn.execute("INSERT INTO mark_category(name,disabled) VALUES(?,1)", (row["name"],))
             elif name.casefold() in known:
                 return self.respond(200, known[name.casefold()])
             else:
                 status = 201
-            result = {}
             if self.command != "DELETE":
-                conn.execute("INSERT INTO mark_category(name) VALUES(?)", (name,))
+                disabled = conn.execute("SELECT 1 FROM mark_category WHERE disabled AND casefold(name)=casefold(?)",
+                                        (name,)).fetchone()
+                if disabled and self.command == "PATCH":
+                    raise _Error(409)
+                conn.execute("DELETE FROM mark_category WHERE disabled AND casefold(name)=casefold(?)", (name,))
+                if not disabled or name.casefold() not in {key.casefold() for key in rules}:
+                    conn.execute("INSERT INTO mark_category(name) VALUES(?)", (name,))
+                if disabled:
+                    db.reassign_categories(conn, rules)
                 result = db.categories(conn, rules)[name.casefold()]
         self.respond(status, result)
 
@@ -249,8 +261,16 @@ class _Handler(BaseHTTPRequestHandler):
 
     def reason(self, conn, code):
         self.check_origin()
+        if self.command == "DELETE":
+            with conn:
+                conn.execute("BEGIN IMMEDIATE")
+                detached = conn.execute("SELECT count(DISTINCT verdict_id) FROM verdict_reason WHERE reason_code=?",
+                                        (code,)).fetchone()[0]
+                conn.execute("DELETE FROM verdict_reason WHERE reason_code=?", (code,))
+                if not conn.execute("DELETE FROM reason WHERE code=?", (code,)).rowcount:
+                    raise _Error(404)
+            return self.respond(200, {"detached": detached})
         changes = self.json_body()
-        rules = self.server.config.mark_categories
         creating = code is None
         allowed = {"label", "key", "polarity"} if creating else {"label", "key", "active", "category"}
 
@@ -261,6 +281,7 @@ class _Handler(BaseHTTPRequestHandler):
             return error("invalid_fields")
         with conn:
             conn.execute("BEGIN IMMEDIATE")
+            rules = db.enabled_rules(conn, self.server.config.mark_categories)
             if creating:
                 code = uuid.uuid4().hex
                 item = dict(code=code, key=None, active=True)
@@ -315,6 +336,9 @@ class _Handler(BaseHTTPRequestHandler):
                 if known:
                     item["category"] = known["name"]
                 elif item["category_source"] == "manual":
+                    if conn.execute("SELECT 1 FROM mark_category WHERE disabled AND casefold(name)=casefold(?)",
+                                    (item["category"],)).fetchone():
+                        return error("invalid_category")
                     conn.execute("INSERT INTO mark_category(name) VALUES(?)", (item["category"],))
             conn.execute("""INSERT INTO reason(code,polarity,label,key,active,category,category_source)
                          VALUES(:code,:polarity,:label,:key,:active,:category,:category_source)
@@ -381,8 +405,10 @@ class _Handler(BaseHTTPRequestHandler):
                 if reason:
                     code = reason.group(1)
                     if read and not code:
-                        return self.respond(200, assets.rows("SELECT * FROM reason ORDER BY polarity,rowid"))
-                    if (self.command == "POST" and not code) or (self.command == "PATCH" and code):
+                        return self.respond(200, assets.rows("""SELECT r.*, coalesce(v.uses,0) AS uses FROM reason r
+                            LEFT JOIN (SELECT reason_code,count(DISTINCT verdict_id) AS uses FROM verdict_reason
+                                       GROUP BY reason_code) v ON v.reason_code=r.code ORDER BY polarity,r.rowid"""))
+                    if (self.command == "POST" and not code) or (self.command in ("DELETE", "PATCH") and code):
                         return self.reason(conn, code)
                     raise _Error(404)
                 if read and route == "/api/meta":

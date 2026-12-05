@@ -20,6 +20,7 @@ async function navigate() {
   const {signal} = lifetime;
   const [page = '', search] = location.hash.slice(1).split('?');
   const name = page || 'browse';
+  document.title = t(name === 'reasons' ? 'editReasons' : 'brand');
   const params = new URLSearchParams(search);
   const browse = name === 'compare' ? new URLSearchParams() : filters(params);
   if (name === 'statistics') {

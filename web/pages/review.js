@@ -3,7 +3,7 @@ import {markGroups} from '../mark-groups.js';
 import {longVideo, videoLinks} from '../long-video.js';
 import {segmentName} from '../timeline.js';
 import {saveTemplate} from '../templates.js';
-import {api, metadata, mutate, refreshMeta} from '../api.js';
+import {api, mutate, refreshMeta} from '../api.js';
 import {t} from '../i18n.js';
 import {canUndo, judge, undo} from '../judgments.js';
 import {badge, compareMarks, button, el, filters, hash, link, number, reviewLink, shortcuts, toast, localTime} from '../ui.js';
@@ -147,7 +147,7 @@ export async function render(container, params, signal) {
     location.replace(reviewLink(params, page.items[0].id));
   }
   if (!params.has('id')) { await first(); return; }
-  const [item, meta] = await Promise.all([api('assets/' + encodeURIComponent(params.get('id')), query), metadata]);
+  const [item, meta] = await Promise.all([api('assets/' + encodeURIComponent(params.get('id')), query), refreshMeta()]);
   if (signal.aborted) return;
   if (queue && !item.position) { await first(); return; }
   const recipe = item.recipe || {};
@@ -213,9 +213,10 @@ export async function render(container, params, signal) {
     try {
       const category = await mutate('categories', 'POST', {name:newCategory.value});
       const created = !categories.some(c => c.name === category.name);
-      if (created) categories.push(category);
+      const updated = await refreshMeta();
+      categories.splice(0, categories.length, ...updated.categories);
       newCategory.value = '';
-      redraw.forEach(draw => draw());
+      redraw.forEach(draw => draw(updated));
       if (created) {
         const pills = [...reasons.querySelectorAll('.mark-pill')].filter(pill => pill.dataset.category === category.name);
         for (const pill of pills) pill.classList.add('new-category');
@@ -225,7 +226,6 @@ export async function render(container, params, signal) {
           reasons.scrollTop += bounds[0].bottom - area.bottom;
         }
       }
-      refreshMeta();
     } catch (error) { toast(t(error.reason || 'error')); }
     finally { newCategory.readOnly = false; }
   };
@@ -252,7 +252,11 @@ export async function render(container, params, signal) {
       }
       draw();
     }
-    function draw() {
+    function draw(updated) {
+      if (updated) {
+        const assignments = new Map(updated.reasons[polarity].map(mark => [mark.code, mark.category]));
+        for (const mark of marks) if (assignments.has(mark.code)) mark.category = assignments.get(mark.code);
+      }
       const query = input.value.trim().toLocaleLowerCase();
       matches = [];
       drawGroups(list, polarity, categories, [...marks].sort(compareMarks), mark => {
@@ -267,7 +271,7 @@ export async function render(container, params, signal) {
     }
     for (const mark of marks) if (mark.key) toggles.set(mark.key, () => select(mark,true));
     redraw.push(draw);
-    input.oninput = draw;
+    input.oninput = () => draw();
     input.onkeydown = async e => {
       if (e.key !== 'Enter' || e.isComposing || !input.value.trim() || input.readOnly) return;
       e.preventDefault();

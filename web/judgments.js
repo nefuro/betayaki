@@ -15,8 +15,8 @@ export async function judge(id, params, data, done) {
     refreshMeta();
     toast(data.passed ? t('passedToast') : t('failedToast'), () => undo());
     await done();
-  } catch {
-    toast(t('error'));
+  } catch (error) {
+    toast(t(error.reason === 'mark_unavailable' ? 'mark_unavailable' : 'error'));
   } finally {
     saving = false;
   }

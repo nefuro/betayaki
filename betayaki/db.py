@@ -236,6 +236,16 @@ def _mark_categories(conn, locale, roots):
         name TEXT PRIMARY KEY COLLATE NOCASE, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
 
 
+def _disabled_categories(conn, locale, roots):
+    conn.execute("ALTER TABLE mark_category ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0")
+
+
+def enabled_rules(conn, rules):
+    """Return configured rules in priority order, omitting deleted categories."""
+    disabled = {name.casefold() for name, in conn.execute("SELECT name FROM mark_category WHERE disabled")}
+    return {name: words for name, words in rules.items() if name.casefold() not in disabled}
+
+
 def categories(conn, rules):
     """Index category summaries by case-folded name, including inactive marks."""
     result = {}
@@ -243,9 +253,9 @@ def categories(conn, rules):
     def entry(name, source):
         return result.setdefault(name.casefold(), dict(name=name, source=source, good=0, bad=0))
 
-    for name in rules:
+    for name in enabled_rules(conn, rules):
         entry(name, "config")
-    for name, in conn.execute("SELECT name FROM mark_category"):
+    for name, in conn.execute("SELECT name FROM mark_category WHERE disabled=0"):
         row = entry(name, "user")
         if row["source"] == "config":
             row.update(name=name, source="both")
@@ -256,7 +266,7 @@ def categories(conn, rules):
 
 
 _MIGRATIONS = (_initial_schema, _file_size, _scan_files, _rescan_image_metadata, _comparison_ids,
-               _tag_positions, _asset_folders, _shared_marks, _mark_categories)
+               _tag_positions, _asset_folders, _shared_marks, _mark_categories, _disabled_categories)
 
 
 def init(conn, locale, roots=(), mark_categories=None):
@@ -267,15 +277,21 @@ def init(conn, locale, roots=(), mark_categories=None):
         for number, migrate in enumerate(_MIGRATIONS[version:], version + 1):
             migrate(conn, locale, roots)
             conn.execute(f"PRAGMA user_version = {number}")
-        known = categories(conn, mark_categories or {})
-        for code, label, category, source in conn.execute("SELECT code,label,category,category_source FROM reason"):
-            updated = category
-            if source == "rule":
-                _, updated, _ = assign_category(label, mark_categories or {}, parse_prefix=False)
-            if updated:
-                updated = known[updated.casefold()]["name"]
-            if updated != category:
-                conn.execute("UPDATE reason SET category=? WHERE code=?", (updated, code))
+        reassign_categories(conn, mark_categories or {})
+
+
+def reassign_categories(conn, rules):
+    """Apply current rules and canonical category names within the caller's transaction."""
+    rules = enabled_rules(conn, rules)
+    known = categories(conn, rules)
+    for code, label, category, source in conn.execute("SELECT code,label,category,category_source FROM reason"):
+        updated = category
+        if source == "rule":
+            _, updated, _ = assign_category(label, rules, parse_prefix=False)
+        if updated:
+            updated = known[updated.casefold()]["name"]
+        if updated != category:
+            conn.execute("UPDATE reason SET category=? WHERE code=?", (updated, code))
 
 
 _ASSET_FIELDS = ("folder", "origin", "parent_id", "template_id", "condition_key", "width", "height",
