@@ -231,8 +231,32 @@ def _shared_marks(conn, locale, roots):
     conn.execute("DROP TABLE mark_mapping")
 
 
+def _mark_categories(conn, locale, roots):
+    conn.execute("""CREATE TABLE mark_category (
+        name TEXT PRIMARY KEY COLLATE NOCASE, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+
+
+def categories(conn, rules):
+    """Index category summaries by case-folded name, including inactive marks."""
+    result = {}
+
+    def entry(name, source):
+        return result.setdefault(name.casefold(), dict(name=name, source=source, good=0, bad=0))
+
+    for name in rules:
+        entry(name, "config")
+    for name, in conn.execute("SELECT name FROM mark_category"):
+        row = entry(name, "user")
+        if row["source"] == "config":
+            row.update(name=name, source="both")
+    for name, polarity, count in conn.execute(
+            "SELECT category,polarity,count(*) FROM reason WHERE category!='' GROUP BY category,polarity"):
+        entry(name, "user")[polarity] += count
+    return result
+
+
 _MIGRATIONS = (_initial_schema, _file_size, _scan_files, _rescan_image_metadata, _comparison_ids,
-               _tag_positions, _asset_folders, _shared_marks)
+               _tag_positions, _asset_folders, _shared_marks, _mark_categories)
 
 
 def init(conn, locale, roots=(), mark_categories=None):
@@ -243,8 +267,13 @@ def init(conn, locale, roots=(), mark_categories=None):
         for number, migrate in enumerate(_MIGRATIONS[version:], version + 1):
             migrate(conn, locale, roots)
             conn.execute(f"PRAGMA user_version = {number}")
-        for code, label, category in conn.execute("SELECT code,label,category FROM reason WHERE category_source='rule'"):
-            _, updated, _ = assign_category(label, mark_categories or {}, parse_prefix=False)
+        known = categories(conn, mark_categories or {})
+        for code, label, category, source in conn.execute("SELECT code,label,category,category_source FROM reason"):
+            updated = category
+            if source == "rule":
+                _, updated, _ = assign_category(label, mark_categories or {}, parse_prefix=False)
+            if updated:
+                updated = known[updated.casefold()]["name"]
             if updated != category:
                 conn.execute("UPDATE reason SET category=? WHERE code=?", (updated, code))
 

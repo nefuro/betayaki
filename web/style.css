@@ -158,3 +158,9 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .good button[aria-pressed=true], .mark.good { background: var(--pass); color: var(--bg); }
 .bad button[aria-pressed=true], .mark.bad { background: var(--fail); color: var(--bg); }
 .mark { padding: 0 var(--xs); border-radius: var(--xs); }
+
+.mark-board { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--md); }
+.mark-zone { padding: var(--xs); margin-block: var(--xs); }
+.mark-zone .chips:empty { min-height: 1.5em; border: 1px dashed var(--muted); }
+[data-drag="good"] [data-polarity="good"], [data-drag="bad"] [data-polarity="bad"] { outline: 1px solid var(--accent); }
+.mark-zone.drop-hover { background: color-mix(in srgb, var(--accent) 22%, transparent); }

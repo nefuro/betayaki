@@ -387,9 +387,13 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(marks[good["code"]]["category"], "camera")
         self.assertEqual(marks[bad["code"]]["category"], "framing")
         route = "/api/reasons/" + bad["code"]
-        for value, expected in [("manual group", "manual group"), ("", "motion")]:
+        for value, expected in [("manual group", "manual group"), ("", ""), (None, "motion")]:
             body = self.request(route, "PATCH", {"category": value}, headers)[2]
-            self.assertEqual(json.loads(body)["category"], expected)
+            updated = json.loads(body)
+            self.assertEqual(updated["category"], expected)
+            self.assertEqual(updated["category_source"], "rule" if value is None else "manual")
+            if value:
+                self.assertIn(dict(name=value, source="user", good=0, bad=1), self.data("/api/categories"))
         for aid in [self.still, self.clip, self.long]:
             for passed in [True, False]:
                 reasons = [dict(code=m["code"], segment_idx=0 if aid == self.long else None) for m in (good, bad)]
@@ -399,6 +403,48 @@ class ServerTest(unittest.TestCase):
                 self.assertEqual([m["polarity"] for m in latest["reasons"]], ["good", "bad"])
                 self.assertEqual([m["segment_idx"] for m in latest["reasons"]], [r["segment_idx"] for r in reasons])
                 self.assertIn(aid, [item["id"] for item in self.data("/api/assets?reason=" + good["code"])["items"]])
+
+    def test_category_management(self):
+        headers = {"Content-Type": "application/json"}
+        path = "/api/categories"
+
+        def change(method, suffix, data=None, status=200):
+            result, _, body = self.request(path + suffix, method, data, headers)
+            self.assertEqual(result, status)
+            return json.loads(body)
+
+        for value in ("", " ", "a:b", "a/b", "a" * 41, None, 1):
+            change("POST", "", {"name": value}, 400)
+        change("POST", "", {"name": " Motion "}, 201)
+        self.assertEqual(change("POST", "", {"name": "MOTION"})["name"], "Motion")
+        rules = {"Motion": ("pan",), "Composition": ()}
+        self.server.config = replace(self.config, mark_categories=rules)
+        mark = json.loads(self.request("/api/reasons", "POST", {"label": "pan", "polarity": "good"}, headers)[2])
+        with closing(db.connect(self.config.ledger_path)) as conn, conn:
+            conn.execute("UPDATE reason SET category='Legacy', category_source='manual', active=0 "
+                         "WHERE code='still_broken_hands'")
+        categories = self.data(path)
+        self.assertIn(dict(name="Legacy", source="user", good=0, bad=1), categories)
+        self.assertEqual(categories, self.data("/api/meta")["categories"])
+        self.assertIn(dict(name="Motion", source="both", good=1, bad=0), categories)
+        for method, suffix, data in [("POST", "", {"name": "sample"}),
+                                     ("PATCH", "/Motion", {"name": "sample"}), ("DELETE", "/Motion", None)]:
+            self.assertEqual(self.request(path + suffix, method, data, {**headers, "Origin": "https://example.invalid"})[0], 403)
+        self.assertEqual(change("DELETE", "/Motion", status=409)["error"], "category_used")
+        for method in ("DELETE", "PATCH"):
+            self.assertEqual(change(method, "/Composition", {"name": "Other"}, 409)["error"], "category_config")
+        change("PATCH", "/motion", {"name": "Movement"})
+        with closing(db.connect(self.config.ledger_path)) as conn:
+            db.init(conn, "en", mark_categories={"Other": ("pan",)})
+            self.assertEqual(tuple(conn.execute("SELECT category,category_source FROM reason WHERE code=?",
+                                                (mark["code"],)).fetchone()), ("Movement", "manual"))
+        self.request("/api/reasons/" + mark["code"], "PATCH", {"category": ""}, headers)
+        with closing(db.connect(self.config.ledger_path)) as conn:
+            db.init(conn, "en", mark_categories=rules)
+            self.assertEqual(tuple(conn.execute("SELECT category,category_source FROM reason WHERE code=?",
+                                                (mark["code"],)).fetchone()), ("", "manual"))
+        change("DELETE", "/Movement")
+        self.assertNotIn("Movement", [c["name"] for c in self.data(path)])
 
     def test_manage_reasons(self):
         headers = {"Content-Type": "application/json"}

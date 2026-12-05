@@ -1,5 +1,6 @@
 """Read models for the local JSON API."""
 import json
+from . import db
 from .paths import folder_sort_key
 from .stats import utc_offset
 
@@ -182,4 +183,5 @@ class Assets:
         folders.sort(key=lambda row: folder_sort_key(row["folder"]))
         return dict(folders=folders, locale=config.locale, facets=config.facets, roots=[r.name for r in config.roots],
                     subjects=[r[0] for r in self.conn.execute("SELECT DISTINCT subject FROM asset ORDER BY subject")],
-                    reasons=reasons, counts=counts, reviewed=reviewed)
+                    reasons=reasons, categories=list(db.categories(self.conn, config.mark_categories).values()),
+                    counts=counts, reviewed=reviewed)
