@@ -2,19 +2,21 @@
 import math
 from datetime import datetime, timedelta, timezone
 
+from .paths import folder_sort_key
+
 _LATEST = """LEFT JOIN verdict v ON v.id=(SELECT id FROM verdict WHERE asset_id=a.id
               ORDER BY created_at DESC,id DESC LIMIT 1)"""
 SETTINGS = ("model", "steps", "cfg", "sampler", "scheduler", "size")
 
 
-def _scope(subject, kind, *, include_longform=False):
+def _scope(subject, kind, folder, *, include_longform=False):
     if kind not in (None, "still", "clip", "longform"):
         raise ValueError("Unknown kind")
     terms = ["(a.kind != 'clip' OR a.origin='standalone')"]
     if not include_longform:
         terms.append("a.kind != 'longform'")
     params = []
-    for key, value in (("subject", subject), ("kind", kind)):
+    for key, value in (("subject", subject), ("kind", kind), ("folder", folder)):
         if value is not None:
             terms.append(f"a.{key}=?")
             params.append(value)
@@ -40,9 +42,9 @@ def _wilson(passed, n):
     return [max(0, center - radius), min(1, center + radius)]
 
 
-def conditions(conn, *, subject=None, kind=None, min_samples=1):
+def conditions(conn, *, subject=None, kind=None, folder=None, min_samples=1):
     """Group independent assets by seed-independent generation settings."""
-    where, args = _scope(subject, kind)
+    where, args = _scope(subject, kind, folder)
     rows = _rows(conn, f"""
         WITH groups AS (
             SELECT a.condition_key, min(a.id) AS asset_id, count(*) AS assets,
@@ -57,17 +59,21 @@ def conditions(conn, *, subject=None, kind=None, min_samples=1):
     return rows
 
 
-def ingredients(conn, dimension, *, subject=None, kind=None, min_samples=1, all=False):
+def ingredients(conn, dimension, *, subject=None, kind=None, folder=None, min_samples=1, all=False):
     """Compare the latest verdicts with and without each ingredient value."""
-    where, args = _scope(subject, kind)
+    where, args = _scope(subject, kind, folder)
     if dimension.startswith("facet:"):
         where += " AND a.kind='clip'"
-    cohort = f"SELECT a.id,a.recipe_id,v.passed FROM asset a {_LATEST} WHERE {where}"
+    if dimension == "folder":
+        where += " AND a.folder!=''"
+    cohort = f"SELECT a.id,a.folder,a.recipe_id,v.passed FROM asset a {_LATEST} WHERE {where}"
     total, passes = conn.execute(f"SELECT count(passed),coalesce(sum(passed),0) FROM ({cohort})", args).fetchone()
     if dimension in ("tag", "negative_tag"):
         source = "c CROSS JOIN tag t ON t.asset_id=c.id AND t.negative=?"
         value = "t.tag"
         args.append(int(dimension == "negative_tag"))
+    elif dimension == "folder":
+        source, value = "c", "c.folder"
     elif dimension in SETTINGS:
         source = "c JOIN recipe r ON r.id=c.recipe_id"
         value = "r." + dimension
@@ -97,18 +103,21 @@ def ingredients(conn, dimension, *, subject=None, kind=None, min_samples=1, all=
                    in_every_result=total > 0 and without_reviewed == 0,
                    undecided=min(reviewed, without_reviewed) < min_samples,
                    difference=None if with_rate is None or without_rate is None else with_rate - without_rate)
+    if dimension == "folder":
+        rows.sort(key=lambda r: folder_sort_key(r["value"]))
     return sorted(rows, key=lambda r: (r["undecided"], r["difference"] is None, -abs(r["difference"] or 0)))
 
 
-def comparisons(conn, *, subject=None, kind=None):
+def comparisons(conn, *, subject=None, kind=None, folder=None):
     """Count left/right outcomes by change and orient template pairs by stable ID."""
-    where, args = _scope(subject, kind or "longform", include_longform=True)
+    where, args = _scope(subject, kind or "longform", folder, include_longform=True)
     source = f""" FROM comparison c JOIN asset a ON a.id=c.a_id JOIN asset b ON b.id=c.b_id
         WHERE {where} AND a.kind IN ('longform','clip') AND b.kind=a.kind
         AND (b.kind!='clip' OR b.origin='standalone')"""
-    if subject is not None:
-        source += " AND b.subject=?"
-        args.append(subject)
+    for key, value in (("subject", subject), ("folder", folder)):
+        if value is not None:
+            source += f" AND b.{key}=?"
+            args.append(value)
     changed = _rows(conn, f"""SELECT coalesce(c.changed,'') AS changed, sum(winner='a') AS wins,
         sum(winner='b') AS losses, sum(winner='draw') AS draws {source}
         GROUP BY coalesce(c.changed,'') ORDER BY count(*) DESC,changed""", args)
@@ -133,10 +142,10 @@ def utc_offset(minutes):
     return offset
 
 
-def overview(conn, *, subject=None, kind=None, offset_minutes=0):
+def overview(conn, *, subject=None, kind=None, folder=None, offset_minutes=0):
     """Summarize current judgments, their local dates, and their failure reasons."""
     offset = utc_offset(offset_minutes)
-    where, args = _scope(subject, kind, include_longform=True)
+    where, args = _scope(subject, kind, folder, include_longform=True)
     source = f"FROM asset a {_LATEST}"
     rows = _rows(conn, f"""SELECT a.kind,count(*) AS assets,count(v.id) AS reviewed,
         coalesce(sum(v.passed),0) AS passed {source} WHERE {where} GROUP BY a.kind""", args)
@@ -152,4 +161,13 @@ def overview(conn, *, subject=None, kind=None, offset_minutes=0):
     reasons = _rows(conn, f"""SELECT r.level,r.code,r.label,count(DISTINCT v.id) AS failures
         {source} JOIN verdict_reason vr ON vr.verdict_id=v.id JOIN reason r ON r.code=vr.reason_code
         WHERE {where} AND v.passed=0 GROUP BY r.code ORDER BY r.level,failures DESC,r.code""", args)
-    return {"kinds": rows, "days": [{"day": d, "reviewed": daily.get(d, 0)} for d in days], "reasons": reasons}
+    folders = _rows(conn, f"""SELECT a.kind,a.folder,count(*) AS assets,count(v.id) AS reviewed,
+        coalesce(sum(v.passed),0) AS passed,
+        sum(count(v.id)) OVER by_kind - count(v.id) AS without_reviewed,
+        sum(coalesce(sum(v.passed),0)) OVER by_kind - coalesce(sum(v.passed),0) AS without_passed
+        {source} WHERE {where} AND a.folder!='' GROUP BY a.kind,a.folder
+        WINDOW by_kind AS (PARTITION BY a.kind)""", args)
+    for row in folders:
+        row["without_rate"] = _rate(row["without_passed"], row["without_reviewed"])
+    folders.sort(key=lambda r: (r["kind"], folder_sort_key(r["folder"])))
+    return {"folders": folders, "kinds": rows, "days": [{"day": d, "reviewed": daily.get(d, 0)} for d in days], "reasons": reasons}

@@ -32,6 +32,9 @@ path = "/path/to/ComfyUI/output"
 # Which folder level names the subject (a character, product or project) used
 # to group statistics. 1 = the first folder below the root. 0 = no subject.
 subject_depth = 1
+# Number of directory components below the subject (below the root for a fixed
+# subject) used to filter and compare folders. Set to 0 to disable.
+folder_depth = 1
 # Or give every file in this root the same subject (overrides subject_depth):
 # subject = "project"
 # Other absolute spellings of this folder that appear inside records, for

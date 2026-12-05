@@ -16,9 +16,9 @@ def _segments(value):
     return result
 
 
-def _uses(conn, subject=None, template=None):
+def _uses(conn, subject=None, folder=None, template=None):
     terms, args = ["a.kind='longform'"], []
-    for col, val in (("subject", subject), ("template_id", template)):
+    for col, val in (("subject", subject), ("folder", folder), ("template_id", template)):
         if val is not None:
             terms.append(f"a.{col}=?")
             args.append(val)
@@ -68,7 +68,7 @@ def dispatch(handler, conn, route, params):
     if not (route.startswith("/api/stats/") or route == "/api/templates" or route.startswith("/api/templates/")):
         return False
     read = handler.command in ("GET", "HEAD")
-    scope = {k: params[k] for k in ("kind", "subject") if k in params}
+    scope = {k: params[k] for k in ("kind", "subject", "folder") if k in params}
     limit = int(params["limit"]) if "limit" in params else None
     if limit is not None and limit < 1:
         raise ValueError("Invalid limit")
@@ -95,12 +95,12 @@ def dispatch(handler, conn, route, params):
     elif read and route == "/api/templates":
         templates = {i: dict(id=i, name=name, uses=0, wins=0, losses=0, draws=0)
                      for i, name in conn.execute("SELECT id,name FROM template ORDER BY name")}
-        for video in _uses(conn, scope.get("subject")):
+        for video in _uses(conn, scope.get("subject"), scope.get("folder")):
             row = templates[video["template_id"]]
             row["uses"] += 1
             for key in ("wins", "losses", "draws"):
                 row[key] += video[key]
-        rows = [r for r in templates.values() if "subject" not in scope or r["uses"]]
+        rows = [r for r in templates.values() if not ("subject" in scope or "folder" in scope) or r["uses"]]
         handler.respond(200, _order(rows, sort, limit))
     elif read and (m := re.fullmatch(r"/api/templates/(\d+)(/export)?", route)):
         tid = int(m[1])
@@ -115,7 +115,7 @@ def dispatch(handler, conn, route, params):
             if handler.command != "HEAD":
                 handler.wfile.write(body)
         else:
-            handler.respond(200, dict(data, id=tid, videos=_uses(conn, scope.get("subject"), tid)))
+            handler.respond(200, dict(data, id=tid, videos=_uses(conn, scope.get("subject"), scope.get("folder"), tid)))
     else:
         return False
     return True

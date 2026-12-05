@@ -32,6 +32,7 @@ aliases = ["C:/outputs"]
 
 - A **root** gives a media folder a stable name. The file `/outputs/project/still.png` becomes `outputs` plus `project/still.png` in the ledger. When you move the folder, keep its name and update its path.
 - A **subject** groups related work. With `subject_depth = 1`, this file belongs to `project`. Set `subject = "series"` in the root to use one subject for every file there.
+- **Folder** filters Browse and compares pass rates in Statistics. With a path-derived subject, `project/v2/image.png` has folder `v2` at the default depths. A fixed subject starts the folder at the root. Set `folder_depth = 2` to use two directory levels or `0` to disable folders. After changing the depth, run `python -m betayaki import --full` to update existing assets.
 - An **alias** recognizes a path recorded elsewhere. Here, a record naming `C:/outputs/project/still.png` points to that same image. Set `path` to the actual folder on the machine running the server.
 
 ## Import and open Browse

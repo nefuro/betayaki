@@ -53,6 +53,17 @@ def subject_of(relpath, subject_depth) -> str:
     return parts[subject_depth - 1] if 0 < subject_depth < len(parts) else ""
 
 
+def folder_of(relpath: str, root: Root) -> str:
+    directories = relpath.replace("\\", "/").split("/")[:-1]
+    start = root.subject_depth if root.subject is None else 0
+    return "/".join(directories[start:start + root.folder_depth])
+
+
+def folder_sort_key(name: str):
+    parts = re.split(r"([0-9]+)", name.casefold())
+    return (name.startswith(("_", ".")), tuple(int(p) if i % 2 else p for i, p in enumerate(parts)), name)
+
+
 def to_file(root: Root, relpath: str) -> Path:
     parts = relpath.replace("\\", "/").split("/")
     if not parts[0] or ".." in parts or any(PureWindowsPath(p).drive for p in parts):

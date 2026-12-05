@@ -143,7 +143,7 @@ def _store(conn, root, rel, rec, source, stat, refs):
                 template = previous["id"]
     subject = root.subject if root.subject is not None else paths.subject_of(rel, root.subject_depth)
     asset = db.upsert_asset(conn, root.name, rel, kind=rec.kind, origin=rec.origin,
-                            subject=subject, source=source,
+                            subject=subject, folder=paths.folder_of(rel, root), source=source,
                             template_id=template, condition_key=condition_key(rec),
                             width=rec.width, height=rec.height, fps=rec.fps, duration_s=rec.duration_s,
                             record_status=rec.record_status, file_size=stat.st_size if stat else None,

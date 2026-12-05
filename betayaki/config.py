@@ -13,6 +13,7 @@ class Root:
     subject_depth: int = 1
     aliases: tuple[str, ...] = ()
     subject: str | None = None
+    folder_depth: int = 1
 
 
 @dataclass(frozen=True)
@@ -84,8 +85,11 @@ def load(path: str | Path | None = None) -> Config:
             raise ValueError("root path must be non-empty")
         if depth < 0:
             raise ValueError("subject_depth must be non-negative")
+        folder_depth = _get(root, "folder_depth", 1)
+        if folder_depth < 0:
+            raise ValueError("folder_depth must be non-negative")
         subject = _get(root, "subject", "") if "subject" in root else None
-        roots.append(Root(name, prefix, depth, _strings(root, "aliases", []), subject))
+        roots.append(Root(name, prefix, depth, _strings(root, "aliases", []), subject, folder_depth))
         names.add(name)
     server = _get(data, "server", {})
     port = _get(server, "port", 8095)

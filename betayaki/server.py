@@ -291,7 +291,7 @@ class _Handler(BaseHTTPRequestHandler):
                         return self.reason(conn, code)
                     raise _Error(404)
                 if read and route == "/api/meta":
-                    return self.respond(200, assets.meta(config))
+                    return self.respond(200, assets.meta(config, params))
                 if read and route == "/api/assets":
                     return self.respond(200, assets.page(params))
                 match = re.fullmatch(r"/(api/assets|media|thumb)/([0-9]+)(/verdict)?", route)
@@ -348,7 +348,7 @@ def create_server(config, *, port=None):
     """Initialize the ledger and bind the server; use port=0 for an ephemeral port."""
     config.ledger_path.parent.mkdir(parents=True, exist_ok=True)
     with closing(db.connect(config.ledger_path)) as conn:
-        db.init(conn, config.locale)
+        db.init(conn, config.locale, config.roots)
     address = (config.server.host, config.server.port if port is None else port)
     server = ThreadingHTTPServer(address, _Handler)
     names = ("localhost", "127.0.0.1", "[::1]", config.server.host, *config.server.allowed_hosts)

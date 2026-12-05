@@ -1,16 +1,16 @@
-import {api, metadata} from '../api.js';
+import {api} from '../api.js';
 import {t} from '../i18n.js';
 import {canUndo, judge, undo} from '../judgments.js';
 import {button, el, filters, hash, link, number, reviewLink, shortcuts} from '../ui.js';
 
 export async function render(container, params, signal) {
-  const meta = await metadata;
+  params = filters(params);
+  const meta = await api('meta', params, {signal});
   if (signal.aborted) return;
   if (Object.values(meta.counts).every(count => count === 0)) {
     container.append(el('p', t('emptyRoot')), el('p', t('emptyImport')));
     return;
   }
-  params = filters(params);
   const form = el('form', null, 'filters');
   const kinds = el('div', null, 'segmented');
   kinds.setAttribute('role', 'group');
@@ -19,6 +19,7 @@ export async function render(container, params, signal) {
     const next = new URLSearchParams(params);
     if (value) next.set(key, value);
     else next.delete(key);
+    if (key === 'subject' || key === 'root') next.delete('folder');
     return hash('browse', next);
   }
   for (const kind of ['', 'still', 'clip', 'longform']) {
@@ -36,8 +37,18 @@ export async function render(container, params, signal) {
     field.onchange = () => { location.hash = change(key, field.value); };
     label.append(field);
     form.append(label);
+    return field;
   }
+  if (meta.roots.length > 1) select('root', t('root'), meta.roots.map(r => [r,r]));
   select('subject', t('subject'), meta.subjects.filter(Boolean).map(s => [s, s]));
+  const folder = select('folder', t('folder'), []);
+  function showFolders(rows) {
+    folder.parentElement.hidden = rows.length < 2;
+    folder.options.length = 1;
+    for (const row of rows) folder.add(new Option(row.folder + ' (' + number(row.count) + ')', row.folder));
+    folder.value = params.get('folder') || '';
+  }
+  showFolders(meta.folders);
   select('reviewed', t('review'), [['yes', t('reviewed')], ['no', t('pending')]]);
   select('status', t('status'), ['full', 'partial', 'unknown'].map(s => [s, t(s)]));
   const search = el('input');
@@ -149,7 +160,7 @@ export async function render(container, params, signal) {
     if (!asset) return false;
     if (key === '1' || key === '2') {
       const passed = key === '1';
-      judge(asset.id, params, {passed}, () => {
+      judge(asset.id, params, {passed}, async () => {
         if (signal.aborted) return;
         mark(cell, asset, passed);
         if (params.get('reviewed') === 'no' || (params.has('passed') && params.get('passed') !== String(+passed))) {
@@ -159,6 +170,10 @@ export async function render(container, params, signal) {
           total--;
           updateTotal();
           if (!grid.childElementCount && after) load();
+        }
+        if (['reviewed','passed','reason','day'].some(key => params.has(key))) {
+          const refreshed = await api('meta', params);
+          if (!signal.aborted) showFolders(refreshed.folders);
         }
       });
       return true;

@@ -28,7 +28,7 @@ def main():
         return serve(settings)
     settings.ledger_path.parent.mkdir(parents=True, exist_ok=True)
     with closing(db.connect(settings.ledger_path)) as conn:
-        db.init(conn, settings.locale)
+        db.init(conn, settings.locale, settings.roots)
         if args.command == "init":
             print(conn.execute("PRAGMA user_version").fetchone()[0])
         else:

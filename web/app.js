@@ -23,13 +23,13 @@ async function navigate() {
   const params = new URLSearchParams(search);
   const browse = name === 'compare' ? new URLSearchParams() : filters(params);
   if (name === 'statistics') {
-    for (const key of [...browse.keys()]) if (!['subject', 'kind'].includes(key)) browse.delete(key);
+    for (const key of [...browse.keys()]) if (!['subject', 'kind', 'folder'].includes(key)) browse.delete(key);
   }
   const queue = new URLSearchParams(browse);
   queue.set('queue', '1');
   const links = [link(t('browse'), hash('browse', browse)), link(t('reviewPage'), hash('review', queue))];
   links.push(link(t('compare'), hash('compare')));
-  links.push(link(t('statistics'), hash('statistics', browse.has('subject') ? {subject:browse.get('subject')} : {})));
+  links.push(link(t('statistics'), hash('statistics', [...browse].filter(([key]) => ['subject','folder'].includes(key)))));
   const current = {browse: 0, compare: 2, statistics: 3}[name] ?? 1;
   links[current].setAttribute('aria-current', 'page');
   document.querySelector('#sections').replaceChildren(...links);

@@ -3,6 +3,8 @@ import json
 import sqlite3
 from contextlib import contextmanager
 
+from .paths import folder_of
+
 
 _SCHEMA = """
 CREATE TABLE template (
@@ -115,7 +117,7 @@ def _atomic(conn):
         conn.execute("RELEASE ledger_write")
 
 
-def _initial_schema(conn, locale):
+def _initial_schema(conn, locale, roots=()):
     if locale not in ("en", "ja"):
         raise ValueError("locale must be en or ja")
     for statement in _SCHEMA.strip().split(";"):
@@ -128,11 +130,11 @@ def _initial_schema(conn, locale):
                          (f"{level}_{slug}", level, label, key))
 
 
-def _file_size(conn, locale):
+def _file_size(conn, locale, roots=()):
     conn.execute("ALTER TABLE asset ADD COLUMN file_size INTEGER")
 
 
-def _scan_files(conn, locale):
+def _scan_files(conn, locale, roots=()):
     conn.execute("""
         CREATE TABLE scan_file (
             root TEXT NOT NULL, relpath TEXT NOT NULL, file_size INTEGER NOT NULL,
@@ -142,13 +144,13 @@ def _scan_files(conn, locale):
     """)
 
 
-def _rescan_image_metadata(conn, locale):
+def _rescan_image_metadata(conn, locale, roots=()):
     # Existing PNGs and records may now be claimed by a higher-priority importer.
     conn.execute("DELETE FROM scan_file WHERE lower(relpath) LIKE '%.png' "
                  "OR lower(relpath) LIKE '%.betayaki.json'")
 
 
-def _comparison_ids(conn, locale):
+def _comparison_ids(conn, locale, roots=()):
     # An old Undo link must never identify a decision created after its target was removed.
     conn.execute("""
         CREATE TABLE comparison_new (
@@ -164,25 +166,35 @@ def _comparison_ids(conn, locale):
     conn.execute("ALTER TABLE comparison_new RENAME TO comparison")
 
 
-def _tag_positions(conn, locale):
+def _tag_positions(conn, locale, roots=()):
     conn.execute("ALTER TABLE tag ADD COLUMN position INTEGER")
     conn.execute("DELETE FROM scan_file")
 
 
-_MIGRATIONS = (_initial_schema, _file_size, _scan_files, _rescan_image_metadata, _comparison_ids, _tag_positions)
+def _asset_folders(conn, locale, roots):
+    conn.execute("ALTER TABLE asset ADD COLUMN folder TEXT NOT NULL DEFAULT ''")
+    for root in roots:
+        assets = conn.execute("SELECT id, relpath FROM asset WHERE root=?", (root.name,))
+        conn.executemany("UPDATE asset SET folder=? WHERE id=?",
+                         ((folder_of(relpath, root), aid) for aid, relpath in assets))
+    conn.execute("CREATE INDEX asset_root_subject_folder ON asset(root, subject, folder)")
 
 
-def init(conn, locale):
+_MIGRATIONS = (_initial_schema, _file_size, _scan_files, _rescan_image_metadata, _comparison_ids,
+               _tag_positions, _asset_folders)
+
+
+def init(conn, locale, roots=()):
     with _atomic(conn):
         version = conn.execute("PRAGMA user_version").fetchone()[0]
         if version > len(_MIGRATIONS):
             raise ValueError(f"Unsupported ledger schema version {version}")
         for number, migrate in enumerate(_MIGRATIONS[version:], version + 1):
-            migrate(conn, locale)
+            migrate(conn, locale, roots)
             conn.execute(f"PRAGMA user_version = {number}")
 
 
-_ASSET_FIELDS = ("origin", "parent_id", "template_id", "condition_key", "width", "height",
+_ASSET_FIELDS = ("folder", "origin", "parent_id", "template_id", "condition_key", "width", "height",
                  "duration_s", "fps", "record_status", "file_mtime", "file_size", "imported_at")
 _RECIPE_FIELDS = ("model", "steps", "cfg", "sampler", "scheduler", "seed", "size", "loras",
                   "prompt", "negative", "tool", "tool_sha256", "method", "preset", "raw")
