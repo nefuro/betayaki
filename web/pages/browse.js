@@ -49,7 +49,17 @@ export async function render(container, params, signal) {
     folder.value = params.get('folder') || '';
   }
   showFolders(meta.folders);
-  select('reviewed', t('review'), [['yes', t('reviewed')], ['no', t('pending')]]);
+  const review = select('reviewed', t('review'), [['yes', t('reviewed')], ['no', t('pending')]]);
+  if (meta.missing || params.has('missing')) review.add(new Option(t('missing') + ' (' + number(meta.missing) + ')', 'missing'));
+  if (params.get('missing') === 'only') review.value = 'missing';
+  review.onchange = () => {
+    const next = new URLSearchParams(params);
+    next.delete('reviewed');
+    next.delete('missing');
+    if (review.value === 'missing') next.set('missing', 'only');
+    else if (review.value) next.set('reviewed', review.value);
+    location.hash = hash('browse', next);
+  };
   const marks = await api('reasons', {}, {signal});
   markOptions(select('reason', t('reason'), []), marks, params.get('reason'));
   select('status', t('status'), ['full', 'partial', 'unknown'].map(s => [s, t(s)]));
@@ -74,12 +84,13 @@ export async function render(container, params, signal) {
   const count = el('output');
   form.append(search, sizing, count);
   const chips = el('div', null, 'chips filters-active');
-  const labels = {q: 'search', reviewed: 'review', passed: 'review'};
+  const labels = {q: 'search', reviewed: 'review', passed: 'review', missing: 'review'};
   for (const [key, value] of params) {
     const title = t(Object.hasOwn(labels, key) ? labels[key] : key);
     let display = value;
     if (key === 'reason') display = marks.find(r => r.code === value)?.label || value;
     if (key === 'kind' || key === 'status') display = t(value);
+    if (key === 'missing') display = t('missing');
     if (key === 'reviewed') display = value === 'yes' ? t('reviewed') : t('pending');
     if (key === 'passed') display = value === '1' ? t('pass') : t('fail');
     if (key === 'cohort') display = t(value === 'conditions' ? 'conditionsScope' : 'independent');
@@ -116,9 +127,24 @@ export async function render(container, params, signal) {
     const image = el('img');
     image.alt = '';
     image.loading = 'lazy';
-    image.onerror = () => image.replaceWith(el('span', t('noPreview'), 'placeholder'));
-    image.src = asset.thumbnail_url;
-    cell.append(image);
+    image.onerror = async () => {
+      try {
+        const response = await fetch(asset.thumbnail_url, {method:'HEAD', cache:'no-store', signal});
+        if (response.status === 404 && cell.parentNode === grid) {
+          cell.remove();
+          if (grid.firstChild && !grid.querySelector('[tabindex="0"]')) grid.firstChild.tabIndex = 0;
+          total--;
+          updateTotal();
+          return;
+        }
+      } catch { /* Keep the placeholder for an unavailable thumbnail. */ }
+      image.replaceWith(el('span', t('noPreview'), 'placeholder'));
+    };
+    if (asset.missing_since) cell.append(el('span', asset.relpath, 'placeholder'));
+    else {
+      image.src = asset.thumbnail_url;
+      cell.append(image);
+    }
     if (asset.kind !== 'still') {
       const seconds = Math.floor(asset.duration_s || 0);
       const duration = asset.duration_s == null ? '' : Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');

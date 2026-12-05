@@ -4,11 +4,14 @@ import importlib.util
 import json
 import os
 import sys
+from stat import S_ISREG
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Callable, Protocol
 
 from .. import db, paths
+from ..fingerprint import fingerprint
+from ..reconcile import reconcile
 from ..config import Config, Root
 
 
@@ -108,6 +111,10 @@ class Report:
     unchanged: int = 0
     skipped: int = 0
     failed: int = 0
+    moved: int = 0
+    merged: int = 0
+    removed: int = 0
+    ambiguous: int = 0
     missing: int = 0
     reasons: list[str] = field(default_factory=list)
     unresolved: list[str] = field(default_factory=list)
@@ -115,7 +122,7 @@ class Report:
 
     def __str__(self):
         counts = [f"{k}: {getattr(self, k)}" for k in
-                  ("imported", "unchanged", "skipped", "failed", "missing")]
+                  ("imported", "unchanged", "skipped", "failed", "moved", "merged", "missing", "removed", "ambiguous")]
         counts.append(f"unresolved: {len(self.unresolved)}")
         for details in (self.reasons, self.unresolved, self.warnings):
             lines = [line for message in details for line in message.splitlines()]
@@ -142,12 +149,20 @@ def _store(conn, root, rel, rec, source, stat, refs):
             if previous and json.loads(previous["segments"] or "[]") == timeline:
                 template = previous["id"]
     subject = root.subject if root.subject is not None else paths.subject_of(rel, root.subject_depth)
+    old = conn.execute("SELECT file_size,file_mtime,fingerprint FROM asset WHERE root=? AND relpath=?",
+                       (root.name, rel)).fetchone()
+    size, mtime, value = old or (None, None, None)
+    if stat:
+        if value is None or (size, mtime) != (stat.st_size, stat.st_mtime):
+            value = fingerprint(paths.to_file(root, rel))
+        size, mtime = stat.st_size, stat.st_mtime
     asset = db.upsert_asset(conn, root.name, rel, kind=rec.kind, origin=rec.origin,
                             subject=subject, folder=paths.folder_of(rel, root), source=source,
                             template_id=template, condition_key=condition_key(rec),
                             width=rec.width, height=rec.height, fps=rec.fps, duration_s=rec.duration_s,
-                            record_status=rec.record_status, file_size=stat.st_size if stat else None,
-                            file_mtime=stat.st_mtime if stat else None)
+                            record_status=rec.record_status, file_size=size, file_mtime=mtime)
+    if stat and (not old or old["fingerprint"] != value):
+        conn.execute("UPDATE asset SET fingerprint=? WHERE id=?", (value, asset))
     db.set_recipe(conn, asset, **{k: getattr(rec, k) for k in
                   ("model", "steps", "cfg", "sampler", "scheduler", "seed", "size", "loras",
                    "prompt", "negative", "tool", "tool_sha256", "method", "preset", "raw")})
@@ -191,13 +206,15 @@ def _files(root, report):
             if file.suffix.lower() in {".lnk", ".safetensors", ".ckpt", ".pt", ".tmp"}:
                 continue
             try:
-                if file.resolve().is_relative_to(folder) and file.is_file():
-                    yield file, file.relative_to(folder).as_posix()
+                if file.resolve().is_relative_to(folder):
+                    stat = file.stat()
+                    if S_ISREG(stat.st_mode):
+                        yield file, file.relative_to(folder).as_posix(), stat
             except (OSError, RuntimeError) as exc:
                 report.warnings.append(f"{root.name}/{name}: {exc}")
 
 
-def _write_records(conn, ctx, rel, record, source, stat, roots, pending, unresolved):
+def _write_records(conn, ctx, rel, record, source, stat, roots, pending, unresolved, observed):
     outcome = "imported"
     for absolute, rec in [(record.target, record), *record.extra_assets.items()]:
         if absolute is None:
@@ -218,8 +235,14 @@ def _write_records(conn, ctx, rel, record, source, stat, roots, pending, unresol
                 outcome = "covered"
             continue
         file = paths.to_file(target, key[1])
-        inside = file.resolve().is_relative_to(Path(target.path).resolve())
-        info = file.stat() if inside and file.is_file() else None
+        info = observed.get(key)
+        if info is None and file.resolve().is_relative_to(Path(target.path).resolve()):
+            try:
+                target_stat = file.stat()
+            except (FileNotFoundError, NotADirectoryError):
+                target_stat = None
+            if target_stat and S_ISREG(target_stat.st_mode):
+                info = observed[key] = target_stat
         _store(conn, target, key[1], rec, source, info, pending)
     return outcome
 
@@ -250,7 +273,7 @@ def _link(conn, roots, refs, report):
                                  (target[0], asset, idx))
 
 
-def _import_file(conn, file, rel, ctx, modules, roots, refs, report, stat):
+def _import_file(conn, file, rel, ctx, modules, roots, refs, report, stat, observed):
     importer = None
     record = None
     pending = {}
@@ -267,7 +290,7 @@ def _import_file(conn, file, rel, ctx, modules, roots, refs, report, stat):
             with db._atomic(conn):
                 if record is not None:
                     outcome = _write_records(conn, ctx, rel, record, importer, stat, roots,
-                                             pending, unresolved)
+                                             pending, unresolved, observed)
                 _remember(conn, ctx.root.name, rel, stat, importer, outcome)
     except Exception:
         if importer is not None:
@@ -290,16 +313,15 @@ def scan(conn, config, *, root_name=None, full=False, importers=None) -> Report:
     if root_name is not None and root_name not in roots:
         raise ValueError(f"Unknown root: {root_name}")
     selected = sorted(roots) if root_name is None else [root_name]
+    original = {row[0] for row in conn.execute("SELECT id FROM asset")}
     refs = {}
-    observed = set()
-    candidates = ((name, file, rel) for name in selected for file, rel in _files(roots[name], report))
+    candidates = ((name, *entry) for name in selected for entry in _files(roots[name], report))
     # Records can name media in another directory or root. Import all records first.
     ordered = sorted(candidates, key=lambda item: not sidecar.claims(PurePosixPath(item[2])))
-    for name, file, rel in ordered:
+    observed = {(name, rel): stat for name, _, rel, stat in ordered}
+    for name, file, rel, stat in ordered:
         root = roots[name]
-        observed.add((name, rel))
         try:
-            stat = file.stat()
             if not full and conn.execute(
                 "SELECT 1 FROM scan_file WHERE root=? AND relpath=? AND file_size=? AND file_mtime=? "
                 "AND outcome <> 'failed'",
@@ -311,13 +333,10 @@ def scan(conn, config, *, root_name=None, full=False, importers=None) -> Report:
                 report.skipped += 1
                 continue
             ctx = Context(config, root, lambda msg: report.warnings.append(f"{rel}: {msg}"))
-            _import_file(conn, file, rel, ctx, modules, roots, refs, report, stat)
+            _import_file(conn, file, rel, ctx, modules, roots, refs, report, stat, observed)
         except Exception as exc:
             report.failed += 1
             report.reasons.append(f"{name}/{rel}: {exc}")
     _link(conn, config.roots, refs, report)
-    for name in selected:
-        for rel, in conn.execute("SELECT relpath FROM asset WHERE root=?", (name,)):
-            if (name, rel) not in observed and not paths.to_file(roots[name], rel).is_file():
-                report.missing += 1
+    reconcile(conn, roots, observed, original, report)
     return report

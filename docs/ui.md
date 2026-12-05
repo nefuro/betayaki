@@ -9,6 +9,12 @@ The interface is a contact sheet and a light table: the media is the content, ev
 - **State is in the URL.** Filters, the current asset and the queue position live in the hash, so any view can be bookmarked, reloaded or opened in a second window.
 - **No surprises.** No animation longer than 120 ms, no layout shift when a verdict is recorded, no modal dialogs for routine actions.
 
+## Re-import and missing files
+
+Use **Re-import** in the top bar after moving or deleting files. Browse refreshes when the scan finishes. A unique match carries the reviews to the new location. The completion message counts a match as moved when the scan imported its destination, or merged when the destination was already in the ledger.
+
+Open **Missing files** in the review-state filter to inspect a missing asset's last known path, settings and verdict history. Its reviews still count toward statistics. Choose **Remove from ledger** and confirm to delete the entry and its reviews and comparisons.
+
 ## Tokens
 
 Defined once as CSS custom properties on `:root` in `web/style.css`; pages never hard-code colours or sizes. Dark is the default for viewing media; light follows `prefers-color-scheme: light`.

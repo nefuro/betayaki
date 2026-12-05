@@ -265,8 +265,14 @@ def categories(conn, rules):
     return result
 
 
+def _asset_presence(conn, locale, roots):
+    conn.execute("ALTER TABLE asset ADD COLUMN fingerprint TEXT")
+    conn.execute("ALTER TABLE asset ADD COLUMN missing_since TEXT")
+    conn.execute("CREATE INDEX asset_fingerprint ON asset(fingerprint)")
+
+
 _MIGRATIONS = (_initial_schema, _file_size, _scan_files, _rescan_image_metadata, _comparison_ids,
-               _tag_positions, _asset_folders, _shared_marks, _mark_categories, _disabled_categories)
+               _tag_positions, _asset_folders, _shared_marks, _mark_categories, _disabled_categories, _asset_presence)
 
 
 def init(conn, locale, roots=(), mark_categories=None):

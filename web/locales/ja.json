@@ -1,4 +1,10 @@
 {
+  "reimport": "再取り込み",
+  "missing": "ファイルなし",
+  "removeAsset": "台帳から削除",
+  "confirmRemove": "削除を確定",
+  "missingStats": "ファイルがない項目のレビューも統計に含まれます。",
+  "importReport": "取り込み {imported}、移動 {moved}、統合 {merged}、ファイルなし {missing}、削除 {removed}、候補が複数 {ambiguous}。",
   "withValue": "あり",
   "withoutValue": "なし",
   "evidence": "判定",

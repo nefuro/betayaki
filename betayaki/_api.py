@@ -48,6 +48,8 @@ class Assets:
 
     def filters(self, query):
         terms = ["1"]
+        if query.get("missing") != "include":
+            terms.append("a.missing_since IS NOT NULL" if query.get("missing") == "only" else "a.missing_since IS NULL")
         values = []
         for key, column in (("kind", "a.kind"), ("subject", "a.subject"), ("root", "a.root"),
                             ("folder", "a.folder"), ("passed", "v.passed"), ("status", "a.record_status"),
@@ -184,4 +186,5 @@ class Assets:
         return dict(folders=folders, locale=config.locale, facets=config.facets, roots=[r.name for r in config.roots],
                     subjects=[r[0] for r in self.conn.execute("SELECT DISTINCT subject FROM asset ORDER BY subject")],
                     reasons=reasons, categories=list(db.categories(self.conn, config.mark_categories).values()),
+                    missing=self.conn.execute("SELECT count(*) FROM asset WHERE missing_since IS NOT NULL").fetchone()[0],
                     counts=counts, reviewed=reviewed)

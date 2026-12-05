@@ -44,6 +44,18 @@ function arrangeInfo(info, sections, signal) {
   signal.addEventListener('abort', () => observer.disconnect(), {once: true});
 }
 
+function verdictHistory(item) {
+  const history = el('div', null, 'review-history');
+  history.append(el('h3', t('history')));
+  if (!item.verdicts.length) history.append(el('p', t('pending')));
+  for (const v of item.verdicts) {
+    const row = el('p');
+    row.append(badge(v), ' ', [localTime(v.created_at), v.note].filter(Boolean).join(' · '));
+    history.append(row);
+  }
+  return history;
+}
+
 function settings(recipe, item) {
   const list = el('dl');
   function row(key, value, caption) {
@@ -151,6 +163,23 @@ export async function render(container, params, signal) {
   if (signal.aborted) return;
   if (queue && !item.position) { await first(); return; }
   const recipe = item.recipe || {};
+  if (item.missing_since) {
+    const remove = button(t('removeAsset'), async () => {
+      if (!remove.dataset.confirm) {
+        remove.dataset.confirm = '1';
+        remove.textContent = t('confirmRemove');
+        return;
+      }
+      remove.disabled = true;
+      try {
+        await mutate('assets/' + item.id, 'DELETE');
+        await refreshMeta();
+        location.hash = back;
+      } catch { remove.disabled = false; toast(t('error')); }
+    });
+    container.append(el('h1', item.relpath), el('p', t('missing')), settings(recipe, item), verdictHistory(item), remove);
+    return;
+  }
   container.className = 'light-table';
   const stage = el('div', null, 'stage');
   const media = el(item.kind === 'still' ? 'img' : 'video');
@@ -327,15 +356,7 @@ export async function render(container, params, signal) {
   videoLinks(related, item);
   if (related.childElementCount) sections.related = related;
 
-  const history = el('div', null, 'review-history');
-  history.append(el('h3', t('history')));
-  if (!item.verdicts.length) history.append(el('p', t('pending')));
-  for (const v of item.verdicts) {
-    const row = el('p');
-    row.append(badge(v), ' ', [localTime(v.created_at), v.note].filter(Boolean).join(' · '));
-    history.append(row);
-  }
-  sections.history = history;
+  sections.history = verdictHistory(item);
   if (Object.keys(item.metrics).length) {
     const metrics = el('div', null, 'review-metrics');
     const table = el('table');

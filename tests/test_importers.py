@@ -271,7 +271,9 @@ class ImportTests(unittest.TestCase):
         for migration in db._MIGRATIONS[:3]:
             migration(self.conn, "en")
         self.conn.execute("PRAGMA user_version = 3")
-        self.assertEqual(scan(self.conn, self.config, importers=[comfyui_png]).skipped, 1)
+        self.conn.execute("INSERT INTO scan_file VALUES (?,?,?,?,?,?)",
+                          ("media", self.file.name, self.file.stat().st_size, self.file.stat().st_mtime,
+                           "comfyui_png", "declined"))
         db.init(self.conn, "en")
         self.assertEqual(scan(self.conn, self.config).imported, 1)
         self.assertEqual(self.conn.execute("SELECT source FROM asset").fetchone()[0], "a1111_png")
@@ -346,12 +348,15 @@ class ImportTests(unittest.TestCase):
         self.config.roots = [root]
         self.file.touch()
         clip_path = "/outputs/group/version/clip.mp4"
+        clip_file = self.root / "group" / "version" / "clip.mp4"
+        clip_file.parent.mkdir(parents=True, exist_ok=True)
+        clip_file.touch()
         clip = Record(kind="clip", origin="in_longform", metrics={"score": 1})
         video = Record(kind="longform", template="sample", extra_assets={clip_path: clip},
                        segments=[{"idx": 0, "clip": clip_path, "facets": {"motion": "slow"}}])
-        module = SimpleNamespace(NAME="sample", claims=lambda p: True, read=lambda f, ctx: video)
+        module = SimpleNamespace(NAME="sample", claims=lambda p: p.suffix != ".mp4", read=lambda f, ctx: video)
         report = scan(self.conn, self.config, importers=[module])
-        self.assertEqual((report.imported, report.failed, report.missing, report.unresolved), (1, 0, 1, []))
+        self.assertEqual((report.imported, report.failed, report.missing, report.unresolved), (1, 0, 0, []))
         row = self.conn.execute("SELECT a.relpath FROM segment s JOIN asset a ON a.id=s.clip_id").fetchone()
         self.assertEqual(row[0], "group/version/clip.mp4")
         self.assertEqual(self.conn.execute("SELECT folder FROM asset WHERE kind='clip'").fetchone()[0], "version")
@@ -391,7 +396,7 @@ class ImportTests(unittest.TestCase):
 
     def test_report_limits_each_list(self):
         report = Report(reasons=["failure"] * 21, unresolved=["link"] * 24, warnings=["warn"] * 20)
-        self.assertEqual(str(report).splitlines()[6:], ["failure"] * 20 + ["… and 1 more"]
+        self.assertEqual(str(report).splitlines()[10:], ["failure"] * 20 + ["… and 1 more"]
                          + ["link"] * 20 + ["… and 4 more"] + ["warn"] * 20)
 
     def test_failed_full_read_is_retried(self):

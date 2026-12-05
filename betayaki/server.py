@@ -9,6 +9,9 @@ import subprocess
 import tempfile
 import threading
 import uuid
+from dataclasses import asdict
+from .importers.base import scan
+from .reconcile import delete_asset
 from contextlib import closing
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -346,6 +349,55 @@ class _Handler(BaseHTTPRequestHandler):
                          category=excluded.category,category_source=excluded.category_source""", item)
         self.respond(201 if creating else 200, item)
 
+    def mark_missing(self, conn, item):
+        with conn:
+            conn.execute("UPDATE asset SET missing_since=CURRENT_TIMESTAMP "
+                         "WHERE id=? AND root=? AND relpath=? AND missing_since IS NULL",
+                         (item["id"], item["root"], item["relpath"]))
+
+    def serve_media(self, config, item, path, info, group):
+        aid = item["id"]
+        mtime = info.st_mtime_ns
+        if group == "thumb":
+            path = _thumbnail(config, item, path)
+        variant = "original" if path is None else group
+        etag = f'"{variant}-{aid}-{mtime}"'
+        cache = {"ETag": etag, "Cache-Control": "private, max-age=86400"}
+        tags = [tag.strip().removeprefix("W/") for tag in self.headers.get("If-None-Match", "").split(",")]
+        if "*" in tags or etag in tags:
+            return self.headers_for(304, "application/octet-stream", 0, cache)
+        if path is None:
+            return self.headers_for(302, "text/plain", 0, {**cache, "Location": item["media_url"]})
+        return self.file(path, ranges=group == "media", headers=cache)
+
+    def import_job(self):
+        server = self.server
+
+        def run(job):
+            try:
+                with closing(db.connect(server.config.ledger_path)) as ledger:
+                    report = scan(ledger, server.config)
+                result = dict(state="done", report=asdict(report))
+            except Exception as exc:
+                result = dict(state="failed", message=str(exc)[:200])
+            with server.import_lock:
+                server.import_state = dict(id=job, **result)
+
+        if self.command == "POST":
+            self.check_origin()
+        with server.import_lock:
+            status = 200
+            if self.command == "POST":
+                if server.import_state["state"] == "running":
+                    status = 409
+                else:
+                    job = uuid.uuid4().hex
+                    server.import_state = dict(state="running", id=job)
+                    threading.Thread(target=run, args=(job,), daemon=True).start()
+                    status = 202
+            state = server.import_state
+        return self.respond(status, state)
+
     def dispatch(self):
         config = self.server.config
         base = config.server.base_path.rstrip("/")
@@ -369,6 +421,8 @@ class _Handler(BaseHTTPRequestHandler):
                 if not path.is_relative_to(_WEB):
                     raise _Error(404)
                 return self.file(path)
+            if route == "/api/import" and (read or self.command == "POST"):
+                return self.import_job()
             with closing(db.connect(config.ledger_path)) as conn:
                 assets = Assets(conn, base)
                 params = dict(parse_qsl(query, keep_blank_values=True))
@@ -419,14 +473,18 @@ class _Handler(BaseHTTPRequestHandler):
                 if not match:
                     raise _Error(404)
                 group, aid, verdict = match.groups()
+                deleting = group == "api/assets" and not verdict and self.command == "DELETE"
+                if deleting:
+                    self.check_origin()
+                    conn.execute("BEGIN IMMEDIATE")
                 item = assets.one(int(aid))
                 if not item:
                     raise _Error(404)
                 if verdict and group == "api/assets" and self.command in ("POST", "DELETE"):
                     return self.mutation(assets, item)
-                if not read or verdict:
+                if (not read and not deleting) or verdict:
                     raise _Error(404)
-                if group == "api/assets":
+                if group == "api/assets" and read:
                     return self.respond(200, assets.detail(item, params))
                 root = next((r for r in config.roots if r.name == item["root"]), None)
                 if not root:
@@ -435,20 +493,27 @@ class _Handler(BaseHTTPRequestHandler):
                     path = paths.to_file(root, item["relpath"]).resolve()
                 except ValueError:
                     raise _Error(404) from None
-                if not path.is_relative_to(Path(root.path).resolve()) or not path.is_file():
+                if not path.is_relative_to(Path(root.path).resolve()):
                     raise _Error(404)
-                mtime = path.stat().st_mtime_ns
-                if group == "thumb":
-                    path = _thumbnail(config, item, path)
-                variant = "original" if path is None else group
-                etag = f'"{variant}-{aid}-{mtime}"'
-                cache = {"ETag": etag, "Cache-Control": "private, max-age=86400"}
-                tags = [tag.strip().removeprefix("W/") for tag in self.headers.get("If-None-Match", "").split(",")]
-                if "*" in tags or etag in tags:
-                    return self.headers_for(304, "application/octet-stream", 0, cache)
-                if path is None:
-                    return self.headers_for(302, "text/plain", 0, {**cache, "Location": item["media_url"]})
-                return self.file(path, ranges=group == "media", headers=cache)
+                try:
+                    info = path.stat()
+                except (FileNotFoundError, NotADirectoryError):
+                    info = None
+                if deleting:
+                    if info is not None:
+                        raise _Error(409)
+                    delete_asset(conn, item)
+                    conn.commit()
+                    return self.respond(200, {})
+                if info is None:
+                    self.mark_missing(conn, item)
+                    raise _Error(404)
+                try:
+                    return self.serve_media(config, item, path, info, group)
+                except (_Error, FileNotFoundError):
+                    if not path.exists():
+                        self.mark_missing(conn, item)
+                    raise
         except _Error as exc:
             status = exc.status
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
@@ -475,6 +540,8 @@ def create_server(config, *, port=None):
     names = ("localhost", "127.0.0.1", "[::1]", config.server.host, *config.server.allowed_hosts)
     server.allowed_hosts = {f"[{name}]" if ":" in name and not name.startswith("[") else name
                             for name in (host.lower() for host in names)}
+    server.import_lock = threading.Lock()
+    server.import_state = dict(state="idle")
     server.config = config
     return server
 
