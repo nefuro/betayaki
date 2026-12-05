@@ -3,7 +3,7 @@ import {button, el, hash, link, number, reviewLink, toast} from './ui.js';
 import {facetKeys, segmentName, timeline} from './timeline.js';
 
 export function longVideo(item, meta, media, stage, signal) {
-  const info = el('section');
+  const info = el('section', null, 'review-segment');
   function show(span) {
     const s = span?.segment;
     const details = el('dl');
@@ -73,13 +73,5 @@ export function videoLinks(panel, item) {
         panel.append(row);
       }
     }
-  }
-  if (Object.keys(item.metrics).length) {
-    const table = el('table');
-    for (const [key, value] of Object.entries(item.metrics)) {
-      const tr = table.insertRow();
-      tr.append(el('th', key), el('td', number(value)));
-    }
-    panel.append(el('h3', t('metrics')), table);
   }
 }
