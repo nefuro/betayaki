@@ -1,3 +1,4 @@
+import {reviewDivider} from '../divider.js';
 import {markGroups} from '../mark-groups.js';
 import {longVideo, videoLinks} from '../long-video.js';
 import {segmentName} from '../timeline.js';
@@ -281,7 +282,7 @@ export async function render(container, params, signal) {
   raw.append(el('summary', t('raw')), el('pre', JSON.stringify(recipe.raw ?? null, null, 2)));
   panel.append(raw);
   if (item.kind === 'longform' && item.segments.length) panel.append(saveTemplate(item.id));
-  container.append(stage, panel);
+  container.append(stage, reviewDivider(container, signal), panel);
   shortcuts(signal, key => {
     if (long && key === ' ') long.toggle();
     else if (long && key === ',') long.step(-1);

@@ -90,10 +90,13 @@ input[type=range] { width: 6rem; padding: 0; accent-color: var(--accent); }
 .grid a:hover .caption, .grid a:focus .caption { display: block; }
 .placeholder { color: var(--muted); }
 .grid + p + button { margin: var(--gutter) auto; display: block; }
-.light-table { display: grid; grid-template-columns: minmax(0,1fr) var(--panel); height: calc(100dvh - var(--bar)); }
+.light-table { display: grid; grid-template-columns: minmax(0,1fr) 6px var(--review-panel, var(--panel)); height: calc(100dvh - var(--bar)); }
+.review-divider { display: grid; justify-items: center; cursor: col-resize; touch-action: none; user-select: none; }
+.review-divider::after { content: ''; width: 1px; background: var(--line); }
+.review-divider:is(:hover, :focus, .dragging)::after { background: var(--accent); }
 .stage { min-height: 0; display: grid; place-items: center; }
 .stage > * { min-height: 0; max-height: 100%; }
-.panel { min-width: 0; overflow: auto; background: var(--surface); padding: var(--gutter); border-left: 1px solid var(--line); overflow-wrap: anywhere; }
+.panel { min-width: 0; overflow: auto; background: var(--surface); padding: var(--gutter); overflow-wrap: anywhere; }
 .queue-nav { display: flex; align-items: center; justify-content: space-between; }
 .queue-nav output, dd, .path, pre, kbd { font-family: ui-monospace, monospace; }
 .path { margin: var(--md) 0; font-size: var(--label); color: var(--muted); }
@@ -121,6 +124,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .reason-editor th, .reason-editor td { text-align: start; padding: var(--xs); }
 .reason-editor input[maxlength] { width: 3em; }
 @media (max-width: 899px) {
+  .review-divider { display: none; }
   .light-table { height: auto; grid-template-columns: minmax(0,1fr); }
   .stage { height: min(62dvh, 80vw); }
   .panel { overflow: visible; border: 0; }
@@ -157,7 +161,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .mark-inputs { display: flex; flex-wrap: wrap; gap: var(--sm); margin-block: var(--sm); }
 .mark-inputs label { flex: 1 1 6.8rem; display: block; }
 .mark-inputs input { display: block; width: 100%; }
-.review-marks { max-height: 45dvh; overflow-y: auto; scrollbar-width: thin; padding: var(--xs); }
+.review-marks { max-height: 60dvh; overflow-y: auto; scrollbar-width: thin; padding: var(--xs); }
 .review-marks .mark-group { margin: 0; }
 .review-marks .chips { margin: 0; }
 .review-marks h3 { margin: var(--xs) 0; font-size: var(--label); }
