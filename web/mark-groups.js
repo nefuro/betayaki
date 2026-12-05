@@ -36,7 +36,8 @@ export function markGroups(root, moved) {
       if (group.name && controls) {
         const details = el('details');
         const summary = el('summary');
-        summary.title = name;
+        summary.title = t('categoryOptions', {name});
+        summary.setAttribute('aria-label', summary.title);
         summary.append(label);
         const actions = el('div', null, 'category-actions');
         controls(actions, group);
@@ -50,7 +51,7 @@ export function markGroups(root, moved) {
         const chip = chipFor(mark);
         if (!chip) { filtered = true; continue; }
         let suppress = false;
-        chip.draggable = true;
+        if (!chip.querySelector('[draggable=true]')) chip.draggable = true;
         chip.onkeydown = chip.onpointerdown = () => { suppress = false; };
         chip.addEventListener('click', e => {
           if (suppress) { e.stopImmediatePropagation(); e.preventDefault(); }

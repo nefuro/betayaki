@@ -3,13 +3,17 @@ import {api, mutate, refreshMeta} from '../api.js';
 import {t} from '../i18n.js';
 import {button, compareMarks, el, link, reviewLink, toast} from '../ui.js';
 
-function deleteControl(label, confirmation, remove) {
+function deleteControl(label, confirmation, remove, iconTitle) {
   const control = el('span', null, 'delete-control');
   let timer;
   function reset() {
     clearTimeout(timer);
     timer = undefined;
     action.textContent = label;
+    if (iconTitle) {
+      action.title = iconTitle;
+      action.setAttribute('aria-label', iconTitle);
+    }
     action.classList.remove('confirm-delete');
     if (document.activeElement === cancel) action.focus();
     cancel.hidden = true;
@@ -17,6 +21,8 @@ function deleteControl(label, confirmation, remove) {
   const action = button(label, async () => {
     if (timer === undefined) {
       action.textContent = confirmation;
+      action.removeAttribute('title');
+      action.removeAttribute('aria-label');
       action.classList.add('confirm-delete');
       cancel.hidden = false;
       timer = setTimeout(reset, 6000);
@@ -29,7 +35,7 @@ function deleteControl(label, confirmation, remove) {
     finally { action.disabled = false; }
   });
   const cancel = button(t('cancelDelete'), reset);
-  cancel.hidden = true;
+  reset();
   control.append(action, cancel);
   control.onkeydown = event => {
     if (event.repeat && ['Enter', ' '].includes(event.key)) event.preventDefault();
@@ -48,6 +54,14 @@ export async function render(container, params, signal) {
   const label = el('label', t('markPolarity'));
   label.append(picker);
   const table = el('table');
+  const filter = el('input');
+  filter.type = 'search';
+  const filterLabel = el('label', t('filterLabel'));
+  filterLabel.append(filter);
+  const filters = el('div', null, 'filters');
+  filters.append(label, filterLabel);
+  const scroll = el('div', null, 'marks-scroll');
+  scroll.append(table);
   const board = el('div', null, 'mark-board');
   async function reload() {
     const [meta, marks] = await Promise.all([refreshMeta(), api('reasons')]);
@@ -56,12 +70,12 @@ export async function render(container, params, signal) {
     if (!signal.aborted) draw();
   }
   const drawGroups = markGroups(board, () => reload().catch(() => toast(t('error'))));
-  function markDelete(mark) {
-    return deleteControl(t('deleteMark'), t('confirmMarkDelete', {count:mark.uses}), async () => {
+  function markDelete(mark, compact = false) {
+    return deleteControl(compact ? '×' : t('delete'), t('confirmMarkDelete', {count:mark.uses}), async () => {
       const {detached} = await mutate('reasons/' + mark.code, 'DELETE');
       await reload();
       toast(t('markDeleted', {count:detached}));
-    });
+    }, compact ? t('deleteMark') : undefined);
   }
   function categoryControls(heading, group) {
     if (group.source !== 'user') heading.append(' ', el('small', t('fromConfig')));
@@ -93,27 +107,37 @@ export async function render(container, params, signal) {
   }
   container.className = 'reason-editor';
   container.append(link(t('returnReview'), reviewLink(params, params.get('id'))), el('h1', t('editReasons')),
-    label, board, table);
+    el('p', t('dragMark')), board, el('h2', t('allMarks')), filters, scroll);
   function draw() {
     table.replaceChildren();
     board.replaceChildren();
-    for (const polarity of ['good','bad'].filter(p => !picker.value || picker.value === p)) {
+    for (const polarity of ['good','bad']) {
       const column = el('section', null, 'mark-group ' + polarity);
       const list = el('div');
       column.append(el('h3', t(polarity)), list);
       board.append(column);
       drawGroups(list, polarity, groups, rows.filter(r => r.polarity === polarity).sort(compareMarks),
         mark => {
-          const chip = el('span');
-          chip.append(button(mark.label, () => document.getElementById('category-' + mark.code)?.focus()), markDelete(mark));
+          const chip = el('span', null, 'edit-chip');
+          const name = button(mark.label, () => {
+            const category = document.getElementById('category-' + mark.code);
+            if (picker.value && picker.value !== polarity) picker.value = '';
+            if (!matchesLabel(mark.label)) filter.value = '';
+            filterRows();
+            category.focus();
+          });
+          name.draggable = true;
+          chip.append(name, markDelete(mark, true));
           return chip;
         }, categoryControls);
     }
     const head = table.createTHead().insertRow();
-    for (const key of ['markPolarity','reasonLabel','category','shortcut','active','save','deleteMark']) head.append(el('th',t(key)));
+    for (const key of ['markPolarity','reasonLabel','category','shortcut','active','save','delete']) head.append(el('th',t(key)));
     const body = table.createTBody();
-    for (const mark of rows.filter(r => !picker.value || r.polarity === picker.value).sort(compareMarks)) {
+    for (const mark of [...rows].sort(compareMarks)) {
       const row = body.insertRow();
+      row.dataset.polarity = mark.polarity;
+      row.dataset.label = mark.label;
       row.insertCell().textContent = t(mark.polarity);
       function field(key, title) {
         const input = el('input');
@@ -153,7 +177,17 @@ export async function render(container, params, signal) {
       }));
       row.insertCell().append(markDelete(mark));
     }
+    filterRows();
   }
-  picker.onchange = draw;
+  function matchesLabel(value) {
+    return value.toLocaleLowerCase().includes(filter.value.trim().toLocaleLowerCase());
+  }
+  function filterRows() {
+    for (const row of table.tBodies[0].rows) {
+      row.hidden = Boolean(picker.value && row.dataset.polarity !== picker.value) || !matchesLabel(row.dataset.label);
+    }
+  }
+  picker.onchange = filterRows;
+  filter.oninput = filterRows;
   draw();
 }
