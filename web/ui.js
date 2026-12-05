@@ -16,11 +16,35 @@ export function hash(page, params) {
   return '#' + page + (search ? '?' + search : '');
 }
 export function badge(verdict) {
-  return verdict == null ? el('span', t('pending'), 'badge') :
+  const node = verdict == null ? el('span', t('pending'), 'badge') :
     verdict.passed ? el('span', t('pass'), 'badge pass') : el('span', t('fail'), 'badge fail');
+  for (const r of verdict?.reasons || []) {
+    const label = r.label + (r.segment_idx == null ? '' : ' · ' + t('segmentNumber', {idx:number(r.segment_idx)}));
+    node.append(' ', el('small', label, 'mark ' + r.polarity));
+  }
+  return node;
 }
 
 
+
+export function compareMarks(a, b) {
+  const collator = markCollator ||= new Intl.Collator(document.documentElement.lang);
+  return Number(!a.category) - Number(!b.category) || collator.compare(a.category,b.category) ||
+    collator.compare(a.label,b.label);
+}
+let markCollator;
+
+export function markOptions(select, marks, selected) {
+  for (const polarity of ['good', 'bad']) {
+    const group = el('optgroup');
+    group.label = t(polarity);
+    for (const mark of marks.filter(r => r.polarity === polarity).sort(compareMarks)) {
+      group.append(new Option(mark.label, mark.code));
+    }
+    select.append(group);
+  }
+  select.value = selected || '';
+}
 
 export function button(text, action, key) {
   const node = el('button', text);

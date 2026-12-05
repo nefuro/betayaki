@@ -1,68 +1,57 @@
 import {api, mutate, refreshMeta} from '../api.js';
 import {t} from '../i18n.js';
-import {el, link, reviewLink, shortcuts, toast} from '../ui.js';
+import {button, compareMarks, el, link, reviewLink, toast} from '../ui.js';
 
 export async function render(container, params, signal) {
-  const level = params.get('level') || 'still';
-  params.delete('level');
-  container.className = 'reason-editor';
-  container.append(link(t('returnReview'), reviewLink(params, params.get('id'))), el('h1', t('editReasons')));
+  const rows = await api('reasons', {}, {signal});
   const picker = el('select');
-  for (const kind of ['still', 'clip', 'longform']) picker.add(new Option(t(kind), kind));
-  picker.value = level;
-  const label = el('label', t('kind'));
+  for (const value of ['', 'good','bad']) picker.add(new Option(t(value || 'all'), value));
+  const label = el('label', t('markPolarity'));
   label.append(picker);
-  const list = el('div');
-  container.append(label, list);
-  const field = (title, value) => {
-    const label = el('label', title);
-    const input = el('input');
-    input.required = true;
-    input.value = value;
-    label.append(input);
-    return [label, input];
-  };
-  let rows = await api('reasons');
+  const table = el('table');
+  const categories = el('datalist');
+  categories.id = 'mark-categories';
+  container.className = 'reason-editor';
+  container.append(link(t('returnReview'), reviewLink(params, params.get('id'))), el('h1', t('editReasons')),
+    label, categories, table);
   function draw() {
-    list.replaceChildren();
-    for (const reason of [...rows.filter(r => r.level === picker.value), null]) {
-      const form = el('form', null, 'reason-row');
-      const [nameLabel, name] = field(t('reasonLabel'), reason?.label || '');
-      const [keyLabel, key] = field(t('shortcut'), reason?.key || '');
+    table.replaceChildren();
+    categories.replaceChildren(...Array.from(new Set(rows.map(r => r.category).filter(Boolean)), c => new Option(c)));
+    const head = table.createTHead().insertRow();
+    for (const key of ['markPolarity','reasonLabel','category','shortcut','active','save']) head.append(el('th',t(key)));
+    const body = table.createTBody();
+    for (const mark of rows.filter(r => !picker.value || r.polarity === picker.value).sort(compareMarks)) {
+      const row = body.insertRow();
+      row.insertCell().textContent = t(mark.polarity);
+      function field(key, title) {
+        const input = el('input');
+        input.setAttribute('aria-label', t(title));
+        input.value = mark[key] || '';
+        row.insertCell().append(input);
+        return input;
+      }
+      const name = field('label','reasonLabel');
+      const category = field('category','category');
+      category.setAttribute('list', categories.id);
+      const key = field('key','shortcut');
       key.maxLength = 1;
-      key.pattern = '[a-tv-zA-TV-Z]';
-      const save = el('button', reason ? t('save') : t('add'));
-      const error = el('span', '', 'error');
-      error.setAttribute('role', 'alert');
-      async function submit(data) {
-        if (form.inert) return;
-        form.inert = true;
+      const active = field('active','active');
+      active.type = 'checkbox';
+      active.checked = Boolean(mark.active);
+      row.insertCell().append(button(t('save'), async () => {
+        row.inert = true;
         try {
-          const updated = await mutate(reason ? 'reasons/' + reason.code : 'reasons', reason ? 'PATCH' : 'POST', data);
-          if (reason) Object.assign(reason, updated);
-          else rows.push(updated);
+          const changes = {key:key.value || null, active:active.checked};
+          if (name.value !== mark.label) changes.label = name.value;
+          if (category.value !== mark.category) changes.category = category.value;
+          Object.assign(mark, await mutate('reasons/' + mark.code,'PATCH',changes));
           await refreshMeta();
           if (!signal.aborted) { draw(); toast(t('saved')); }
-        } catch (e) {
-          error.textContent = e.message === '409' ? t('reasonConflict') : t('reasonInvalid');
-        } finally { form.inert = false; }
-      }
-      form.onsubmit = e => {
-        e.preventDefault();
-        submit(reason ? {label: name.value, key: key.value} : {level: picker.value, label: name.value, key: key.value});
-      };
-      form.append(nameLabel, keyLabel, save);
-      if (reason) {
-        const toggle = el('button', reason.active ? t('deactivate') : t('reactivate'));
-        toggle.type = 'button';
-        toggle.onclick = () => submit({active: !reason.active});
-        form.append(toggle);
-      }
-      form.append(error);
-      list.append(form);
+        } catch (e) { toast(t(e.reason || 'error')); }
+        finally { row.inert = false; }
+      }));
     }
   }
   picker.onchange = draw;
   draw();
-  shortcuts(signal, () => false);
 }

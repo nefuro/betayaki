@@ -34,12 +34,19 @@ class ConfigTests(unittest.TestCase):
             self.assertEqual(settings.thumbs_path, self.folder / "thumbs")
             self.assertEqual(settings.importers_path, self.folder / "importers")
 
+    def test_mark_categories(self):
+        path = self.folder / "config.toml"
+        path.write_text('[mark_categories]\nmotion=["tilt", "pan"]\ncamera=["tilt"]', encoding="utf-8")
+        self.assertEqual(list(config.load(path).mark_categories.items()),
+                         [("motion", ("tilt", "pan")), ("camera", ("tilt",))])
+
     def test_invalid_config(self):
         path = self.folder / "config.toml"
         with self.assertRaisesRegex(FileNotFoundError, "config.example.toml"):
             config.load(path)
         for data, message in [
             ('locale = "other"', "locale"), ("min_samples = true", "min_samples"),
+            ("mark_categories = []", "mark_categories"), ("mark_categories.motion = [1]", "motion"),
             ("facets = [1]", "facets"), ("server.port = 'a'", "port"),
             ("roots = ['a']", "roots"), ("ledger_path = 1", "ledger_path"),
             ("[[roots]]\nname=' '\npath='/outputs'", "root names"),
@@ -64,7 +71,7 @@ class ConfigTests(unittest.TestCase):
         for _ in range(2):
             result = subprocess.run([sys.executable, "-m", "betayaki", "init", "--config", str(path)],
                                     check=True, capture_output=True, text=True)
-            self.assertEqual(result.stdout.strip(), "7")
+            self.assertEqual(result.stdout.strip(), "8")
         self.assertTrue((self.folder / "data" / "ledger.sqlite").is_file())
 
 

@@ -117,8 +117,9 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 #toast { position: fixed; bottom: var(--gutter); left: 50%; transform: translateX(-50%); z-index: 2; display: flex; align-items: center; gap: var(--md); padding: var(--sm) var(--md); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
 .empty-queue, .reason-editor { padding: var(--lg) 0; }
 .empty-queue button { margin-left: var(--gutter); }
-.reason-row { padding: var(--sm) 0; border-bottom: 1px solid var(--line); }
-.reason-row input[maxlength] { width: 3em; }
+.reason-editor { overflow-x: auto; }
+.reason-editor th, .reason-editor td { text-align: start; padding: var(--xs); }
+.reason-editor input[maxlength] { width: 3em; }
 @media (max-width: 899px) {
   .light-table { height: auto; grid-template-columns: minmax(0,1fr); }
   .stage { height: min(62dvh, 80vw); }
@@ -136,7 +137,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .time-block:focus-visible { z-index: 1; }
 .time-block.approximate { border-style: dashed; }
 .time-block.approximate::before { content: '≈ '; }
-.time-block.has-reason::after { content: ''; position: absolute; inset: auto auto 0 var(--xs); width: var(--mark); height: var(--sm); background: var(--fail); }
+.time-block.has-bad::after, .time-block.has-good::before { content: ''; position: absolute; inset: auto auto 0 var(--xs); width: var(--mark); height: var(--sm); background: var(--fail); }
 .compare { padding-block: var(--sm) var(--xl); }
 .compare-players { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sm); }
 .compare-players h2 { flex: 1; overflow-wrap: anywhere; }
@@ -150,3 +151,10 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .diff-table { table-layout: fixed; }
 .diff-table th:first-child { width: 26%; }
 .diff-table .different { background: var(--surface); }
+
+.time-block.has-good::before { left: var(--md); background: var(--pass); }
+.mark-group { width: 100%; }
+.mark-group h4 { margin: var(--sm) 0; }
+.good button[aria-pressed=true], .mark.good { background: var(--pass); color: var(--bg); }
+.bad button[aria-pressed=true], .mark.bad { background: var(--fail); color: var(--bg); }
+.mark { padding: 0 var(--xs); border-radius: var(--xs); }

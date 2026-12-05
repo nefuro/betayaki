@@ -1,7 +1,7 @@
 import {api} from '../api.js';
 import {t} from '../i18n.js';
 import {canUndo, judge, undo} from '../judgments.js';
-import {button, el, filters, hash, link, number, reviewLink, shortcuts} from '../ui.js';
+import {badge, markOptions, button, el, filters, hash, link, number, reviewLink, shortcuts} from '../ui.js';
 
 export async function render(container, params, signal) {
   params = filters(params);
@@ -50,6 +50,8 @@ export async function render(container, params, signal) {
   }
   showFolders(meta.folders);
   select('reviewed', t('review'), [['yes', t('reviewed')], ['no', t('pending')]]);
+  const marks = await api('reasons', {}, {signal});
+  markOptions(select('reason', t('reason'), []), marks, params.get('reason'));
   select('status', t('status'), ['full', 'partial', 'unknown'].map(s => [s, t(s)]));
   const search = el('input');
   search.type = 'search';
@@ -76,6 +78,7 @@ export async function render(container, params, signal) {
   for (const [key, value] of params) {
     const title = t(Object.hasOwn(labels, key) ? labels[key] : key);
     let display = value;
+    if (key === 'reason') display = marks.find(r => r.code === value)?.label || value;
     if (key === 'kind' || key === 'status') display = t(value);
     if (key === 'reviewed') display = value === 'yes' ? t('reviewed') : t('pending');
     if (key === 'passed') display = value === '1' ? t('pass') : t('fail');
@@ -124,6 +127,7 @@ export async function render(container, params, signal) {
       cell.append(glyph);
     }
     const caption = el('span', asset.relpath.split('/').pop(), 'caption');
+    if (asset.latest_verdict) caption.append(badge(asset.latest_verdict));
     if (asset.model) caption.append(el('small', asset.model));
     cell.append(caption);
     mark(cell, asset, asset.latest_verdict?.passed);
@@ -162,8 +166,10 @@ export async function render(container, params, signal) {
       const passed = key === '1';
       judge(asset.id, params, {passed}, async () => {
         if (signal.aborted) return;
+        cell.querySelector('.caption .badge')?.remove();
+        cell.querySelector('.caption').append(badge({passed}));
         mark(cell, asset, passed);
-        if (params.get('reviewed') === 'no' || (params.has('passed') && params.get('passed') !== String(+passed))) {
+        if (params.has('reason') || params.get('reviewed') === 'no' || (params.has('passed') && params.get('passed') !== String(+passed))) {
           const next = cell.nextElementSibling || cell.previousElementSibling;
           cell.remove();
           next?.focus();

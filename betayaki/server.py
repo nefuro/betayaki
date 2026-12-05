@@ -181,53 +181,92 @@ class _Handler(BaseHTTPRequestHandler):
             raise _Error(400)
         with assets.conn:
             assets.conn.execute("BEGIN IMMEDIATE")
-            valid = dict(assets.conn.execute("SELECT code,level FROM reason WHERE active=1"))
+            valid = {row[0] for row in assets.conn.execute("SELECT code FROM reason WHERE active=1")}
+            previous = assets.conn.execute(
+                "SELECT id FROM verdict WHERE asset_id=? ORDER BY created_at DESC,id DESC LIMIT 1", (aid,)).fetchone()
+            retained = set(map(tuple, assets.conn.execute(
+                "SELECT reason_code,segment_idx FROM verdict_reason WHERE verdict_id=?", previous))) if previous else set()
             pairs = []
             for reason in reasons:
-                if not isinstance(reason, dict) or valid.get(reason.get("code")) != item["kind"]:
+                if not isinstance(reason, dict) or not isinstance(reason.get("code"), str):
                     raise _Error(400)
                 idx = reason.get("segment_idx")
                 if idx is not None and (type(idx) is not int or not assets.rows(
                         "SELECT 1 FROM segment WHERE asset_id=? AND idx=?", aid, idx)):
                     raise _Error(400)
-                pairs.append((reason["code"], idx))
+                pair = (reason["code"], idx)
+                if pair[0] not in valid and pair not in retained:
+                    raise _Error(400)
+                if pair not in pairs:
+                    pairs.append(pair)
             verdict = db.add_verdict(assets.conn, aid, data["passed"], note, pairs)
         self.respond(201, {"id": verdict})
 
     def reason(self, conn, code):
         self.check_origin()
         changes = self.json_body()
+        rules = self.server.config.mark_categories
         creating = code is None
-        allowed = {"label", "key", "level"} if creating else {"label", "key", "active"}
+        allowed = {"label", "key", "polarity"} if creating else {"label", "key", "active", "category"}
+
+        def error(reason, status=400):
+            return self.respond(status, {"error": reason})
+
         if not changes or changes.keys() - allowed:
-            raise _Error(400)
+            return error("invalid_fields")
         with conn:
             conn.execute("BEGIN IMMEDIATE")
             if creating:
                 code = uuid.uuid4().hex
-                item = {"active": True, **changes}
+                item = dict(code=code, key=None, active=True)
             else:
-                old = conn.execute("SELECT * FROM reason WHERE code=?", (code,)).fetchone()
-                if old is None:
+                row = conn.execute("SELECT * FROM reason WHERE code=?", (code,)).fetchone()
+                if row is None:
                     raise _Error(404)
-                item = {**dict(old), **changes}
-            level, label, key = item.get("level"), item.get("label"), item.get("key")
-            if level not in ("still", "clip", "longform") or not isinstance(label, str) or not label.strip():
-                raise _Error(400)
-            if not isinstance(key, str) or not re.fullmatch("[a-zA-Z]", key) or key.lower() == "u":
-                raise _Error(400)
-            if "active" in changes and type(changes["active"]) is not bool:
-                raise _Error(400)
-            label, key = label.strip(), key.lower()
-            conflict = conn.execute("SELECT 1 FROM reason WHERE level=? AND code<>? "
-                                    "AND (casefold(label)=? OR key=?)",
-                                    (level, code, label.casefold(), key)).fetchone()
-            if conflict:
-                raise _Error(409)
-            conn.execute("INSERT INTO reason(code,level,label,key,active) VALUES(?,?,?,?,?) "
-                         "ON CONFLICT(code) DO UPDATE SET label=excluded.label,key=excluded.key,active=excluded.active",
-                         (code, level, label, key, item["active"]))
-        self.respond(201 if creating else 200, dict(code=code, level=level, label=label, key=key, active=item["active"]))
+                item = dict(row)
+            item.update(changes)
+            if item.get("polarity") not in ("good", "bad"):
+                return error("invalid_polarity")
+            if "active" in changes and type(item["active"]) is not bool:
+                return error("invalid_active")
+            label = item.get("label")
+            if not isinstance(label, str) or not label.strip():
+                return error("invalid_label")
+            if creating or "label" in changes:
+                try:
+                    label, category, source = db.assign_category(label, rules)
+                except ValueError:
+                    return error("invalid_label")
+                item["label"] = label
+                if creating or source == "manual" or item["category_source"] == "rule":
+                    item.update(category=category, category_source=source)
+            if "category" in changes:
+                category = changes["category"]
+                if not isinstance(category, str):
+                    return error("invalid_category")
+                category = category.strip()
+                item["category_source"] = "manual" if category else "rule"
+                item["category"] = category or db.assign_category(label, rules, parse_prefix=False)[1]
+            key = item["key"]
+            if key is not None:
+                if not isinstance(key, str) or not re.fullmatch("[a-zA-Z]", key) or key.lower() in "gbu":
+                    return error("invalid_key")
+                item["key"] = key.lower()
+            match = conn.execute("SELECT * FROM reason WHERE polarity=? AND casefold(label)=casefold(?) AND code<>?",
+                                 (item["polarity"], label, code)).fetchone()
+            if match:
+                if not creating:
+                    return error("duplicate_label", 409)
+                item = dict(match)
+                item["active"] = True
+                creating = False
+            if conn.execute("SELECT 1 FROM reason WHERE key=:key AND code<>:code", item).fetchone():
+                return error("duplicate_key", 409)
+            conn.execute("""INSERT INTO reason(code,polarity,label,key,active,category,category_source)
+                         VALUES(:code,:polarity,:label,:key,:active,:category,:category_source)
+                         ON CONFLICT(code) DO UPDATE SET label=excluded.label,key=excluded.key,active=excluded.active,
+                         category=excluded.category,category_source=excluded.category_source""", item)
+        self.respond(201 if creating else 200, item)
 
     def dispatch(self):
         config = self.server.config
@@ -253,7 +292,6 @@ class _Handler(BaseHTTPRequestHandler):
                     raise _Error(404)
                 return self.file(path)
             with closing(db.connect(config.ledger_path)) as conn:
-                conn.create_function("casefold", 1, lambda s: (s or "").casefold())
                 assets = Assets(conn, base)
                 params = dict(parse_qsl(query, keep_blank_values=True))
                 if read and api:
@@ -286,7 +324,7 @@ class _Handler(BaseHTTPRequestHandler):
                 if reason:
                     code = reason.group(1)
                     if read and not code:
-                        return self.respond(200, assets.rows("SELECT * FROM reason ORDER BY level,rowid"))
+                        return self.respond(200, assets.rows("SELECT * FROM reason ORDER BY polarity,rowid"))
                     if (self.command == "POST" and not code) or (self.command == "PATCH" and code):
                         return self.reason(conn, code)
                     raise _Error(404)
@@ -348,7 +386,7 @@ def create_server(config, *, port=None):
     """Initialize the ledger and bind the server; use port=0 for an ephemeral port."""
     config.ledger_path.parent.mkdir(parents=True, exist_ok=True)
     with closing(db.connect(config.ledger_path)) as conn:
-        db.init(conn, config.locale, config.roots)
+        db.init(conn, config.locale, config.roots, config.mark_categories)
     address = (config.server.host, config.server.port if port is None else port)
     server = ThreadingHTTPServer(address, _Handler)
     names = ("localhost", "127.0.0.1", "[::1]", config.server.host, *config.server.allowed_hosts)

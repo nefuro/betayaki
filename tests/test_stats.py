@@ -32,6 +32,19 @@ class StatisticsTests(unittest.TestCase):
             if kind=="clip":
                 db.replace_segments(self.conn, aid,[{"idx":0,"facets":{"motion":"slow"}}])
 
+    def test_mark_outcome(self):
+        self.conn.execute("INSERT INTO reason(code,polarity,label,active) VALUES('clean','good','Clean',1)")
+        db.add_verdict(self.conn, self.ids[0], False, reasons=["clean"])
+        db.add_verdict(self.conn, self.ids[1], True, reasons=["clean", "still_low_quality"])
+        row, = stats.ingredients(self.conn, "tag", subject="group", outcome="clean", all=True, min_samples=2)
+        self.assertEqual((row["with_passed"], row["with_reviewed"], row["without_passed"], row["without_reviewed"]),
+                         (1, 2, 1, 1))
+        self.assertEqual((row["difference"], row["undecided"]), (-0.5, True))
+        self.assertAlmostEqual(row["interval"][0], 0.0945312057)
+        groups = stats.overview(self.conn, subject="group")
+        self.assertEqual([(r["code"], r["frequency"]) for r in groups["good"]], [("clean", 2)])
+        self.assertEqual([(r["code"], r["frequency"]) for r in groups["bad"]], [("still_low_quality", 1)])
+
     def test_conditions(self):
         one, two = stats.conditions(self.conn, subject="group", min_samples=2)
         self.assertEqual((one["assets"],one["reviewed"],one["passed"],one["rate"]), (3,2,1,0.5))
@@ -79,7 +92,7 @@ class StatisticsTests(unittest.TestCase):
         self.assertEqual([(r["assets"],r["reviewed"],r["passed"]) for r in data["kinds"]], [(3,2,1),(1,1,1),(0,0,0)])
         self.assertEqual(len(data["days"]),30)
         self.assertEqual(sum(r["reviewed"] for r in data["days"]),3)
-        self.assertEqual([(r["code"],r["failures"]) for r in data["reasons"]], [("still_low_quality",1)])
+        self.assertEqual([(r["code"],r["frequency"]) for r in data["bad"]], [("still_low_quality",1)])
 
     def test_comparison_orientation(self):
         ids = []

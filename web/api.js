@@ -4,7 +4,11 @@ export async function api(path, params = {}, options = {}) {
   const url = new URL(path, root);
   url.search = new URLSearchParams(params);
   const response = await fetch(url, options);
-  if (!response.ok) throw new Error(String(response.status));
+  if (!response.ok) {
+    const error = new Error(String(response.status));
+    error.reason = (await response.json().catch(() => ({}))).error;
+    throw error;
+  }
   return response.json();
 }
 

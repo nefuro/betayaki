@@ -59,14 +59,19 @@ def conditions(conn, *, subject=None, kind=None, folder=None, min_samples=1):
     return rows
 
 
-def ingredients(conn, dimension, *, subject=None, kind=None, folder=None, min_samples=1, all=False):
+def ingredients(conn, dimension, *, subject=None, kind=None, folder=None, min_samples=1, all=False, outcome=None):
     """Compare the latest verdicts with and without each ingredient value."""
     where, args = _scope(subject, kind, folder)
     if dimension.startswith("facet:"):
         where += " AND a.kind='clip'"
     if dimension == "folder":
         where += " AND a.folder!=''"
-    cohort = f"SELECT a.id,a.folder,a.recipe_id,v.passed FROM asset a {_LATEST} WHERE {where}"
+    measure = "v.passed"
+    if outcome:
+        measure = ("CASE WHEN v.id IS NOT NULL THEN EXISTS "
+                   "(SELECT 1 FROM verdict_reason WHERE verdict_id=v.id AND reason_code=?) END")
+        args.insert(0, outcome)
+    cohort = f"SELECT a.id,a.folder,a.recipe_id,{measure} AS passed FROM asset a {_LATEST} WHERE {where}"
     total, passes = conn.execute(f"SELECT count(passed),coalesce(sum(passed),0) FROM ({cohort})", args).fetchone()
     if dimension in ("tag", "negative_tag"):
         source = "c CROSS JOIN tag t ON t.asset_id=c.id AND t.negative=?"
@@ -82,7 +87,7 @@ def ingredients(conn, dimension, *, subject=None, kind=None, folder=None, min_sa
                      FROM c JOIN recipe r ON r.id=c.recipe_id JOIN json_each(r.loras) j) c"""
         value = "c.name"
     elif dimension.startswith("facet:") and dimension[6:]:
-        source = "c JOIN segment_facet f ON f.asset_id=c.id AND f.key=?"
+        source = "c JOIN (SELECT DISTINCT asset_id,value FROM segment_facet WHERE key=?) f ON f.asset_id=c.id"
         value = "f.value"
         args.append(dimension[6:])
     else:
@@ -158,9 +163,9 @@ def overview(conn, *, subject=None, kind=None, folder=None, offset_minutes=0):
         WHERE {where} AND day BETWEEN ? AND ? GROUP BY day""",
                               [f"{offset} minutes", *args, start.isoformat(), today.isoformat()]))
     days = [(start + timedelta(days=n)).isoformat() for n in range(30)]
-    reasons = _rows(conn, f"""SELECT r.level,r.code,r.label,count(DISTINCT v.id) AS failures
+    reasons = _rows(conn, f"""SELECT r.polarity,r.code,r.label,count(DISTINCT v.id) AS frequency
         {source} JOIN verdict_reason vr ON vr.verdict_id=v.id JOIN reason r ON r.code=vr.reason_code
-        WHERE {where} AND v.passed=0 GROUP BY r.code ORDER BY r.level,failures DESC,r.code""", args)
+        WHERE {where} GROUP BY r.code ORDER BY r.polarity,frequency DESC,r.code""", args)
     folders = _rows(conn, f"""SELECT a.kind,a.folder,count(*) AS assets,count(v.id) AS reviewed,
         coalesce(sum(v.passed),0) AS passed,
         sum(count(v.id)) OVER by_kind - count(v.id) AS without_reviewed,
@@ -170,4 +175,4 @@ def overview(conn, *, subject=None, kind=None, folder=None, offset_minutes=0):
     for row in folders:
         row["without_rate"] = _rate(row["without_passed"], row["without_reviewed"])
     folders.sort(key=lambda r: (r["kind"], folder_sort_key(r["folder"])))
-    return {"folders": folders, "kinds": rows, "days": [{"day": d, "reviewed": daily.get(d, 0)} for d in days], "reasons": reasons}
+    return {"folders": folders, "kinds": rows, "days": [{"day": d, "reviewed": daily.get(d, 0)} for d in days], **{p: [r for r in reasons if r["polarity"] == p] for p in ("good", "bad")}}

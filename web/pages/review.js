@@ -1,10 +1,10 @@
 import {longVideo, videoLinks} from '../long-video.js';
 import {segmentName} from '../timeline.js';
 import {saveTemplate} from '../templates.js';
-import {api, metadata} from '../api.js';
+import {api, metadata, mutate, refreshMeta} from '../api.js';
 import {t} from '../i18n.js';
 import {canUndo, judge, undo} from '../judgments.js';
-import {badge, button, el, filters, hash, link, number, reviewLink, shortcuts, toast, localTime} from '../ui.js';
+import {badge, compareMarks, button, el, filters, hash, link, number, reviewLink, shortcuts, toast, localTime} from '../ui.js';
 
 function settings(recipe, item) {
   const list = el('dl');
@@ -143,21 +143,13 @@ export async function render(container, params, signal) {
   note.type = 'text';
   note.placeholder = t('note');
   note.setAttribute('aria-label', t('note'));
-  let passed;
-  const selected = new Map();
-  const reasonButtons = new Map();
-  function choose(value) {
-    passed = value;
-    reasons.hidden = value;
-    pass.setAttribute('aria-pressed', String(value));
-    fail.setAttribute('aria-pressed', String(!value));
-    confirm.disabled = false;
-    if (value) { selected.clear(); save(); }
-  }
-  function save() {
-    if (passed == null) return;
-    const reasons = Array.from(selected, ([code, segment_idx]) => ({code, segment_idx}));
-    const data = {passed, note: note.value, reasons};
+  const previous = item.verdicts[0];
+  note.value = previous?.note || '';
+  const chosen = (previous?.reasons || []).map(r => ({code:r.code, segment_idx:r.segment_idx}));
+  const inputs = {};
+  const toggles = new Map();
+  function save(passed) {
+    const data = {passed, note: note.value, reasons: chosen};
     judge(item.id, params, data, () => {
       if (signal.aborted) return;
       if (item.next) go(item.next);
@@ -165,32 +157,74 @@ export async function render(container, params, signal) {
       else location.hash = back;
     });
   }
-  const pass = button(t('pass'), () => choose(true), '1');
-  const fail = button(t('fail'), () => choose(false), '2');
+  const pass = button(t('pass'), () => save(true), '1');
+  const fail = button(t('fail'), () => save(false), '2');
   controls.append(pass, fail);
-  for (const reason of meta.reasons[item.kind]) {
-    const chip = button(reason.label, () => {
-      if (selected.has(reason.code)) selected.delete(reason.code);
-      else selected.set(reason.code, long?.index() ?? null);
-      attachment.textContent = selected.has(reason.code) && long ?
-        ' · ' + (selected.get(reason.code) == null ? t('segmentUnknown') : segmentName(selected.get(reason.code))) : '';
-      chip.setAttribute('aria-pressed', String(selected.has(reason.code)));
-    }, reason.key.toUpperCase());
-    const attachment = el('span');
-    chip.append(attachment);
-    chip.setAttribute('aria-pressed', 'false');
-    reasonButtons.set(reason.key, chip);
-    reasons.append(chip);
+  for (const polarity of ['good', 'bad']) {
+    const group = el('section', null, 'mark-group ' + polarity);
+    const heading = el('label', t(polarity));
+    const input = el('input');
+    inputs[polarity] = input;
+    heading.append(' ', el('kbd', polarity[0].toUpperCase()), ' ', input);
+    const list = el('div');
+    group.append(heading, list);
+    reasons.append(group);
+    const marks = [...meta.reasons[polarity]];
+    for (const old of previous?.reasons || []) {
+      if (old.polarity === polarity && !marks.some(r => r.code === old.code)) marks.push(old);
+    }
+    let matches = [];
+    function select(mark, toggle) {
+      const index = chosen.findIndex(r => r.code === mark.code);
+      if (index < 0) chosen.push({code:mark.code, segment_idx:long?.index() ?? null});
+      else if (toggle) {
+        for (let i = chosen.length - 1; i >= 0; i--) if (chosen[i].code === mark.code) chosen.splice(i, 1);
+      }
+      draw();
+    }
+    function draw() {
+      const query = input.value.trim().toLocaleLowerCase();
+      matches = marks.filter(r => r.label.toLocaleLowerCase().includes(query)).sort(compareMarks);
+      list.replaceChildren();
+      let category, chips;
+      for (const mark of matches) {
+        if (category !== mark.category) {
+          category = mark.category;
+          chips = el('div', null, 'chips');
+          list.append(el('h4', category || t('uncategorised')), chips);
+        }
+        const chip = button(mark.label, () => select(mark,true), mark.key?.toUpperCase());
+        const attached = chosen.filter(r => r.code === mark.code);
+        chip.setAttribute('aria-pressed', String(attached.length > 0));
+        for (const r of attached) if (r.segment_idx != null) chip.append(' · ' + segmentName(r.segment_idx));
+        chips.append(chip);
+      }
+    }
+    for (const mark of marks) if (mark.key) toggles.set(mark.key, () => select(mark,true));
+    input.oninput = draw;
+    input.onkeydown = async e => {
+      if (e.key !== 'Enter' || e.isComposing || !input.value.trim() || input.readOnly) return;
+      e.preventDefault();
+      input.readOnly = true;
+      try {
+        let mark = matches[0];
+        if (!mark) {
+          mark = await mutate('reasons','POST',{label:input.value, polarity});
+          if (!marks.some(r => r.code === mark.code)) marks.push(mark);
+          refreshMeta();
+        }
+        input.value = '';
+        select(mark,false);
+      } catch (e) { toast(t(e.reason === 'invalid_label' ? e.reason : 'error')); }
+      finally { input.readOnly = false; }
+    };
+    draw();
   }
-  reasons.hidden = true;
-  const confirm = button(t('confirm'), save, 'Enter');
-  confirm.disabled = true;
   const reverse = button(t('undo'), () => undo({id: item.id, params}), 'U');
   reverse.disabled = !canUndo() && !item.latest_verdict;
   const actions = el('div', null, 'row');
   const editParams = new URLSearchParams(params);
-  editParams.set('level', item.kind);
-  actions.append(confirm, reverse, link(t('editReasons'), hash('reasons', editParams)));
+  actions.append(reverse, link(t('editReasons'), hash('reasons', editParams)));
   panel.append(controls, reasons, note, actions, el('h2', t('settings')), settings(recipe, item));
   for (const key of ['prompt', 'negative']) {
     const title = long && key === 'prompt' ? t('sharedPrompt') : t(key);
@@ -206,8 +240,7 @@ export async function render(container, params, signal) {
   if (!item.verdicts.length) panel.append(el('p', t('pending')));
   for (const v of item.verdicts) {
     const row = el('p');
-    const labels = v.reasons.map(r => r.segment_idx == null ? r.label : r.label + ' · ' + segmentName(r.segment_idx));
-    row.append(badge(v), ' ', [localTime(v.created_at), ...labels, v.note].filter(Boolean).join(' · '));
+    row.append(badge(v), ' ', [localTime(v.created_at), v.note].filter(Boolean).join(' · '));
     panel.append(row);
   }
   const raw = el('details');
@@ -219,13 +252,13 @@ export async function render(container, params, signal) {
     if (long && key === ' ') long.toggle();
     else if (long && key === ',') long.step(-1);
     else if (long && key === '.') long.step(1);
-    else if (key === '1') choose(true);
-    else if (key === '2') choose(false);
-    else if (key === 'Enter' && passed != null) save();
+    else if (key === '1') save(true);
+    else if (key === '2') save(false);
+    else if (key === 'g' || key === 'b') inputs[key === 'g' ? 'good' : 'bad'].focus();
     else if (key === 'ArrowLeft') go(item.previous);
     else if (key === 'ArrowRight') go(item.next);
     else if (key === 'u' && !reverse.disabled) reverse.click();
-    else if (passed === false && reasonButtons.has(key)) reasonButtons.get(key).click();
+    else if (toggles.has(key)) toggles.get(key)();
     else return false;
     return true;
   });

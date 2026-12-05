@@ -31,6 +31,14 @@ class Assets:
             row["latest_verdict"] = dict(verdict, id=verdict_id) if verdict_id else None
             row["media_url"] = f"{self.base}/media/{row['id']}"
             row["thumbnail_url"] = f"{self.base}/thumb/{row['id']}"
+        verdicts = {r["latest_verdict"]["id"]: r["latest_verdict"] for r in rows if r["latest_verdict"]}
+        if verdicts:
+            for verdict in verdicts.values():
+                verdict["reasons"] = []
+            for mark in self.rows("""SELECT verdict_id,code,label,polarity,category,segment_idx FROM verdict_reason
+                                  JOIN reason ON code=reason_code WHERE verdict_id IN (SELECT value FROM json_each(?))
+                                  ORDER BY verdict_reason.rowid""", json.dumps(list(verdicts))):
+                verdicts[mark.pop("verdict_id")]["reasons"].append(mark)
         return rows
 
     def one(self, asset_id):
@@ -74,7 +82,7 @@ class Assets:
             terms.append("EXISTS (SELECT 1 FROM segment_facet WHERE asset_id=a.id AND key=? AND value=?)")
             values.extend([query["facet"], query["value"]])
         if "reason" in query:
-            terms.append("v.passed=0 AND EXISTS (SELECT 1 FROM verdict_reason WHERE verdict_id=v.id AND reason_code=?)")
+            terms.append("EXISTS (SELECT 1 FROM verdict_reason WHERE verdict_id=v.id AND reason_code=?)")
             values.append(query["reason"])
         if "changed" in query or "pair" in query:
             comparison = ["a.id IN (c.a_id,c.b_id)", "x.kind=?", "y.kind=x.kind",
@@ -143,7 +151,7 @@ class Assets:
                                      "FROM verdict WHERE asset_id=? "
                                      "ORDER BY created_at DESC,id DESC", aid)
         for v in item["verdicts"]:
-            v["reasons"] = self.rows("SELECT code,label,segment_idx FROM verdict_reason "
+            v["reasons"] = self.rows("SELECT code,label,polarity,category,segment_idx FROM verdict_reason "
                                      "JOIN reason ON code=reason_code WHERE verdict_id=?", v["id"])
         where, params = self.filters(query)
         queue = self.conn.execute(f"SELECT count(*), count(*) FILTER (WHERE a.id>=?), "
@@ -165,9 +173,9 @@ class Assets:
         reviewed = dict.fromkeys(kinds, 0)
         reviewed.update(self.conn.execute("SELECT kind,count(*) FROM asset a WHERE EXISTS "
                                           "(SELECT 1 FROM verdict WHERE asset_id=a.id) GROUP BY kind"))
-        reasons = {kind: [] for kind in kinds}
+        reasons = {"good": [], "bad": []}
         for row in self.rows("SELECT * FROM reason WHERE active=1 ORDER BY rowid"):
-            reasons[row["level"]].append(row)
+            reasons[row["polarity"]].append(row)
         where, args = self.filters({k: v for k, v in query.items() if k != "folder"})
         folders = self.rows(f"SELECT a.folder, count(*) AS count {_SOURCE} "
                             f"WHERE {where} AND a.folder!='' GROUP BY a.folder", *args)

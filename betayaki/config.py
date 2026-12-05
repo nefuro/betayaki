@@ -2,7 +2,7 @@
 import os
 import sys
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 
@@ -34,6 +34,7 @@ class Config:
     ledger_path: Path
     thumbs_path: Path
     importers_path: Path
+    mark_categories: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 def default_path() -> Path:
@@ -98,6 +99,7 @@ def load(path: str | Path | None = None) -> Config:
     samples = _get(data, "min_samples", 8)
     if samples < 1:
         raise ValueError("min_samples must be positive")
+    categories = _get(data, "mark_categories", {})
     return Config(
         locale, samples, _strings(data, "facets", ["motion", "camera", "pose", "expression", "audio"]),
         Server(_get(server, "host", "127.0.0.1"), port, _get(server, "base_path", ""),
@@ -105,4 +107,5 @@ def load(path: str | Path | None = None) -> Config:
         tuple(roots), path.parent / _get(data, "ledger_path", "betayaki.sqlite"),
         path.parent / _get(data, "thumbs_path", "thumbs"),
         path.parent / _get(data, "importers_path", "importers"),
+        {name: _strings(categories, name, []) for name in categories},
     )
