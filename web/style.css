@@ -123,7 +123,10 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 #toast { position: fixed; bottom: var(--gutter); left: 50%; transform: translateX(-50%); z-index: 2; display: flex; align-items: center; gap: var(--md); padding: var(--sm) var(--md); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
 .empty-queue, .reason-editor { padding: var(--lg) 0; }
 .empty-queue button { margin-left: var(--gutter); }
-.reason-editor { overflow-x: auto; }
+.marks-scroll { max-height: 70vh; overflow: auto; }
+.reason-editor th { position: sticky; top: 0; z-index: 1; background: var(--surface); }
+.reason-editor :is(th, td):nth-last-child(-n+2) { text-align: end; }
+.reason-editor .filters label { display: inline-flex; align-items: center; gap: var(--xs); }
 .reason-editor th, .reason-editor td { text-align: start; padding: var(--xs); }
 .reason-editor input[maxlength] { width: 3em; }
 @media (max-width: 899px) {
@@ -179,8 +182,9 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .mark-heading { min-width: 0; color: var(--muted); font-size: var(--label); }
 .category-name { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .mark-heading summary { display: flex; align-items: center; gap: 2px; }
-.mark-heading summary::before { content: '▸'; }
-.mark-heading details[open] > summary::before { content: '▾'; }
+.mark-heading summary::after { content: '⋯'; border-radius: var(--small-radius); background: var(--surface-2);
+  color: var(--text); padding-inline: var(--xs); }
+.category-actions button { max-width: 100%; overflow-wrap: anywhere; }
 .category-actions { display: grid; gap: 2px; }
 .category-actions input { width: 100%; }
 .empty-categories { display: flex; flex-wrap: wrap; gap: var(--xs); margin-block: var(--xs); }
@@ -194,3 +198,14 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .delete-control button { font-size: 0.85em; }
 .delete-control .confirm-delete { color: var(--fail); border-color: var(--fail); }
+
+.edit-chip { display: inline-flex; align-items: center; flex-wrap: wrap; max-width: 100%;
+  border: 1px solid var(--line); border-radius: var(--small-radius); background: var(--surface-2); }
+.edit-chip button { border: 0; overflow-wrap: anywhere; }
+.edit-chip .delete-control { min-width: 0; max-width: 100%; }
+.edit-chip .delete-control button[title] { color: var(--muted); padding-inline: var(--xs); }
+.edit-chip:is(:hover, :focus-within) .delete-control button[title] { color: var(--text); }
+@media (max-width: 650px) {
+  .mark-board { grid-template-columns: minmax(0, 1fr); }
+}
+.edit-chip > [draggable] { user-select: none; -webkit-user-drag: element; }
