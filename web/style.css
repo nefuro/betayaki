@@ -154,13 +154,32 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .time-block.has-good::before { left: var(--md); background: var(--pass); }
 .mark-group { width: 100%; }
-.mark-group h4 { margin: var(--sm) 0; }
+.mark-inputs { display: flex; flex-wrap: wrap; gap: var(--sm); margin-block: var(--sm); }
+.mark-inputs label { flex: 1 1 6.8rem; display: block; }
+.mark-inputs input { display: block; width: 100%; }
+.review-marks { max-height: 45dvh; overflow-y: auto; scrollbar-width: thin; padding: var(--xs); }
+.review-marks .mark-group { margin: 0; }
+.review-marks .chips { margin: 0; }
+.review-marks h3 { margin: var(--xs) 0; font-size: var(--label); }
 .good button[aria-pressed=true], .mark.good { background: var(--pass); color: var(--bg); }
 .bad button[aria-pressed=true], .mark.bad { background: var(--fail); color: var(--bg); }
 .mark { padding: 0 var(--xs); border-radius: var(--xs); }
 
 .mark-board { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--md); }
-.mark-zone { padding: var(--xs); margin-block: var(--xs); }
-.mark-zone .chips:empty { min-height: 1.5em; border: 1px dashed var(--muted); }
+.mark-zone { display: grid; grid-template-columns: minmax(0, min(27%, 8rem)) minmax(0, 1fr);
+  align-items: center; gap: var(--sm); padding: 2px; }
+.mark-heading { min-width: 0; color: var(--muted); font-size: var(--label); }
+.category-name { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.mark-heading summary { display: flex; align-items: center; gap: 2px; }
+.mark-heading summary::before { content: '▸'; }
+.mark-heading details[open] > summary::before { content: '▾'; }
+.category-actions { display: grid; gap: 2px; }
+.category-actions input { width: 100%; }
+.empty-categories { display: flex; flex-wrap: wrap; gap: var(--xs); margin-block: var(--xs); }
+.empty-categories:empty, .mark-pill .chips { display: none; }
+.mark-pill { display: block; max-width: 100%; border: 1px dashed var(--muted); border-radius: 1em;
+  padding: 1px var(--sm); }
+.new-category { animation: category-flash 1.25s ease-out; }
+@keyframes category-flash { from { background-color: color-mix(in srgb, var(--accent) 50%, var(--surface)); } to { background-color: transparent; } }
 [data-drag="good"] [data-polarity="good"], [data-drag="bad"] [data-polarity="bad"] { outline: 1px solid var(--accent); }
 .mark-zone.drop-hover { background: color-mix(in srgb, var(--accent) 22%, transparent); }

@@ -14,16 +14,41 @@ export function markGroups(root, moved) {
     list.replaceChildren();
     const groups = [...categories].sort((a,b) => a.name.localeCompare(b.name, document.documentElement.lang));
     groups.push({name:''});
+    const pills = el('div', null, 'empty-categories');
+    const zones = [];
+    function layout() {
+      for (const {zone, chips, filtered} of zones) {
+        const empty = !chips.childElementCount;
+        if (empty && filtered) { zone.remove(); continue; }
+        zone.classList.toggle('mark-pill', empty);
+        (empty ? pills : list).append(zone);
+      }
+      list.append(pills);
+    }
     for (const group of groups) {
-      const zone = el('section', null, 'mark-zone');
+      const zone = el('div', null, 'mark-zone');
       zone.dataset.polarity = polarity;
-      const heading = el('h4', group.name || t('uncategorised'));
-      if (group.name && controls) controls(heading, group);
+      zone.dataset.category = group.name;
+      const name = group.name || t('uncategorised');
+      const heading = el('div', null, 'mark-heading');
+      const label = el('span', name, 'category-name');
+      label.title = name;
+      if (group.name && controls) {
+        const details = el('details');
+        const summary = el('summary');
+        summary.title = name;
+        summary.append(label);
+        const actions = el('div', null, 'category-actions');
+        controls(actions, group);
+        details.append(summary, actions);
+        heading.append(details);
+      } else heading.append(label);
       const chips = el('div', null, 'chips');
       zone.append(heading, chips);
-      list.append(zone);
+      let filtered = false;
       for (const mark of marks.filter(m => m.category === group.name)) {
         const chip = chipFor(mark);
+        if (!chip) { filtered = true; continue; }
         let suppress = false;
         chip.draggable = true;
         chip.onkeydown = chip.onpointerdown = () => { suppress = false; };
@@ -41,6 +66,7 @@ export function markGroups(root, moved) {
         chip.ondragend = clear;
         chips.append(chip);
       }
+      zones.push({zone, chips, filtered});
       zone.ondragover = e => {
         if (!drag) return;
         e.dataTransfer.dropEffect = drag.polarity === polarity ? 'move' : 'none';
@@ -59,15 +85,18 @@ export function markGroups(root, moved) {
         if (mark.category === group.name) return;
         const original = chip.parentNode, next = chip.nextSibling;
         chips.append(chip);
+        layout();
         pending = true;
         try {
           Object.assign(mark, await mutate('reasons/' + mark.code, 'PATCH', {category:group.name}));
           moved();
         } catch (error) {
           original.insertBefore(chip, next?.parentNode === original ? next : null);
+          layout();
           toast(t(error.reason || 'error'));
         } finally { pending = false; }
       };
     }
+    layout();
   };
 }
