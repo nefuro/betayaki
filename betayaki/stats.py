@@ -66,6 +66,11 @@ def ingredients(conn, dimension, *, subject=None, kind=None, folder=None, min_sa
         where += " AND a.kind='clip'"
     if dimension == "folder":
         where += " AND a.folder!=''"
+    return _ingredients(conn, dimension, where, args, min_samples, all, outcome)
+
+
+def _ingredients(conn, dimension, where, args, min_samples, all, outcome):
+    args = list(args)
     measure = "v.passed"
     if outcome:
         measure = ("CASE WHEN v.id IS NOT NULL THEN EXISTS "

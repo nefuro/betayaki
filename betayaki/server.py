@@ -20,7 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PureWindowsPath
 from urllib.parse import parse_qsl, unquote
 
-from . import db, paths
+from . import db, export, paths
 from ._api import Assets
 from . import _stats_api
 
@@ -85,6 +85,16 @@ def _extract_thumbnail(ffmpeg, item, source, target):
 
 
 class _Handler(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        try:
+            if self.server.log_file is None:
+                super().log_message(fmt, *args)
+            else:
+                line = "".join(ch if ch.isprintable() else ascii(ch)[1:-1] for ch in fmt % args)
+                self.server.log_file.write(f"{self.address_string()} [{self.log_date_time_string()}] {line}\n")
+        except Exception:
+            pass  # A closed console or failed log must never interrupt a request.
+
     def parse_request(self):
         if not super().parse_request():
             return False
@@ -101,7 +111,7 @@ class _Handler(BaseHTTPRequestHandler):
     def headers_for(self, status, mime, size, extra=None):
         self.send_response(status)
         self.send_header("Content-Type", mime)
-        if status != 304:
+        if status != 304 and size is not None:
             self.send_header("Content-Length", str(size))
         if not extra or "Cache-Control" not in extra:
             self.send_header("Cache-Control", "no-cache")
@@ -405,6 +415,30 @@ class _Handler(BaseHTTPRequestHandler):
         with closing(db.connect(server.config.ledger_path)) as conn:
             return self.respond(status, dict(state, hash_backlog=hashing.backlog(conn), hashed=server.hashed))
 
+    def agent(self, route, params):
+        if self.command != "GET":
+            raise _Error(405)
+        fmt = params.pop("format", "json")
+        scope = export.Scope(limit=int(params.pop("limit", 30)), **params)
+        config = self.server.config
+        with closing(db.connect(config.ledger_path, readonly=True)) as conn:
+            conn.execute("BEGIN")
+            if route == "/api/agent/verdicts":
+                self.headers_for(200, "application/x-ndjson", None)
+                for line in export.json_lines(conn, scope):
+                    self.wfile.write(line.encode())
+            elif route == "/api/agent/marks":
+                self.respond(200, export.marks(conn, scope))
+            elif route == "/api/agent/summary" and fmt in ("json", "md"):
+                data = export.summary(conn, config, scope)
+                if fmt == "json":
+                    return self.respond(200, data)
+                body = export.markdown(data).encode()
+                self.headers_for(200, "text/markdown; charset=utf-8", len(body))
+                self.wfile.write(body)
+            else:
+                raise _Error(400 if route == "/api/agent/summary" else 404)
+
     def dispatch(self):
         config = self.server.config
         base = config.server.base_path.rstrip("/")
@@ -415,6 +449,8 @@ class _Handler(BaseHTTPRequestHandler):
             if not route.startswith(base + "/"):
                 raise _Error(404)
             route = route[len(base):]
+            if route.startswith("/api/agent/"):
+                return self.agent(route, dict(parse_qsl(query, keep_blank_values=True)))
             read = self.command in ("GET", "HEAD")
             if read and route == "/":
                 return self.file(_WEB / "index.html")
@@ -603,6 +639,8 @@ class _Server(ThreadingHTTPServer):
         if getattr(self, "scan_thread", None):
             self.scan_thread.join()
         self.stop_hashing()
+        if getattr(self, "log_file", None):
+            self.log_file.close()
 
 
 def create_server(config, *, port=None):
@@ -612,6 +650,11 @@ def create_server(config, *, port=None):
         db.init(conn, config.locale, config.roots, config.mark_categories)
     address = (config.server.host, config.server.port if port is None else port)
     server = _Server(address, _Handler)
+    try:
+        server.log_file = config.log_path.open("a", encoding="utf-8", buffering=1) if config.log_path else None
+    except OSError:
+        server.server_close()
+        raise
     names = ("localhost", "127.0.0.1", "[::1]", config.server.host, *config.server.allowed_hosts)
     server.allowed_hosts = {f"[{name}]" if ":" in name and not name.startswith("[") else name
                             for name in (host.lower() for host in names)}

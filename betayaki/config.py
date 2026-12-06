@@ -36,6 +36,7 @@ class Config:
     importers_path: Path
     mark_categories: dict[str, tuple[str, ...]] = field(default_factory=dict)
     backups_keep: int = 10
+    log_path: Path | None = None
 
 
 def default_path() -> Path:
@@ -112,4 +113,5 @@ def load(path: str | Path | None = None) -> Config:
         path.parent / _get(data, "thumbs_path", "thumbs"),
         path.parent / _get(data, "importers_path", "importers"),
         {name: _strings(categories, name, []) for name in categories}, keep,
+        path.parent / _get(data, "log_path", "") if "log_path" in data else None,
     )

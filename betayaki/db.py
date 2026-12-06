@@ -4,6 +4,7 @@ from collections import Counter
 import json
 import sqlite3
 from contextlib import contextmanager
+from pathlib import Path
 
 from .paths import folder_of
 
@@ -98,12 +99,16 @@ _REASONS = {
 }
 
 
-def connect(path):
-    conn = sqlite3.connect(path)
+def connect(path, *, readonly=False):
+    if readonly:
+        conn = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True)
+    else:
+        conn = sqlite3.connect(path)
     conn.create_function("casefold", 1, lambda s: (s or "").strip().casefold(), deterministic=True)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("PRAGMA journal_mode = WAL")
+    if not readonly:
+        conn.execute("PRAGMA journal_mode = WAL")
     conn.execute("PRAGMA synchronous = NORMAL")
     return conn
 

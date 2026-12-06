@@ -67,6 +67,29 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(status, 200)
         return json.loads(body)
 
+    def test_agent_routes_and_logging(self):
+        class ClosedConsole:
+            def write(self, line):
+                raise RuntimeError("closed")
+
+        with patch("sys.stderr", ClosedConsole()):
+            self.assertEqual(self.data("/api/agent/summary?limit=0")["recent"], [])
+            self.assertTrue(self.data("/api/agent/marks"))
+        status, headers, body = self.request("/api/agent/summary?format=md")
+        self.assertEqual((status, headers["Content-Type"]), (200, "text/markdown; charset=utf-8"))
+        self.assertIn(b"How to read this", body)
+        status, headers, body = self.request("/api/agent/verdicts")
+        self.assertEqual((status, headers["Content-Type"]), (200, "application/x-ndjson"))
+        self.assertNotIn("Content-Length", headers)
+        self.assertEqual(json.loads(body)["asset"]["relpath"], "sample.png")
+        self.assertEqual(self.request("/api/agent/verdicts", "HEAD")[0], 405)
+        self.assertEqual(self.request("/api/agent/summary?since=invalid")[0], 400)
+        self.assertEqual(self.request("/api/agent/marks", headers={"Host": "invalid.test"})[0], 421)
+        log = self.config.ledger_path.with_name("requests.log")
+        self.server.log_file = log.open("a", buffering=1, encoding="utf-8")
+        self.data("/api/agent/marks")
+        self.assertIn("GET /local/api/agent/marks 200", log.read_text(encoding="utf-8"))
+
     def test_missing_assets(self):
         headers = {"Content-Type": "application/json"}
         endpoint = f"/api/assets/{self.still}"
