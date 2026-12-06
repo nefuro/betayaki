@@ -38,7 +38,8 @@ Within a schema version fields are only added. Consumers should ignore unknown f
 - `totals` has one row per represented kind with assets, reviewed, passed and pass_rate (passed / reviewed).
 - `folders` groups the same counts by subject and folder. The good and bad arrays each list the three most frequent marks of that polarity, with code, label and count.
 - `marks` lists marks used in scope by descending frequency. Each row contains code (identifier), label (display text), polarity (good or bad), category (empty if uncategorized), count (reviewed assets whose latest verdict carries this mark) and share (count / reviewed). Multiple segments on one verdict count once. The standalone vocabulary file uses the same fields.
-- `associations` is keyed by passed or a frequent mark code, then by dimension (tag, model, lora, steps, cfg, sampler, folder or facet:KEY). The higher and lower arrays each hold up to five values ordered by strength. Each row contains value, with_rate and without_rate for that outcome, with_reviewed and without_reviewed as denominators, and difference (with_rate minus without_rate). Both groups must meet min_samples. Facets count an asset once per distinct value.
+- `associations` groups results by reviewed kind, then by `passed` or one of that kind's ten most frequent mark codes, then by dimension. Clip associations use standalone clips. Dimensions include tag, folder, model, lora, steps, cfg, sampler, scheduler, size, method, preset, facet:KEY and, for long videos, template. Long-video tags come from the shared prompt. A facet value present in any segment counts once per asset.
+- The higher and lower arrays each hold up to five values ordered by strength. Each row contains value, with_rate and without_rate for that outcome, with_reviewed and without_reviewed as denominators, and difference (with_rate minus without_rate). Both groups must contain at least `min_samples` reviews, the configured threshold recorded in the summary.
 - `notes` lists up to 100 nonblank latest notes, newest first. Each includes root, relpath, passed, note and created_at. `note_count` counts all qualifying notes before the cap.
 - `recent` lists verdict records with each prompt, negative prompt and segment prompt limited to 400 characters.
 
@@ -47,7 +48,7 @@ Within a schema version fields are only added. Consumers should ignore unknown f
 - `asset` contains the logical root name, forward-slash relpath beneath it, kind, subject, folder and missing (the ledger recorded the file as absent).
 - `verdict` contains passed (boolean), note (optional reviewer text) and created_at (ledger verdict time in UTC). Tied timestamps use the newest verdict ID.
 - `marks` contains code, label, polarity, category and segment_idx (null for a whole-asset mark).
-- `recipe` is null when unknown. Otherwise it includes id (ledger recipe ID), model, steps, cfg (guidance scale), sampler, scheduler, seed (text), size, loras (array of name and weight), prompt, negative (negative prompt), tool, tool_sha256 (recorded script hash), method and preset. Missing scalar settings may be null.
+- `recipe` is null when unknown. Otherwise it includes model, steps, cfg (guidance scale), sampler, scheduler, seed (text), size, loras (array of name and weight), prompt, negative (negative prompt), tool, tool_sha256 (recorded script hash), method and preset. Missing scalar settings may be null.
 - `segments` lists video segments in idx order, with start_s and end_s in seconds, prompt, facets (named values) and seed. Stills have an empty array.
 - `template` is the recorded template name or null. `source` is the parent asset's root and relpath or null. `history_count` counts all verdicts on this asset, including earlier decisions outside the date filter.
 

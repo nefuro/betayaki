@@ -7,7 +7,8 @@ from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
-from betayaki import config, db, export
+from betayaki import config, db, export, stats
+from betayaki._api import Assets
 from betayaki.__main__ import main
 
 
@@ -46,6 +47,7 @@ class ExportTest(unittest.TestCase):
         self.assertEqual(still["history_count"], 2)
         self.assertEqual(still["recipe"]["loras"], [{"name": "sample", "weight": 1}])
         self.assertNotIn("raw", still["recipe"])
+        self.assertNotIn("id", still["recipe"])
         self.assertEqual(still["recipe"]["prompt"], "A"*500)
         self.assertEqual(video["segments"][1], dict(idx=1, start_s=1, end_s=2, seed="1",
                          prompt="B"*500, facets={"motion": "slow"}))
@@ -58,10 +60,53 @@ class ExportTest(unittest.TestCase):
         self.assertEqual([(m["count"], m["share"]) for m in data["marks"]], [(2, 1), (2, 1)])
         self.assertEqual([n["note"] for n in data["notes"]], ["second", "first"])
         self.assertEqual(data["recent"][0]["segments"][0]["prompt"], "B"*400)
-        association, = data["associations"]["passed"]["tag"]["higher"]
-        self.assertEqual(association, dict(value="bright", with_rate=1, with_reviewed=1,
-                                          without_rate=0, without_reviewed=1, difference=1))
+        self.assertEqual(set(data["associations"]), {"still", "longform"})
+        self.assertEqual(data["associations"]["still"]["passed"], {})
+        self.assertIn("minimum 1 reviewed assets per group", export.markdown(data))
         self.assertEqual(data["folders"][0]["bad"][0]["count"], 1)
+
+    def test_long_video_associations(self):
+        original = self.conn.execute("SELECT id FROM asset WHERE kind='longform'").fetchone()[0]
+        db.set_recipe(self.conn, original, method="baseline", prompt="cloud, cloud, scene")
+        tid = db.get_or_create_template(self.conn, "single")
+        aid = db.upsert_asset(self.conn, "output", "next.mp4", kind="longform", subject="other",
+                              folder="next", source="test", condition_key="shared", template_id=tid)
+        db.set_recipe(self.conn, aid, method="alternate", preset="day", prompt="sun, sun, scene")
+        db.replace_segments(self.conn, aid, [dict(idx=0), dict(idx=1, facets={"motion": "fast"})])
+        db.add_verdict(self.conn, aid, True)
+        with self.conn:
+            self.conn.execute("UPDATE asset SET condition_key='shared'")
+        row, = stats.conditions(self.conn, kind="longform")
+        self.assertEqual((row["reviewed"], row["passed"]), (2, 1))
+        data = export.summary(self.conn, self.config)
+        outcomes = data["associations"]["longform"]
+        for dim, value in [("folder", "second"), ("method", "baseline"), ("template", "pair"),
+                           ("facet:motion", "slow"), ("tag", "cloud")]:
+            for outcome, direction, diff in [("passed", "lower", -1), ("negative", "higher", 1)]:
+                with self.subTest(dim=dim, outcome=outcome):
+                    row, = outcomes[outcome][dim][direction]
+                    self.assertEqual((row["value"], row["with_reviewed"], row["without_reviewed"],
+                                      row["difference"]), (value, 1, 1, diff))
+        self.assertEqual(outcomes["passed"]["facet:motion"]["higher"][0]["value"], "fast")
+        self.assertEqual(outcomes["passed"]["preset"]["higher"][0]["value"], "day")
+        self.assertEqual(data["associations"]["still"]["passed"], {})
+        self.assertIn("## Associations for longform", export.markdown(data))
+        for query in [dict(template_name="single"), dict(tag="sun", polarity="0"),
+                      dict(method="alternate"), dict(facet="motion", value="fast")]:
+            page = Assets(self.conn, "").page(dict(query, kind="longform", cohort="independent"))
+            self.assertEqual([item["id"] for item in page["items"]], [aid])
+
+    def test_mark_ranking_is_local_to_each_kind(self):
+        codes = [f"sample-{i:02}" for i in range(11)]
+        self.conn.executemany("INSERT INTO reason(code,label,active,polarity) VALUES(?,?,1,'good')",
+                              [(c, c) for c in codes])
+        for origin, reasons in [("standalone", codes), ("in_longform", ["negative"])]:
+            aid = db.upsert_asset(self.conn, "output", origin, kind="clip", subject="other",
+                                  folder="second", source="test", origin=origin)
+            db.add_verdict(self.conn, aid, True, reasons=reasons)
+        outcomes = export.summary(self.conn, self.config)["associations"]
+        self.assertEqual(list(outcomes["clip"]), ["passed", *codes[:10]])
+        self.assertEqual(set(outcomes["longform"]), {"passed", "positive", "negative"})
 
     def test_filters(self):
         for kwargs in [dict(subject="other"), dict(folder="second"), dict(kind="longform"),
@@ -73,7 +118,7 @@ class ExportTest(unittest.TestCase):
                 self.assertEqual(data["marks"][0]["count"], 1)
                 self.assertEqual(data["folders"][0]["subject"], "other")
                 self.assertEqual(len(data["notes"]), 1)
-                self.assertFalse(data["associations"]["passed"])
+                self.assertEqual(data["associations"]["longform"]["passed"], {})
                 self.assertFalse(data["recent"])
                 self.assertEqual(len(list(export.verdicts(self.conn, scope))), 1)
 

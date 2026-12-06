@@ -1,7 +1,7 @@
 """Version-one review digest. Callers supply a single read snapshot."""
 import json
 from collections import defaultdict
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 from itertools import islice
 
@@ -51,6 +51,7 @@ def _record(conn, row):
     if row["recipe_id"] is not None:
         recipe = dict(conn.execute("SELECT * FROM recipe WHERE id=?", (row["recipe_id"],)).fetchone())
         del recipe["raw"]
+        del recipe["id"]
         recipe["loras"] = json.loads(recipe["loras"] or "[]")
     segments = []
     if asset["kind"] != "still":
@@ -107,14 +108,20 @@ def _groups(conn, scope, keys):
                 coalesce(sum(v.passed),0) passed {source} GROUP BY {columns} ORDER BY {columns}""", args)]
 
 
-def _associations(conn, config, scope, vocabulary):
-    where, args = scope.predicate()
+def _associations(conn, config, scope):
+    source, args = _source(scope)
+    codes = conn.execute(f"""SELECT vr.reason_code FROM verdict_reason vr JOIN
+        (SELECT v.id {source} AND (a.kind!='clip' OR a.origin='standalone')) scoped ON scoped.id=vr.verdict_id
+        GROUP BY vr.reason_code ORDER BY count(DISTINCT scoped.id) DESC,vr.reason_code LIMIT 10""", args)
     result = {}
-    for outcome in [None, *(m["code"] for m in vocabulary[:10])]:
+    dimensions = ["tag", "lora", *stats.SETTINGS, "folder", *("facet:" + f for f in config.facets)]
+    if scope.kind == "longform":
+        dimensions.append("template")
+    for outcome in [None, *(code for code, in codes)]:
         dims = {}
-        for dim in ("tag", "model", "lora", "steps", "cfg", "sampler", "folder",
-                    *("facet:" + f for f in config.facets)):
-            rows = stats._ingredients(conn, dim, where, args, config.min_samples, True, outcome)
+        for dim in dimensions:
+            rows = stats.ingredients(conn, dim, kind=scope.kind, subject=scope.subject, folder=scope.folder,
+                                     since=scope.since, min_samples=config.min_samples, all=True, outcome=outcome)
             directions = {"higher": [], "lower": []}
             for row in rows:
                 if row["undecided"] or not row["difference"]:
@@ -157,7 +164,9 @@ def summary(conn, config, scope=Scope()):
                     part[key] = part[key][:400]
     return dict(schema=1, generated_at=datetime.now(timezone.utc).isoformat(), scope=asdict(scope),
                 totals=totals, folders=folders, marks=vocabulary,
-                associations=_associations(conn, config, scope, vocabulary), notes=notes, note_count=note_count,
+                min_samples=config.min_samples,
+                associations={r["kind"]: _associations(conn, config, replace(scope, kind=r["kind"]))
+                              for r in totals if r["reviewed"]}, notes=notes, note_count=note_count,
                 recent=recent)
 
 
@@ -198,14 +207,24 @@ def markdown(data):
     table("Marks", ["Code", "Label", "Polarity", "Category", "Assets / reviewed", "Share"],
           ((m["code"], m["label"], m["polarity"], m["category"], f"{m['count']} / {reviewed}",
             rate(m["share"])) for m in data["marks"]), 30)
-    for outcome, dimensions in data["associations"].items():
-        rows = [(dim, row) for dim, directions in dimensions.items()
-                for group in directions.values() for row in group]
+    for kind, outcomes in data["associations"].items():
+        title = "Associations for " + kind
+        rows = []
+        total = 0
+        for outcome, dimensions in outcomes.items():
+            ranked = [(dim, row) for dim, directions in dimensions.items()
+                      for group in directions.values() for row in group]
+            ranked.sort(key=lambda item: -abs(item[1]["difference"]))
+            total += len(ranked)
+            for dim, r in ranked[:5]:
+                rows.append((outcome, dim, r["value"], rate(r["with_rate"]), r["with_reviewed"],
+                             rate(r["without_rate"]), r["without_reviewed"], rate(r["difference"])))
         if rows:
-            rows.sort(key=lambda item: -abs(item[1]["difference"]))
-            table("Associations for " + cell(outcome), ["Ingredient", "Value", "With", "n", "Without", "n", "Difference"],
-                  ((dim, r["value"], rate(r["with_rate"]), r["with_reviewed"], rate(r["without_rate"]),
-                    r["without_reviewed"], rate(r["difference"])) for dim, r in rows), 12)
+            table(title, ["Outcome", "Ingredient", "Value", "With", "n", "Without", "n", "Difference"],
+                  rows, len(rows), total)
+        else:
+            lines.extend(["", "## " + title, "",
+                          f"No decided associations (minimum {data['min_samples']} reviewed assets per group)."])
     table("Notes", ["Asset", "Passed", "Time", "Note"],
           ((n["root"] + "/" + n["relpath"], n["passed"], n["created_at"], n["note"]) for n in data["notes"]),
           25, data["note_count"])

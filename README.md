@@ -24,6 +24,7 @@ python -m betayaki serve
 - [Record a generation run](docs/recording.md)
 - [Write an importer](docs/importers.md)
 - [Serve to other devices](docs/serving.md)
+- [Export reviews for agents](docs/agents.md)
 
 ## The problem
 

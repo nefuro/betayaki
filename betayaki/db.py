@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from .paths import folder_of
+from .importers.prompt import prompt_tags
 
 
 _SCHEMA = """
@@ -105,6 +106,8 @@ def connect(path, *, readonly=False):
     else:
         conn = sqlite3.connect(path)
     conn.create_function("casefold", 1, lambda s: (s or "").strip().casefold(), deterministic=True)
+    conn.create_function("shared_tags", 1, lambda prompt: json.dumps(
+        [tag for tag, _, _ in prompt_tags(prompt, None)]), deterministic=True)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     if not readonly:

@@ -62,7 +62,7 @@ class Assets:
             offset = utc_offset(query.get("offset_minutes", 0))
             terms.append("date(v.created_at, ?)=?")
             values.extend([f"{offset} minutes", query["day"]])
-        for key in ("model", "steps", "cfg", "sampler", "scheduler", "size", "seed"):
+        for key in ("model", "steps", "cfg", "sampler", "scheduler", "size", "seed", "method", "preset"):
             if key in query:
                 terms.append(f"r.{key}=?")
                 values.append(query[key])
@@ -73,7 +73,11 @@ class Assets:
             terms.append({"yes": "v.id IS NOT NULL", "no": "v.id IS NULL"}[query["reviewed"]])
         if "tag" in query:
             polarity = " AND negative=?" if "polarity" in query else ""
-            terms.append(f"EXISTS (SELECT 1 FROM tag WHERE asset_id=a.id AND tag=?{polarity})")
+            if query.get("kind") == "longform" and query.get("polarity") == "0":
+                terms.append("EXISTS (SELECT 1 FROM json_each(shared_tags(r.prompt)) WHERE value=?)")
+                polarity = ""
+            else:
+                terms.append(f"EXISTS (SELECT 1 FROM tag WHERE asset_id=a.id AND tag=?{polarity})")
             values.append(query["tag"])
             if polarity:
                 values.append(int(query["polarity"]))
@@ -81,6 +85,9 @@ class Assets:
             terms.append("(a.kind!='clip' OR a.origin='standalone')")
             if query["cohort"] == "conditions":
                 terms.append("a.kind!='longform'")
+        if "template_name" in query:
+            terms.append("a.template_id=(SELECT id FROM template WHERE name=?)")
+            values.append(query["template_name"])
         if "facet" in query and "value" in query:
             terms.append("EXISTS (SELECT 1 FROM segment_facet WHERE asset_id=a.id AND key=? AND value=?)")
             values.extend([query["facet"], query["value"]])

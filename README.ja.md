@@ -24,6 +24,7 @@ python -m betayaki serve
 - [生成スクリプトから記録する（英語）](docs/recording.md)
 - [インポーターを書く（英語）](docs/importers.md)
 - [ほかの端末から使う（英語）](docs/serving.md)
+- [エージェント用にレビューを書き出す（英語）](docs/agents.md)
 
 ## 解決したいこと
 
