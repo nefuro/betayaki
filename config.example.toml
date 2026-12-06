@@ -8,6 +8,7 @@
 
 # Language of the interface and of the built-in failure reasons: "en" or "ja".
 locale = "en"
+# log_path = "requests.log"
 
 # Ledger snapshots retained beside the database. Set to 0 to disable backups.
 backups_keep = 10

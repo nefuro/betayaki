@@ -38,15 +38,16 @@ class StatisticsTests(unittest.TestCase):
         db.add_verdict(self.conn, self.ids[1], True, reasons=["clean", "still_low_quality"])
         row, = stats.ingredients(self.conn, "tag", subject="group", outcome="clean", all=True, min_samples=2)
         self.assertEqual((row["with_passed"], row["with_reviewed"], row["without_passed"], row["without_reviewed"]),
-                         (1, 2, 1, 1))
-        self.assertEqual((row["difference"], row["undecided"]), (-0.5, True))
-        self.assertAlmostEqual(row["interval"][0], 0.0945312057)
+                         (1, 1, 1, 1))
+        self.assertEqual((row["difference"], row["undecided"]), (0, True))
+        self.assertAlmostEqual(row["interval"][0], 0.2065493144)
         groups = stats.overview(self.conn, subject="group")
         self.assertEqual([(r["code"], r["frequency"]) for r in groups["good"]], [("clean", 2)])
         self.assertEqual([(r["code"], r["frequency"]) for r in groups["bad"]], [("still_low_quality", 1)])
 
     def test_conditions(self):
-        one, two = stats.conditions(self.conn, subject="group", min_samples=2)
+        one, = stats.conditions(self.conn, subject="group", min_samples=2)
+        two, = stats.conditions(self.conn, subject="group", kind="clip", min_samples=2)
         self.assertEqual((one["assets"],one["reviewed"],one["passed"],one["rate"]), (3,2,1,0.5))
         self.assertEqual((one["asset_id"],one["model"],one["prompt"]), (self.ids[0],"model","short"))
         self.assertFalse(one["undecided"])
@@ -57,12 +58,12 @@ class StatisticsTests(unittest.TestCase):
             with self.subTest(dimension=dim):
                 row, = stats.ingredients(self.conn, dim, subject="group", all=True, min_samples=2)
                 self.assertEqual((row["with_reviewed"],row["with_passed"],row["without_reviewed"],
-                                  row["without_passed"],row["difference"]), (2,2,1,0,1))
+                                  row["without_passed"],row["difference"]), (1,1,1,0,1))
                 self.assertTrue(row["undecided"])
-                self.assertAlmostEqual(row["interval"][0], 0.3423802275)
+                self.assertAlmostEqual(row["interval"][0], 0.2065493144)
                 self.assertAlmostEqual(row["interval"][1], 1)
         self.assertEqual(stats.ingredients(self.conn,"tag",kind="still",subject="group",min_samples=2), [])
-        row, = stats.ingredients(self.conn,"facet:motion",subject="group")
+        row, = stats.ingredients(self.conn,"facet:motion",kind="clip",subject="group")
         self.assertEqual((row["value"],row["with_reviewed"],row["without_rate"]), ("slow",1,None))
         self.assertEqual(stats.ingredients(self.conn,"facet:motion",kind="still"), [])
 

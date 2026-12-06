@@ -4,7 +4,7 @@ import {t} from '../i18n.js';
 import {el, markOptions, hash, link, number} from '../ui.js';
 
 const tabs = ['overview', 'conditions', 'ingredients', 'comparisons', 'templates'];
-const dimensions = ['tag', 'negative_tag', 'folder', 'model', 'lora', 'steps', 'cfg', 'sampler', 'scheduler', 'size'];
+const dimensions = ['tag', 'negative_tag', 'folder', 'model', 'lora', 'steps', 'cfg', 'sampler', 'scheduler', 'size', 'method', 'preset'];
 const percent = n => n == null ? '—' : n.toLocaleString(document.documentElement.lang,
   {style: 'percent', maximumFractionDigits: 1});
 
@@ -83,6 +83,8 @@ export async function render(container, params, signal) {
   const tab = tabs.includes(params.get('tab')) ? params.get('tab') : 'overview';
   const scope = {};
   for (const key of ['subject','kind','folder']) if (params.get(key)) scope[key] = params.get(key);
+  const byKind = ['conditions', 'ingredients'].includes(tab);
+  if (byKind && !scope.kind) scope.kind = 'still';
   const meta = await api('meta', scope, {signal});
   if (signal.aborted) return;
   function target(changes) {
@@ -95,7 +97,7 @@ export async function render(container, params, signal) {
   nav.setAttribute('aria-label', t('statistics'));
   for (const name of tabs) {
     const a = link(t(name), target({tab:name, template:null, sort:null, group:null,
-      kind:name === 'templates' || scope.kind === 'longform' || (name === 'comparisons' && scope.kind === 'still')
+      kind:name === 'templates' || (name === 'comparisons' && scope.kind !== 'clip')
         ? null : scope.kind}));
     if (tab === name) a.setAttribute('aria-current','page');
     nav.append(a);
@@ -115,13 +117,24 @@ export async function render(container, params, signal) {
   const folders = meta.folders.map(f => f.folder);
   if (scope.folder && !folders.includes(scope.folder)) folders.push(scope.folder);
   select('folder', [['', t('all')], ...folders.map(f => [f,f])]);
-  if (!['comparisons','templates'].includes(tab)) select('kind', ['', 'still','clip'].map(k => [k,t(k || 'all')]));
+  if (byKind) select('kind', ['still','clip','longform'].map(k => [k,t(k)]));
+  if (tab === 'overview') select('kind', ['', 'still','clip','longform'].map(k => [k,t(k || 'all')]));
   if (tab === 'comparisons') select('kind', [['',t('longform')],['clip',t('clip')]]);
   let dimension = params.get('dimension') || 'tag';
   if (tab === 'ingredients') {
-    const marks = await api('reasons', {}, {signal});
+    const [marks, rawKeys] = await Promise.all([api('reasons', {}, {signal}), api('stats/raw-keys', scope, {signal})]);
     markOptions(select('outcome', [['', t('rate')]]), marks, params.get('outcome'));
-    select('dimension', [...dimensions.map(d => [d,t(d)]), ...meta.facets.map(f => ['facet:'+f,f])]);
+    const choices = scope.kind === 'longform' ? [...dimensions.filter(d => d !== 'negative_tag'), 'template'] : [...dimensions];
+    if (scope.kind !== 'still') choices.push('source_tag', 'source_model', 'source_lora');
+    const field = select('dimension', [...choices.map(d => [d,t(d)]), ...meta.facets.map(f => ['facet:'+f,f])]);
+    if (rawKeys.length) {
+      const group = el('optgroup');
+      group.label = t('recordedFields');
+      for (const key of rawKeys) group.append(new Option(key, 'raw:'+key));
+      field.append(group);
+      if (rawKeys.some(key => 'raw:'+key === dimension)) field.value = dimension;
+    }
+    dimension = field.value;
     if (['tag','negative_tag'].includes(dimension)) {
       const label = el('label', t('rareTags'));
       const box = el('input');
@@ -140,6 +153,18 @@ export async function render(container, params, signal) {
   if (tab === 'ingredients') Object.assign(query, {dimension, outcome:params.get('outcome') || '', all:params.get('all') || '0'});
   const data = await api(endpoint, query, {signal});
   if (signal.aborted) return;
+  if (byKind && !data.some(row => row.reviewed || row.with_reviewed || row.without_reviewed)) {
+    const {kind, ...otherFilters} = scope;
+    const {kinds} = await api('stats/overview', otherFilters, {signal});
+    if (signal.aborted) return;
+    const reviewed = kinds.filter(row => row.reviewed);
+    if (reviewed.length && !reviewed.some(row => row.kind === kind)) {
+      const hint = el('p', t('reviewsOtherKind', {kind:t(kind)}));
+      for (const row of reviewed) hint.append(' ', link(t(row.kind), target({kind:row.kind})));
+      container.append(hint);
+      return;
+    }
+  }
 
   function table(title, columns, rows, url, custom={}, labels={}) {
     container.append(el('h2', t(title)));
@@ -199,7 +224,7 @@ export async function render(container, params, signal) {
       el('h2',t('reason')),markBars(data,browse));
   } else if (tab === 'conditions') {
     table(tab,['prompt','model','reviewed','passed','rate','undecided'],data,
-      r=>browse({cohort:'conditions',condition:r.condition_key}),
+      r=>browse({cohort:'independent',missing:'include',condition:r.condition_key}),
       {prompt:r=>{
         const cell = el('span', r.prompt || '—');
         cell.append(el('code',r.condition_key.slice(0,12),'stat-hash'));
@@ -213,8 +238,10 @@ export async function render(container, params, signal) {
     table(tab,['value','with_rate','without_rate','difference','evidence'],rows,r=>{
         let filter = {[dimension]:r.value};
         if (['tag','negative_tag'].includes(dimension)) filter = {tag:r.value,polarity:dimension==='tag' ? 0 : 1};
-        if (dimension.startsWith('facet:')) filter = {kind:'clip',facet:dimension.slice(6),value:r.value};
-        return browse({cohort:'conditions',reviewed:'yes',...filter});
+        if (dimension.startsWith('facet:')) filter = {facet:dimension.slice(6),value:r.value};
+        if (dimension === 'template') filter = {template_name:r.value};
+        if (dimension.startsWith('raw:')) filter = {raw_key:dimension.slice(4), raw_value:JSON.stringify(r.value)};
+        return browse({cohort:'independent',missing:'include',reviewed:'yes',...filter});
       },{with_rate:r=>rate(r.with_rate,r.interval,r.with_passed,r.with_reviewed),
          without_rate:r=>rate(r.without_rate,r.without_interval,r.without_passed,r.without_reviewed),
          difference:r=>difference(r.difference,max)}, {with_rate:'withValue',without_rate:'withoutValue'});

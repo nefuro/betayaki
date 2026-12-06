@@ -67,6 +67,29 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(status, 200)
         return json.loads(body)
 
+    def test_agent_routes_and_logging(self):
+        class ClosedConsole:
+            def write(self, line):
+                raise RuntimeError("closed")
+
+        with patch("sys.stderr", ClosedConsole()):
+            self.assertEqual(self.data("/api/agent/summary?limit=0")["recent"], [])
+            self.assertTrue(self.data("/api/agent/marks"))
+        status, headers, body = self.request("/api/agent/summary?format=md")
+        self.assertEqual((status, headers["Content-Type"]), (200, "text/markdown; charset=utf-8"))
+        self.assertIn(b"How to read this", body)
+        status, headers, body = self.request("/api/agent/verdicts")
+        self.assertEqual((status, headers["Content-Type"]), (200, "application/x-ndjson"))
+        self.assertNotIn("Content-Length", headers)
+        self.assertEqual(json.loads(body)["asset"]["relpath"], "sample.png")
+        self.assertEqual(self.request("/api/agent/verdicts", "HEAD")[0], 405)
+        self.assertEqual(self.request("/api/agent/summary?since=invalid")[0], 400)
+        self.assertEqual(self.request("/api/agent/marks", headers={"Host": "invalid.test"})[0], 421)
+        log = self.config.ledger_path.with_name("requests.log")
+        self.server.log_file = log.open("a", buffering=1, encoding="utf-8")
+        self.data("/api/agent/marks")
+        self.assertIn("GET /local/api/agent/marks 200", log.read_text(encoding="utf-8"))
+
     def test_missing_assets(self):
         headers = {"Content-Type": "application/json"}
         endpoint = f"/api/assets/{self.still}"
@@ -168,6 +191,17 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(overview["kinds"][0]["assets"], 1)
         self.assertIsNone(overview["folders"][0]["without_rate"])
         self.assertEqual(self.data("/api/stats/conditions?folder=v10"), [])
+
+    def test_recorded_field_routes(self):
+        with closing(db.connect(self.config.ledger_path)) as conn:
+            db.set_recipe(conn, self.long, raw={"group": "a"})
+            db.add_verdict(conn, self.long, True)
+            aid = db.upsert_asset(conn, "output", "alternate.mp4", kind="longform", subject="sample", source="test")
+            db.set_recipe(conn, aid, raw={"group": "b"})
+            db.add_verdict(conn, aid, False)
+        self.assertEqual(self.data("/api/stats/raw-keys?kind=longform&subject=sample"), ["group"])
+        self.assertEqual(self.data("/api/stats/raw-keys?kind=still"), [])
+        self.assertEqual(self.request("/api/stats/ingredients?kind=longform&dimension=raw:bad%20key")[0], 400)
 
     def test_statistics_routes(self):
         overview = self.data("/api/stats/overview?kind=still&subject=sample")

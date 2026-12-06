@@ -1,20 +1,22 @@
 """Aggregate the ledger at the asset's most recent verdict."""
 import math
+import re
 from datetime import datetime, timedelta, timezone
 
 from .paths import folder_sort_key
 
 _LATEST = """LEFT JOIN verdict v ON v.id=(SELECT id FROM verdict WHERE asset_id=a.id
               ORDER BY created_at DESC,id DESC LIMIT 1)"""
-SETTINGS = ("model", "steps", "cfg", "sampler", "scheduler", "size")
+SETTINGS = ("model", "steps", "cfg", "sampler", "scheduler", "size", "method", "preset")
+SOURCE_DIMENSIONS = ("source_tag", "source_model", "source_lora")
+_RAW_KEY = re.compile(r"[A-Za-z0-9_.-]{1,64}")
+_SCALARS = "('text','integer','real','true','false')"
 
 
-def _scope(subject, kind, folder, *, include_longform=False):
+def _scope(subject, kind, folder):
     if kind not in (None, "still", "clip", "longform"):
         raise ValueError("Unknown kind")
     terms = ["(a.kind != 'clip' OR a.origin='standalone')"]
-    if not include_longform:
-        terms.append("a.kind != 'longform'")
     params = []
     for key, value in (("subject", subject), ("kind", kind), ("folder", folder)):
         if value is not None:
@@ -31,6 +33,35 @@ def _rate(passed, reviewed):
     return passed / reviewed if reviewed else None
 
 
+def _ingredient_scope(subject, kind, folder, since):
+    where, args = _scope(subject, "still" if kind is None else kind, folder)
+    if since is not None:
+        where += " AND julianday(v.created_at)>=julianday(?)"
+        args.append(datetime.fromisoformat(since).isoformat())
+    return where, args
+
+
+def raw_path(key):
+    """Return a SQLite JSON path for one permitted top-level recorded field."""
+    if not _RAW_KEY.fullmatch(key):
+        raise ValueError("Invalid recorded field name")
+    return f'$."{key}"'
+
+
+def raw_keys(conn, *, subject=None, kind="still", folder=None, since=None):
+    """Find scalar fields covering half the reviewed cohort with 2–50 distinct values."""
+    where, args = _ingredient_scope(subject, kind, folder, since)
+    rows = conn.execute(f"""WITH reviewed AS MATERIALIZED (
+        SELECT a.recipe_id FROM asset a {_LATEST} WHERE {where} AND v.id IS NOT NULL),
+        groups AS (
+            SELECT j.key, count(*) AS n FROM reviewed JOIN recipe r ON r.id=reviewed.recipe_id
+            JOIN json_each(r.raw) j WHERE typeof(j.key)='text' AND j.type IN {_SCALARS}
+            GROUP BY j.key, CASE WHEN j.type='real' THEN 'integer' ELSE j.type END, j.value)
+        SELECT key FROM groups GROUP BY key HAVING count(*) BETWEEN 2 AND 50
+        AND 2*sum(n)>=(SELECT count(*) FROM reviewed) ORDER BY key""", args)
+    return [key for key, in rows if _RAW_KEY.fullmatch(key)]
+
+
 def _wilson(passed, n):
     if not n:
         return None
@@ -44,7 +75,7 @@ def _wilson(passed, n):
 
 def conditions(conn, *, subject=None, kind=None, folder=None, min_samples=1):
     """Group independent assets by seed-independent generation settings."""
-    where, args = _scope(subject, kind, folder)
+    where, args = _scope(subject, "still" if kind is None else kind, folder)
     rows = _rows(conn, f"""
         WITH groups AS (
             SELECT a.condition_key, min(a.id) AS asset_id, count(*) AS assets,
@@ -59,11 +90,14 @@ def conditions(conn, *, subject=None, kind=None, folder=None, min_samples=1):
     return rows
 
 
-def ingredients(conn, dimension, *, subject=None, kind=None, folder=None, min_samples=1, all=False, outcome=None):
+def ingredients(conn, dimension, *, subject=None, kind=None, folder=None, min_samples=1, all=False, outcome=None,
+                since=None):
     """Compare the latest verdicts with and without each ingredient value."""
-    where, args = _scope(subject, kind, folder)
+    where, args = _ingredient_scope(subject, kind, folder, since)
+    if dimension in SOURCE_DIMENSIONS:
+        where += " AND a.kind IN ('clip','longform')"
     if dimension.startswith("facet:"):
-        where += " AND a.kind='clip'"
+        where += " AND a.kind IN ('clip','longform')"
     if dimension == "folder":
         where += " AND a.folder!=''"
     measure = "v.passed"
@@ -71,9 +105,25 @@ def ingredients(conn, dimension, *, subject=None, kind=None, folder=None, min_sa
         measure = ("CASE WHEN v.id IS NOT NULL THEN EXISTS "
                    "(SELECT 1 FROM verdict_reason WHERE verdict_id=v.id AND reason_code=?) END")
         args.insert(0, outcome)
-    cohort = f"SELECT a.id,a.folder,a.recipe_id,{measure} AS passed FROM asset a {_LATEST} WHERE {where}"
+    cohort = f"SELECT a.id,a.parent_id,a.folder,a.recipe_id,a.template_id,{measure} AS passed FROM asset a {_LATEST} WHERE {where}"
     total, passes = conn.execute(f"SELECT count(passed),coalesce(sum(passed),0) FROM ({cohort})", args).fetchone()
-    if dimension in ("tag", "negative_tag"):
+    raw = dimension.startswith("raw:")
+    if raw:
+        path = raw_path(dimension[4:])
+        source = """(SELECT c.id,c.passed,json_extract(r.raw,?) AS scalar,json_type(r.raw,?) AS scalar_type
+                     FROM c JOIN recipe r ON r.id=c.recipe_id WHERE c.passed IS NOT NULL) c"""
+        args.extend((path, path))
+        value = "c.scalar"
+    elif dimension == "source_tag":
+        source, value = "c JOIN tag t ON t.asset_id=c.parent_id AND t.negative=0", "t.tag"
+    elif dimension == "source_model":
+        source, value = "c JOIN asset p ON p.id=c.parent_id JOIN recipe r ON r.id=p.recipe_id", "r.model"
+    elif kind == "longform" and dimension == "tag":
+        source = "c JOIN recipe r ON r.id=c.recipe_id JOIN json_each(shared_tags(r.prompt)) t"
+        value = "t.value"
+    elif dimension == "template":
+        source, value = "c JOIN template t ON t.id=c.template_id", "t.name"
+    elif dimension in ("tag", "negative_tag"):
         source = "c CROSS JOIN tag t ON t.asset_id=c.id AND t.negative=?"
         value = "t.tag"
         args.append(int(dimension == "negative_tag"))
@@ -82,9 +132,11 @@ def ingredients(conn, dimension, *, subject=None, kind=None, folder=None, min_sa
     elif dimension in SETTINGS:
         source = "c JOIN recipe r ON r.id=c.recipe_id"
         value = "r." + dimension
-    elif dimension == "lora":
-        source = """(SELECT DISTINCT c.id, c.passed, json_extract(j.value,'$.name') AS name
-                     FROM c JOIN recipe r ON r.id=c.recipe_id JOIN json_each(r.loras) j) c"""
+    elif dimension in ("lora", "source_lora"):
+        recipe = ("JOIN asset p ON p.id=c.parent_id JOIN recipe r ON r.id=p.recipe_id"
+                  if dimension == "source_lora" else "JOIN recipe r ON r.id=c.recipe_id")
+        source = f"""(SELECT DISTINCT c.id, c.passed, json_extract(j.value,'$.name') AS name
+                      FROM c {recipe} JOIN json_each(r.loras) j) c"""
         value = "c.name"
     elif dimension.startswith("facet:") and dimension[6:]:
         source = "c JOIN (SELECT DISTINCT asset_id,value FROM segment_facet WHERE key=?) f ON f.asset_id=c.id"
@@ -93,11 +145,17 @@ def ingredients(conn, dimension, *, subject=None, kind=None, folder=None, min_sa
     else:
         raise ValueError("Unknown dimension")
     minimum = min_samples if not all and dimension in ("tag", "negative_tag") else 0
+    predicate = f"c.scalar_type IN {_SCALARS}" if raw else f"{value} IS NOT NULL AND {value}!=''"
+    scalar_class = "CASE WHEN c.scalar_type='real' THEN 'integer' ELSE c.scalar_type END"
+    type_column = f", {scalar_class} AS scalar_class" if raw else ""
+    grouping = f"{value}, scalar_class" if raw else value
     rows = _rows(conn, f"""WITH c AS MATERIALIZED ({cohort})
-        SELECT {value} AS value, count(c.passed) AS with_reviewed, coalesce(sum(c.passed),0) AS with_passed
-        FROM {source} WHERE {value} IS NOT NULL GROUP BY {value}
-        HAVING count(c.passed)>=? ORDER BY with_reviewed DESC,value""", [*args, minimum])
+        SELECT {value} AS value{type_column}, count(c.passed) AS with_reviewed, coalesce(sum(c.passed),0) AS with_passed
+        FROM {source} WHERE {predicate} GROUP BY {grouping}
+        HAVING count(c.passed)>=? ORDER BY with_reviewed DESC,{grouping}""", [*args, minimum])
     for row in rows:
+        if raw and row.pop("scalar_class") in ("true", "false"):
+            row["value"] = bool(row["value"])
         reviewed, passed = row["with_reviewed"], row["with_passed"]
         without_reviewed, without_passed = total - reviewed, passes - passed
         with_rate = _rate(passed, reviewed)
@@ -115,7 +173,7 @@ def ingredients(conn, dimension, *, subject=None, kind=None, folder=None, min_sa
 
 def comparisons(conn, *, subject=None, kind=None, folder=None):
     """Count left/right outcomes by change and orient template pairs by stable ID."""
-    where, args = _scope(subject, kind or "longform", folder, include_longform=True)
+    where, args = _scope(subject, kind or "longform", folder)
     source = f""" FROM comparison c JOIN asset a ON a.id=c.a_id JOIN asset b ON b.id=c.b_id
         WHERE {where} AND a.kind IN ('longform','clip') AND b.kind=a.kind
         AND (b.kind!='clip' OR b.origin='standalone')"""
@@ -150,7 +208,7 @@ def utc_offset(minutes):
 def overview(conn, *, subject=None, kind=None, folder=None, offset_minutes=0):
     """Summarize current judgments, their local dates, and their failure reasons."""
     offset = utc_offset(offset_minutes)
-    where, args = _scope(subject, kind, folder, include_longform=True)
+    where, args = _scope(subject, kind, folder)
     source = f"FROM asset a {_LATEST}"
     rows = _rows(conn, f"""SELECT a.kind,count(*) AS assets,count(v.id) AS reviewed,
         coalesce(sum(v.passed),0) AS passed {source} WHERE {where} GROUP BY a.kind""", args)
