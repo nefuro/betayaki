@@ -74,10 +74,13 @@ def dispatch(handler, conn, route, params):
         raise ValueError("Invalid limit")
     sort = params.get("sort", "")
     endpoint = route.removeprefix("/api/stats/")
-    if read and endpoint in ("conditions", "ingredients"):
+    if read and endpoint == "raw-keys":
+        handler.respond(200, stats.raw_keys(conn, **scope, since=params.get("since")))
+    elif read and endpoint in ("conditions", "ingredients"):
         scope["min_samples"] = handler.server.config.min_samples
         rows = stats.conditions(conn, **scope) if endpoint == "conditions" else stats.ingredients(
-            conn, params.get("dimension", "tag"), outcome=params.get("outcome"), all=params.get("all") in ("1", "true"), **scope)
+            conn, params.get("dimension", "tag"), outcome=params.get("outcome"), since=params.get("since"),
+            all=params.get("all") in ("1", "true"), **scope)
         handler.respond(200, _order(rows, sort, limit))
     elif read and endpoint in ("overview", "comparisons"):
         if endpoint == "overview":

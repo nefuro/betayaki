@@ -192,6 +192,17 @@ class ServerTest(unittest.TestCase):
         self.assertIsNone(overview["folders"][0]["without_rate"])
         self.assertEqual(self.data("/api/stats/conditions?folder=v10"), [])
 
+    def test_recorded_field_routes(self):
+        with closing(db.connect(self.config.ledger_path)) as conn:
+            db.set_recipe(conn, self.long, raw={"group": "a"})
+            db.add_verdict(conn, self.long, True)
+            aid = db.upsert_asset(conn, "output", "alternate.mp4", kind="longform", subject="sample", source="test")
+            db.set_recipe(conn, aid, raw={"group": "b"})
+            db.add_verdict(conn, aid, False)
+        self.assertEqual(self.data("/api/stats/raw-keys?kind=longform&subject=sample"), ["group"])
+        self.assertEqual(self.data("/api/stats/raw-keys?kind=still"), [])
+        self.assertEqual(self.request("/api/stats/ingredients?kind=longform&dimension=raw:bad%20key")[0], 400)
+
     def test_statistics_routes(self):
         overview = self.data("/api/stats/overview?kind=still&subject=sample")
         self.assertEqual(overview["kinds"], [dict(kind="still", assets=1, reviewed=1, passed=1)])

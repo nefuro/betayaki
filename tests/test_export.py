@@ -108,6 +108,69 @@ class ExportTest(unittest.TestCase):
         self.assertEqual(list(outcomes["clip"]), ["passed", *codes[:10]])
         self.assertEqual(set(outcomes["longform"]), {"passed", "positive", "negative"})
 
+    def test_source_and_recorded_dimensions(self):
+        ids = []
+        for i in range(4):
+            bright = i < 2
+            parent = db.upsert_asset(self.conn, "output", f"sample-{i}.png", kind="still",
+                                     subject="source", source="test")
+            db.set_recipe(self.conn, parent, model="base" if bright else None,
+                          loras=[{"name": "detail"}, {"name": "detail"}] if bright else [])
+            db.replace_tags(self.conn, parent, [("light", not bright)])
+            db.add_verdict(self.conn, parent, not bright)
+            for kind, ext in [("clip", "clip"), ("longform", "video")]:
+                aid = db.upsert_asset(self.conn, "output", f"{ext}-{i}.mp4", kind=kind, subject="study",
+                                      folder="series", source="test", origin="standalone" if kind=="clip" else None,
+                                      parent_id=parent)
+                db.set_recipe(self.conn, aid, raw={"run.category": "first" if bright else "second"})
+                passed = bright if kind == "longform" else not bright
+                db.add_verdict(self.conn, aid, passed, reasons=[] if passed else ["negative"])
+                if kind == "longform":
+                    ids.append(aid)
+        data = export.summary(self.conn, self.config, export.Scope(subject="study"))
+        rows = data["associations"]
+        for dim, value in [("source_tag", "light"), ("source_model", "base"), ("source_lora", "detail"),
+                           ("raw:run.category", "first")]:
+            for kind, outcome, direction, diff in [("longform", "passed", "higher", 1),
+                    ("longform", "negative", "lower", -1), ("clip", "passed", "lower", -1)]:
+                with self.subTest(kind=kind, dim=dim, outcome=outcome):
+                    row, = rows[kind][outcome][dim][direction]
+                    self.assertEqual(row, dict(value=value, with_reviewed=2, without_reviewed=2,
+                                               with_rate=int(diff>0), without_rate=int(diff<0), difference=diff))
+        report = export.markdown(data)
+        self.assertIn("tags of the source image", report)
+        self.assertIn("recorded field: run.category", report)
+        for selection in [dict(source_tag="light"), dict(source_model="base"), dict(source_lora="detail"),
+                          dict(raw_key="run.category", raw_value='"first"')]:
+            items = Assets(self.conn, "").page(dict(kind="longform", **selection))["items"]
+            self.assertEqual({r["id"] for r in items}, set(ids[:2]))
+
+    def test_recorded_key_discovery(self):
+        for i in range(52):
+            aid = db.upsert_asset(self.conn, "output", f"field-{i}.mp4", kind="longform",
+                                  subject="fields", folder="first" if i < 26 else "second", source="test")
+            raw = {"constant": 3, "too_many": i, "fifty": i % 50, "numeric": [1, 1.0][i % 2],
+                   "typed": [True, 1, 1.0, "1"][i % 4], "bad key": i % 2, "x"*65: i % 2,
+                   "nested": {"key": i}, "list": [i], "blank": None, "dash-key.1": i % 2}
+            if i < 26:
+                raw["half"] = i % 2
+            if i < 25:
+                raw["rare"] = i % 2
+            db.set_recipe(self.conn, aid, raw=raw)
+            db.add_verdict(self.conn, aid, True)
+        filters = dict(subject="fields", kind="longform")
+        self.assertEqual(stats.raw_keys(self.conn, **filters), ["dash-key.1", "fifty", "half", "typed"])
+        self.assertIn("rare", stats.raw_keys(self.conn, folder="first", **filters))
+        self.assertNotIn("half", stats.raw_keys(self.conn, folder="second", **filters))
+        self.assertEqual(stats.raw_keys(self.conn, subject="fields", kind="still"), [])
+        self.assertEqual(stats.raw_keys(self.conn, since="2100-01-01", **filters), [])
+        rows = stats.ingredients(self.conn, "raw:typed", **filters)
+        counts = {(type(r["value"]), r["value"]): r["with_reviewed"] for r in rows}
+        self.assertEqual(counts, {(bool, True): 13, (int, 1): 26, (str, "1"): 13})
+        for key in ("", "bad key", 'x" OR 1=1', "x"*65):
+            with self.assertRaises(ValueError):
+                stats.ingredients(self.conn, "raw:"+key, **filters)
+
     def test_filters(self):
         for kwargs in [dict(subject="other"), dict(folder="second"), dict(kind="longform"),
                        dict(since="2026-01-03"), dict(since="2026-01-03T01:00:00+01:00")]:

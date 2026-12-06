@@ -115,13 +115,16 @@ def _associations(conn, config, scope):
         GROUP BY vr.reason_code ORDER BY count(DISTINCT scoped.id) DESC,vr.reason_code LIMIT 10""", args)
     result = {}
     dimensions = ["tag", "lora", *stats.SETTINGS, "folder", *("facet:" + f for f in config.facets)]
+    if scope.kind in ("clip", "longform"):
+        dimensions.extend(stats.SOURCE_DIMENSIONS)
+    filters = dict(kind=scope.kind, subject=scope.subject, folder=scope.folder, since=scope.since)
+    dimensions.extend("raw:" + key for key in stats.raw_keys(conn, **filters))
     if scope.kind == "longform":
         dimensions.append("template")
     for outcome in [None, *(code for code, in codes)]:
         dims = {}
         for dim in dimensions:
-            rows = stats.ingredients(conn, dim, kind=scope.kind, subject=scope.subject, folder=scope.folder,
-                                     since=scope.since, min_samples=config.min_samples, all=True, outcome=outcome)
+            rows = stats.ingredients(conn, dim, **filters, min_samples=config.min_samples, all=True, outcome=outcome)
             directions = {"higher": [], "lower": []}
             for row in rows:
                 if row["undecided"] or not row["difference"]:
@@ -179,6 +182,15 @@ def markdown(data):
     def rate(value):
         return "—" if value is None else f"{value:.1%}"
 
+    def dimension_name(dim):
+        if dim.startswith("raw:"):
+            return "recorded field: " + dim[4:]
+        if dim.startswith("facet:"):
+            return "segment facet: " + dim[6:]
+        return {"source_tag": "tags of the source image", "source_model": "model of the source image",
+                "source_lora": "LoRAs of the source image", "tag": "prompt tag", "lora": "LoRA",
+                "cfg": "guidance scale"}.get(dim, dim)
+
     lines = ["# Review digest", "", "## How to read this", "",
              "Associations are correlations over reviewed results. Small samples are omitted.", "",
              f"Generated {data['generated_at']}", "",
@@ -217,7 +229,7 @@ def markdown(data):
             ranked.sort(key=lambda item: -abs(item[1]["difference"]))
             total += len(ranked)
             for dim, r in ranked[:5]:
-                rows.append((outcome, dim, r["value"], rate(r["with_rate"]), r["with_reviewed"],
+                rows.append((outcome, dimension_name(dim), r["value"], rate(r["with_rate"]), r["with_reviewed"],
                              rate(r["without_rate"]), r["without_reviewed"], rate(r["difference"])))
         if rows:
             table(title, ["Outcome", "Ingredient", "Value", "With", "n", "Without", "n", "Difference"],

@@ -2,7 +2,7 @@
 import json
 from . import db
 from .paths import folder_sort_key
-from .stats import utc_offset
+from .stats import raw_path, utc_offset
 
 
 _SOURCE = """
@@ -69,6 +69,24 @@ class Assets:
         if "lora" in query:
             terms.append("EXISTS (SELECT 1 FROM json_each(r.loras) WHERE json_extract(value,'$.name')=?)")
             values.append(query["lora"])
+        if "source_tag" in query:
+            terms.append("EXISTS (SELECT 1 FROM tag WHERE asset_id=a.parent_id AND negative=0 AND tag=?)")
+            values.append(query["source_tag"])
+        if "source_model" in query or "source_lora" in query:
+            parent = "SELECT 1 FROM asset p JOIN recipe pr ON pr.id=p.recipe_id WHERE p.id=a.parent_id"
+            if "source_model" in query:
+                terms.append(f"EXISTS ({parent} AND pr.model=?)")
+                values.append(query["source_model"])
+            if "source_lora" in query:
+                terms.append(f"EXISTS ({parent} AND EXISTS (SELECT 1 FROM json_each(pr.loras) "
+                             "WHERE json_extract(value,'$.name')=?))")
+                values.append(query["source_lora"])
+        if "raw_key" in query:
+            path = raw_path(query["raw_key"])
+            value = json.loads(query["raw_value"])
+            types = {str: "('text')", bool: "('true','false')", int: "('integer','real')", float: "('integer','real')"}
+            terms.append(f"json_type(r.raw,?) IN {types[type(value)]} AND json_extract(r.raw,?)=?")
+            values.extend((path, path, value))
         if "reviewed" in query:
             terms.append({"yes": "v.id IS NOT NULL", "no": "v.id IS NULL"}[query["reviewed"]])
         if "tag" in query:

@@ -122,10 +122,19 @@ export async function render(container, params, signal) {
   if (tab === 'comparisons') select('kind', [['',t('longform')],['clip',t('clip')]]);
   let dimension = params.get('dimension') || 'tag';
   if (tab === 'ingredients') {
-    const marks = await api('reasons', {}, {signal});
+    const [marks, rawKeys] = await Promise.all([api('reasons', {}, {signal}), api('stats/raw-keys', scope, {signal})]);
     markOptions(select('outcome', [['', t('rate')]]), marks, params.get('outcome'));
-    const choices = scope.kind === 'longform' ? [...dimensions.filter(d => d !== 'negative_tag'), 'template'] : dimensions;
-    dimension = select('dimension', [...choices.map(d => [d,t(d)]), ...meta.facets.map(f => ['facet:'+f,f])]).value;
+    const choices = scope.kind === 'longform' ? [...dimensions.filter(d => d !== 'negative_tag'), 'template'] : [...dimensions];
+    if (scope.kind !== 'still') choices.push('source_tag', 'source_model', 'source_lora');
+    const field = select('dimension', [...choices.map(d => [d,t(d)]), ...meta.facets.map(f => ['facet:'+f,f])]);
+    if (rawKeys.length) {
+      const group = el('optgroup');
+      group.label = t('recordedFields');
+      for (const key of rawKeys) group.append(new Option(key, 'raw:'+key));
+      field.append(group);
+      if (rawKeys.some(key => 'raw:'+key === dimension)) field.value = dimension;
+    }
+    dimension = field.value;
     if (['tag','negative_tag'].includes(dimension)) {
       const label = el('label', t('rareTags'));
       const box = el('input');
@@ -231,6 +240,7 @@ export async function render(container, params, signal) {
         if (['tag','negative_tag'].includes(dimension)) filter = {tag:r.value,polarity:dimension==='tag' ? 0 : 1};
         if (dimension.startsWith('facet:')) filter = {facet:dimension.slice(6),value:r.value};
         if (dimension === 'template') filter = {template_name:r.value};
+        if (dimension.startsWith('raw:')) filter = {raw_key:dimension.slice(4), raw_value:JSON.stringify(r.value)};
         return browse({cohort:'independent',missing:'include',reviewed:'yes',...filter});
       },{with_rate:r=>rate(r.with_rate,r.interval,r.with_passed,r.with_reviewed),
          without_rate:r=>rate(r.without_rate,r.without_interval,r.without_passed,r.without_reviewed),
