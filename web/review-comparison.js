@@ -122,7 +122,7 @@ export function reviewComparison(item, facets, media, stage, signal) {
       session.signal.addEventListener('abort', () => {
         clearTimeout(timer);
         strip.remove();
-        sides.classList.remove('compare-players');
+        sides.classList.remove('compare-players', 'portrait-pair');
         media.controls = true;
         media.muted = muted;
       }, {once: true});
