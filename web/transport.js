@@ -2,8 +2,8 @@ import {t} from './i18n.js';
 import {button, el, number, toast} from './ui.js';
 import {timeline} from './timeline.js';
 
-export function transport(container, items, facets, signal) {
-  const sides = el('div', null, 'compare-players');
+export function transport(container, items, facets, signal, review = null) {
+  const sides = review?.sides ?? el('div', null, 'compare-players');
   const controls = el('div', null, 'transport');
   const seek = el('input');
   seek.type = 'range';
@@ -13,12 +13,13 @@ export function transport(container, items, facets, signal) {
   const readout = el('output');
   let playing = false;
   let animation = 0;
-  let position = 0;
+  let position = review?.media.currentTime ?? 0;
   let extent = 0;
   const players = items.map((item, i) => {
-    const side = el('section');
-    const media = el('video');
-    media.src = item.media_url;
+    const existing = i === 0 && review;
+    const side = existing ? review.side : el('section');
+    const media = existing ? review.media : el('video');
+    if (!existing) media.src = item.media_url;
     media.preload = 'auto';
     media.muted = true;
     media.playsInline = true;
@@ -27,14 +28,17 @@ export function transport(container, items, facets, signal) {
       sound.textContent = media.muted ? t('unmute') : t('mute');
     });
     const head = el('div', null, 'row');
-    head.append(el('h2', t(i ? 'right' : 'left') + ' · ' + item.relpath), sound);
-    side.append(head, media);
-    sides.append(side);
+    const label = existing ? t('underReview') : t(i ? 'right' : 'left');
+    head.append(el(review ? 'small' : 'h2', label + ' · ' + item.relpath), sound);
+    if (review) head.append(review.marks(item, signal));
+    side.prepend(head);
+    if (!existing) { side.append(media); sides.append(side); }
+    if (review) signal.addEventListener('abort', () => existing ? head.remove() : side.remove(), {once: true});
     return media;
   });
-  const tracks = items.map(item => timeline(item, facets, move));
+  const tracks = review ? [] : items.map(item => timeline(item, facets, move));
   function duration(i) {
-    return Number.isFinite(players[i].duration) ? players[i].duration : (items[i].duration_s || tracks[i].duration);
+    return Number.isFinite(players[i].duration) ? players[i].duration : (items[i].duration_s || tracks[i]?.duration || 0);
   }
   function paint() {
     seek.value = position;
@@ -42,7 +46,7 @@ export function transport(container, items, facets, signal) {
     tracks.forEach(track => track.update(position));
   }
   function layout() {
-    extent = Math.max(...players.map((_, i) => duration(i)));
+    extent = review ? duration(0) : Math.max(...players.map((_, i) => duration(i)));
     seek.max = extent;
     tracks.forEach((track, i) => track.layout(duration(i), extent));
     paint();
@@ -63,7 +67,7 @@ export function transport(container, items, facets, signal) {
   }
   function tick() {
     if (!playing) return;
-    const master = duration(0) >= duration(1) ? 0 : 1;
+    const master = review || duration(0) >= duration(1) ? 0 : 1;
     position = players[master].currentTime;
     const follower = players[1 - master];
     const target = Math.min(position, duration(1 - master));
@@ -90,17 +94,36 @@ export function transport(container, items, facets, signal) {
   const play = button(t('play'), toggle);
   const speed = el('select');
   speed.setAttribute('aria-label', t('speed'));
-  for (const value of [0.5, 1, 2]) speed.add(new Option(number(value) + '×', value, false, value === 1));
+  const rate = players[0].playbackRate;
+  for (const value of [...new Set([0.5, 1, 2, rate])].sort((a, b) => a - b)) speed.add(new Option(number(value) + '×', value, false, value === rate));
   speed.onchange = () => players.forEach(video => { video.playbackRate = Number(speed.value); });
   seek.oninput = () => move(Number(seek.value));
   controls.append(play, seek, readout, speed);
-  container.append(sides, controls);
+  if (!review) container.append(sides);
+  container.append(controls);
   tracks.forEach((track, i) => {
     track.element.setAttribute('aria-label', t(i ? 'right' : 'left'));
     container.append(track.element);
-    players[i].addEventListener('durationchange', layout, {signal});
   });
+  players.forEach(video => video.addEventListener('durationchange', layout, {signal}));
   layout();
-  signal.addEventListener('abort', pause, {once: true});
+  if (review) {
+    const [left, right] = players;
+    right.playbackRate = rate;
+    function align() {
+      right.currentTime = Number.isFinite(right.duration) ? Math.min(left.currentTime, right.duration) : left.currentTime;
+      position = left.currentTime;
+      paint();
+    }
+    right.addEventListener('loadedmetadata', align, {signal});
+    left.addEventListener('seeking', align, {signal});
+    align();
+    if (!left.paused) toggle();
+    signal.addEventListener('abort', () => {
+      playing = false;
+      cancelAnimationFrame(animation);
+      right.pause();
+    }, {once: true});
+  } else signal.addEventListener('abort', pause, {once: true});
   return toggle;
 }

@@ -59,12 +59,14 @@ A 44 px top bar: the name at the left, then the sections (Browse, Review, Compar
 - Below the note and undo controls, sections stack in one column. On desktop, 700 px of information width puts settings, related assets and history on the left, with prompts, metrics and the raw record on the right. At 1050 px the prompt and current segment get their own middle column. At 1400 px settings stand alone, followed by the prompt and current segment, then the negative prompt and metrics, then related assets, history and the raw record. Empty columns collapse.
 - Settings as a two-column definition list: model, steps, cfg, sampler, scheduler, seed, size, LoRAs. Each value is a link that filters Browse by that value.
 - Prompt and negative prompt as tag chips that wrap; a toggle switches to the raw text; a copy button for each. Tags are links to Browse filtered by that tag.
-- Below: source and derived assets as a small strip of thumbnails, the verdict history, and a collapsed raw record.
+- Below: a linked source thumbnail up to 132 px square and small thumbnails for derived assets, the verdict history, and a collapsed raw record.
 - The next asset in the queue is preloaded.
 
 ## Long video
 
 The review layout with a timeline under the player: one block per segment, width proportional to duration, labelled with its first facet values; the block under the playhead is outlined in `--accent`. Clicking a block seeks. The right panel shows the shared prompt once, then the current segment's prompt and facets, updating as the video plays. Marks are attached to the segment under the playhead, shown as a tick in their polarity colour on that block. `Space` plays and pauses, `,` and `.` step to the previous and next segment.
+
+Choose **Compare** beside a video from the same source to watch it alongside the video under review. Each sibling and each player shows its latest outcome and BAD marks, with segment numbers where available. Expand +N for more than six marks. The Include GOOD setting is remembered in this browser. Both players share playback controls. The timeline, marks and review keys still apply to the left video. Record a preference in the strip, open the full settings comparison, or press Escape to return to one player.
 
 ## Compare
 
