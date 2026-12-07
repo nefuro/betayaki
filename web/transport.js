@@ -28,14 +28,26 @@ export function transport(container, items, facets, signal, review = null) {
       sound.textContent = media.muted ? t('unmute') : t('mute');
     });
     const head = el('div', null, 'row');
-    const label = existing ? t('underReview') : t(i ? 'right' : 'left');
-    head.append(el(review ? 'small' : 'h2', label + ' · ' + item.relpath), sound);
-    if (review) head.append(review.marks(item, signal));
+    let label = existing ? t('underReview') : t(i ? 'right' : 'left');
+    if (existing && !item.latest_verdict) label += ' · ' + t('pending');
+    if (review) {
+      const title = el('small', label, 'player-label');
+      title.append(el('span', item.relpath));
+      title.title = item.relpath;
+      head.append(title, sound, review.marks(item, signal));
+      signal.addEventListener('abort', () => (existing ? head : side).remove(), {once: true});
+    } else head.append(el('h2', label + ' · ' + item.relpath), sound);
     side.prepend(head);
     if (!existing) { side.append(media); sides.append(side); }
-    if (review) signal.addEventListener('abort', () => existing ? head.remove() : side.remove(), {once: true});
     return media;
   });
+  function arrange() {
+    const {width, height} = items[0];
+    const portrait = width > 0 && height > 0 ? height > width : players[0].videoHeight > players[0].videoWidth;
+    sides.classList.toggle('portrait-pair', portrait);
+  }
+  arrange();
+  players[0].addEventListener('loadedmetadata', arrange, {signal});
   const tracks = review ? [] : items.map(item => timeline(item, facets, move));
   function duration(i) {
     return Number.isFinite(players[i].duration) ? players[i].duration : (items[i].duration_s || tracks[i]?.duration || 0);

@@ -66,11 +66,11 @@ A 44 px top bar: the name at the left, then the sections (Browse, Review, Compar
 
 The review layout with a timeline under the player: one block per segment, width proportional to duration, labelled with its first facet values; the block under the playhead is outlined in `--accent`. Clicking a block seeks. The right panel shows the shared prompt once, then the current segment's prompt and facets, updating as the video plays. Marks are attached to the segment under the playhead, shown as a tick in their polarity colour on that block. `Space` plays and pauses, `,` and `.` step to the previous and next segment.
 
-Choose **Compare** beside a video from the same source to watch it alongside the video under review. Each sibling and each player shows its latest outcome and BAD marks, with segment numbers where available. Expand +N for more than six marks. The Include GOOD setting is remembered in this browser. Both players share playback controls. The timeline, marks and review keys still apply to the left video. Record a preference in the strip, open the full settings comparison, or press Escape to return to one player.
+Choose **Compare** beside a video from the same source to watch it alongside the video under review. Each sibling and each player shows its latest outcome and BAD marks, with segment numbers where available. Expand +N for more than six marks. The Include GOOD setting is remembered in this browser. Portrait video pairs sit side by side. Landscape and square videos stack with the video under review on top. The first video determines the arrangement on both comparison views. Both players share playback controls. The timeline, marks and review keys still apply to the left video. Record a preference in the strip, open the full settings comparison, or press Escape to return to one player.
 
 ## Compare
 
-Two players side by side with one shared transport (play, pause, seek, speed) and one shared timeline; settings shown as a diff table with only the differing rows expanded. `1` left wins, `2` right wins, `0` draw.
+Two equally sized players with one shared transport (play, pause, seek, speed) and one shared timeline; settings shown as a diff table with only the differing rows expanded. `1` left wins, `2` right wins, `0` draw.
 
 ## Statistics
 
