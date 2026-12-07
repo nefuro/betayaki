@@ -25,7 +25,9 @@ export async function render(container, params, signal) {
   form.append(visibility);
   if (Object.values(meta.counts).every(count => count === 0)) {
     form.append(group);
-    content.append(form, el('p', t('emptyRoot')), el('p', t('emptyImport')));
+    content.append(form);
+    if (meta.can_manage_roots) content.append(link(t('libraryFolders'), hash('settings')));
+    else content.append(el('p', t('emptyRoot')), el('p', t('emptyImport')));
     return;
   }
   const kinds = el('div', null, 'segmented');
@@ -167,8 +169,10 @@ export async function render(container, params, signal) {
       } catch { /* Keep the placeholder for an unavailable thumbnail. */ }
       image.replaceWith(el('span', t('noPreview'), 'placeholder'));
     };
-    if (asset.missing_since) cell.append(el('span', asset.relpath, 'placeholder'));
-    else {
+    if (asset.missing_since || asset.folder_unconfigured) {
+      const note = asset.folder_unconfigured ? ' - ' + t('rootUnconfigured') : '';
+      cell.append(el('span', asset.relpath + note, 'placeholder'));
+    } else {
       image.src = asset.thumbnail_url;
       cell.append(image);
     }

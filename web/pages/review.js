@@ -213,7 +213,8 @@ export async function render(container, params, signal) {
   const draft = takeDraft(item.id);
   if (!draft && queue && !item.position) { await first(); return; }
   const recipe = item.recipe || {};
-  if (item.missing_since) {
+  if (item.missing_since || item.folder_unconfigured) {
+    if (item.folder_unconfigured) container.append(el('p', t('rootUnconfigured')));
     const remove = button(t('removeAsset'), async () => {
       if (!remove.dataset.confirm) {
         remove.dataset.confirm = '1';
@@ -227,7 +228,8 @@ export async function render(container, params, signal) {
         location.hash = back;
       } catch { remove.disabled = false; toast(t('error')); }
     });
-    container.append(el('h1', item.relpath), el('p', t('missing')), settings(recipe, item), verdictHistory(item), remove);
+    container.append(el('h1', item.relpath), el('p', t('missing')), settings(recipe, item), verdictHistory(item));
+    if (!item.folder_unconfigured) container.append(remove);
     return;
   }
   container.className = 'light-table';

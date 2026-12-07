@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from itertools import islice
 
 from . import stats
+from .library import effective_roots
 
 
 @dataclass(frozen=True)
@@ -74,14 +75,18 @@ def _record(conn, row):
                 template=row["template"], source=source, history_count=row["history_count"])
 
 
-def verdicts(conn, scope=Scope()):
+def verdicts(conn, scope=Scope(), *, config=None):
+    names = {r.name for r in effective_roots(conn, config)} if config is not None else None
     source, args = _source(scope)
     rows = conn.execute(f"""SELECT a.*,v.id AS vid,v.outcome,v.passed,v.note,v.created_at,v.caused_by_asset_id,
         (SELECT name FROM template WHERE id=a.template_id) AS template,
         (SELECT count(*) FROM verdict WHERE asset_id=a.id) AS history_count
         {source} AND v.id IS NOT NULL ORDER BY v.created_at DESC,v.id DESC""", args)
     for row in rows:
-        yield _record(conn, row)
+        record = _record(conn, row)
+        if names is not None and row["root"] not in names:
+            record["asset"]["missing"] = True
+        yield record
 
 
 def _mark_counts(conn, scope):
@@ -163,7 +168,7 @@ def summary(conn, config, scope=Scope()):
     note_count = notes[0]["total"] if notes else 0
     for note in notes:
         del note["total"]
-    recent = list(islice(verdicts(conn, scope), min(scope.limit, 2**63-1)))
+    recent = list(islice(verdicts(conn, scope, config=config), min(scope.limit, 2**63-1)))
     for record in recent:
         for part in [record["recipe"], *record["segments"]]:
             for key in ("prompt", "negative"):
@@ -269,6 +274,6 @@ def markdown(data):
     return "\n".join(lines) + "\n"
 
 
-def json_lines(conn, scope):
-    for record in verdicts(conn, scope):
+def json_lines(conn, scope, *, config=None):
+    for record in verdicts(conn, scope, config=config):
         yield json.dumps(record, ensure_ascii=False) + "\n"

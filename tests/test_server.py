@@ -13,6 +13,7 @@ from contextlib import closing, redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
+from urllib.parse import urlencode
 
 from betayaki import config, db
 from betayaki.server import create_server, serve
@@ -67,6 +68,82 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(status, 200)
         return json.loads(body)
 
+    def test_library_folder_lifecycle(self):
+        from test_importers import chunk, graph, png
+        folder = self.config.ledger_path.parent / "library"
+        target = folder / "group" / "take" / "image.png"
+        target.parent.mkdir(parents=True)
+        png(target, chunk(b"tEXt", b"prompt\0" + json.dumps(graph()).encode()))
+        other = Path(self.config.roots[0].path) / "other.png"
+        other.write_bytes(target.read_bytes())
+
+        def write(route, method, data=None, status=200):
+            result, _, body = self.request(route, method, data or {}, {"Content-Type": "application/json"})
+            self.assertEqual(result, status, body)
+
+        def scan(name):
+            write("/api/import", "POST", dict(root=name), 202)
+            self.server.scan_thread.join(5)
+            self.assertEqual(self.data("/api/import")["state"], "done")
+
+        payload = dict(name="library", path=str(folder))
+        write("/api/roots", "POST", payload, 201)
+        write("/api/roots/output", "PATCH", {}, 409)
+        scan("library")
+        self.assertEqual(self.data("/api/assets?root=output&q=other.png")["total"], 0)
+        item, = self.data("/api/assets?root=library")["items"]
+        aid = item["id"]
+        self.assertEqual(self.request(f"/media/{aid}")[2], target.read_bytes())
+        write(f"/api/assets/{aid}/verdict", "POST", dict(outcome="pass"), 201)
+        write("/api/roots/library", "PATCH", dict(name="renamed", subject="fixed", folder_depth=2))
+        item = self.data(f"/api/assets/{aid}")
+        self.assertEqual((item["root"], item["subject"], item["folder"]), ("renamed", "fixed", "group/take"))
+        write("/api/roots/renamed", "DELETE")
+        self.assertEqual(self.data("/api/assets?root=renamed")["total"], 0)
+        item, = self.data("/api/assets?missing=only&root=renamed")["items"]
+        self.assertTrue(item["folder_unconfigured"])
+        self.assertEqual(item["latest_verdict"]["outcome"], "pass")
+        self.assertIsNone(item["missing_since"])
+        exported = [json.loads(line) for line in self.request("/api/agent/verdicts")[2].splitlines()]
+        self.assertTrue(next(r for r in exported if r["asset"]["root"] == "renamed")["asset"]["missing"])
+        write("/api/roots", "POST", dict(payload, name="renamed"), 201)
+        scan("renamed")
+        item, = self.data("/api/assets?root=renamed")["items"]
+        self.assertEqual((item["id"], item["subject"], item["folder"]), (aid, "group", "take"))
+        other.unlink()
+        target.rename(other)
+        scan("output")
+        moved, = self.data("/api/assets?root=output&q=other.png")["items"]
+        self.assertEqual(moved["latest_verdict"]["outcome"], "pass")
+
+    def test_folder_permissions_and_picker(self):
+        self.server.allowed_hosts.add("library.example")
+        route = "/api/roots"
+        self.server.picker = lambda path: "selected"
+        for mode in ("local", "any", "off"):
+            self.server.config = replace(self.config, server=replace(self.config.server, manage_roots=mode))
+            for host in ("localhost:123", "127.0.0.1", "[::1]", "library.example"):
+                local = host != "library.example"
+                manage = mode == "any" or mode == "local" and local
+                headers = {"Host": host, "Content-Type": "application/json"}
+                for platform in ("win32", "linux"):
+                    with self.subTest(mode=mode, host=host, platform=platform), patch("betayaki.server.sys.platform", platform):
+                        info = json.loads(self.request(route, headers=headers)[2])
+                        self.assertEqual(info["can_manage"], manage)
+                        self.assertEqual(info["native_picker"], manage and local and platform == "win32")
+                        status, _, body = self.request("/api/fs/pick", "POST", {}, headers)
+                        self.assertEqual(status, 404 if platform != "win32" else 200 if manage and local else 403)
+                        if status == 200:
+                            self.assertEqual(json.loads(body)["path"], "selected")
+                self.assertEqual(self.request("/api/fs?" + urlencode({"path": self.config.roots[0].path}), headers=headers)[0], 200 if manage else 403)
+        self.server.config = self.config
+        headers = {"Content-Type": "application/json", "Origin": "http://library.example"}
+        for path, method in ((route, "POST"), (route + "/output", "PATCH"), (route + "/output", "DELETE"),
+                             (route + "/preview", "POST"), ("/api/import", "POST")):
+            self.assertEqual(self.request(path, method, {}, headers)[0], 403)
+        with self.server.pick_lock, patch("betayaki.server.sys.platform", "win32"):
+            self.assertEqual(self.request("/api/fs/pick", "POST", {}, {"Content-Type": "application/json"})[0], 409)
+
     def test_linked_rejection_and_undo(self):
         source = f"/api/assets/{self.still}"
         clip = f"/api/assets/{self.clip}"
@@ -109,6 +186,8 @@ class ServerTest(unittest.TestCase):
             recorded = video("v2", "record", 100)
             tied = video("v2.5", "equal", 20)
             latest = video("v2.10", "last", 30)
+            conn.execute("INSERT INTO root(name,path) VALUES ('library',?)", (str(self.config.ledger_path.parent),))
+            conn.execute("UPDATE asset SET root='library' WHERE id=?", (recorded,))
             conn.execute("UPDATE asset SET source='sidecar' WHERE id=?", (recorded,))
             db.set_recipe(conn, recorded, raw={"created_at": "1970-01-01T01:00:20+01:00"})
             conn.commit()
@@ -303,10 +382,10 @@ class ServerTest(unittest.TestCase):
         entered, release = threading.Event(), threading.Event()
         headers = {"Content-Type":"application/json"}
 
-        def delayed(*args):
+        def delayed(*args, **kwargs):
             entered.set()
             release.wait(5)
-            return scan(*args)
+            return scan(*args, **kwargs)
 
         def finish():
             for _ in range(200):

@@ -349,3 +349,13 @@ body:has(.compare-players.portrait-pair) .position-label > :last-child { display
 .schematic i { flex: 1; background: var(--accent); }
 .settings-page dd { margin: 0 0 var(--sm); overflow-wrap: anywhere; }
 @media (max-width: 600px) { .setting-row { grid-template-columns: 1fr; } }
+
+.root-form { display: grid; gap: .65rem; max-width: 38rem; padding-block: 1rem; }
+.root-form label { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.root-form input[type="text"] { min-width: 0; flex: 1; }
+.root-form input[type="number"] { width: 5rem; }
+.root-form button { justify-self: start; }
+.folder-chooser { max-width: min(42rem, 90vw); color: inherit; background: var(--surface); }
+.folder-chooser nav, .folder-entries { display: flex; gap: .35rem; flex-wrap: wrap; margin-block: .75rem; }
+.folder-entries { display: grid; max-height: 50vh; overflow: auto; }
+.folder-entries button { text-align: start; }

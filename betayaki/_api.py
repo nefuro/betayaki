@@ -52,9 +52,16 @@ def _generation_order(asset):
 
 
 class Assets:
-    def __init__(self, conn, base):
+    def __init__(self, conn, base, roots=None):
         self.conn = conn
         self.base = base
+        self.root_names = None if roots is None else {r.name for r in roots}
+
+    def present(self):
+        if self.root_names is None:
+            return "a.missing_since IS NULL", []
+        return ("(a.missing_since IS NULL AND a.root IN (SELECT value FROM json_each(?)))",
+                [json.dumps(sorted(self.root_names))])
 
     def rows(self, sql, *params):
         return [dict(row) for row in self.conn.execute(sql, params)]
@@ -68,6 +75,7 @@ class Assets:
             WHERE {where} ORDER BY a.id {order} LIMIT ?
         """, *params, limit)
         for row in rows:
+            row["folder_unconfigured"] = self.root_names is not None and row["root"] not in self.root_names
             verdict_id = row.pop("verdict_id")
             verdict = {k: row.pop(k) for k in ("passed", "outcome", "note", "created_at")}
             row["latest_verdict"] = dict(verdict, id=verdict_id) if verdict_id else None
@@ -92,9 +100,10 @@ class Assets:
             query = dict(query, reviewed="no")
         query = {k: v for k, v in query.items() if k in _FILTER_KEYS and v}
         terms = ["1"]
-        if query.get("missing") != "include":
-            terms.append("a.missing_since IS NOT NULL" if query.get("missing") == "only" else "a.missing_since IS NULL")
         values = []
+        if query.get("missing") != "include":
+            present, values = self.present()
+            terms.append("NOT (" + present + ")" if query.get("missing") == "only" else present)
         for key, column in _COLUMNS:
             if key in query:
                 terms.append(column + "=?")
@@ -223,8 +232,9 @@ class Assets:
                 "SELECT idx FROM segment WHERE asset_id=? AND clip_id=? ORDER BY idx", (video["id"], aid))]
         item["previous_version"] = None
         if item["kind"] != "still" and item["parent_id"] is not None:
-            siblings = self.select("a.kind=? AND a.parent_id=? AND a.id<>? AND a.missing_since IS NULL",
-                                   (item["kind"], item["parent_id"], aid), limit=-1)
+            present, args = self.present()
+            siblings = self.select("a.kind=? AND a.parent_id=? AND a.id<>? AND " + present,
+                                   (item["kind"], item["parent_id"], aid, *args), limit=-1)
             created = dict(self.conn.execute("""SELECT a.id,json_extract(r.raw,'$.created_at') FROM asset a
                 JOIN recipe r ON r.id=a.recipe_id WHERE a.source='sidecar' AND a.parent_id=? AND a.kind=?""",
                 (item["parent_id"], item["kind"])))
@@ -278,9 +288,10 @@ class Assets:
         folders = self.rows(f"SELECT a.folder, count(*) AS count {_SOURCE} "
                             f"WHERE {where} AND a.folder!='' GROUP BY a.folder", *args)
         folders.sort(key=lambda row: folder_sort_key(row["folder"]))
+        present, args = self.present()
         return dict(filters=self.saved_filters(), query=canonical_query(query), folders=folders,
                     locale=config.locale, facets=config.facets, roots=[r.name for r in config.roots],
                     subjects=[r[0] for r in self.conn.execute("SELECT DISTINCT subject FROM asset ORDER BY subject")],
                     reasons=reasons, categories=list(db.categories(self.conn, config.mark_categories).values()),
-                    missing=self.conn.execute("SELECT count(*) FROM asset WHERE missing_since IS NOT NULL").fetchone()[0],
+                    missing=self.conn.execute("SELECT count(*) FROM asset a WHERE NOT (" + present + ")", args).fetchone()[0],
                     counts=counts, reviewed=reviewed)

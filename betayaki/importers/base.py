@@ -5,10 +5,11 @@ import json
 import os
 import sys
 from stat import S_ISREG
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from typing import Callable, Protocol
 
+from ..library import effective_roots, labels
 from .. import db, paths
 from ..fingerprint import fingerprint
 from ..reconcile import reconcile
@@ -148,7 +149,7 @@ def _store(conn, root, rel, rec, source, stat, refs):
                                     "WHERE a.root=? AND a.relpath=?", (root.name, rel)).fetchone()
             if previous and json.loads(previous["segments"] or "[]") == timeline:
                 template = previous["id"]
-    subject = root.subject if root.subject is not None else paths.subject_of(rel, root.subject_depth)
+    subject, folder = labels(root, rel)
     old = conn.execute("SELECT file_size,file_mtime,fingerprint FROM asset WHERE root=? AND relpath=?",
                        (root.name, rel)).fetchone()
     size, mtime, value = old or (None, None, None)
@@ -157,7 +158,7 @@ def _store(conn, root, rel, rec, source, stat, refs):
             value = fingerprint(paths.to_file(root, rel))
         size, mtime = stat.st_size, stat.st_mtime
     asset = db.upsert_asset(conn, root.name, rel, kind=rec.kind, origin=rec.origin,
-                            subject=subject, folder=paths.folder_of(rel, root), source=source,
+                            subject=subject, folder=folder, source=source,
                             template_id=template, condition_key=condition_key(rec),
                             width=rec.width, height=rec.height, fps=rec.fps, duration_s=rec.duration_s,
                             record_status=rec.record_status, file_size=size, file_mtime=mtime)
@@ -223,7 +224,7 @@ def _write_records(conn, ctx, rel, record, source, stat, roots, pending, unresol
             else:
                 _store(conn, ctx.root, rel, rec, source, stat, pending)
             continue
-        key = paths.resolve(absolute, ctx.config.roots)
+        key = paths.resolve(absolute, roots.values())
         if key is None:
             unresolved.append(f"{rel}: {absolute}")
             if rec is record:
@@ -308,9 +309,12 @@ def _import_file(conn, file, rel, ctx, modules, roots, refs, report, stat, obser
 
 def scan(conn, config, *, root_name=None, full=False, importers=None) -> Report:
     from . import sidecar
+    effective = effective_roots(conn, config)
+    if isinstance(config, Config):
+        config = replace(config, roots=effective)
     report = Report()
     modules = load_importers(config) if importers is None else list(importers)
-    roots = {root.name: root for root in config.roots}
+    roots = {root.name: root for root in effective}
     if root_name is not None and root_name not in roots:
         raise ValueError(f"Unknown root: {root_name}")
     selected = sorted(roots) if root_name is None else [root_name]
@@ -338,6 +342,6 @@ def scan(conn, config, *, root_name=None, full=False, importers=None) -> Report:
         except Exception as exc:
             report.failed += 1
             report.reasons.append(f"{name}/{rel}: {exc}")
-    _link(conn, config.roots, refs, report)
+    _link(conn, effective, refs, report)
     reconcile(conn, roots, observed, original, report)
     return report

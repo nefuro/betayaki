@@ -22,6 +22,7 @@ class Server:
     port: int
     base_path: str
     allowed_hosts: tuple[str, ...] = ()
+    manage_roots: str = "local"
 
 
 @dataclass(frozen=True)
@@ -95,6 +96,9 @@ def load(path: str | Path | None = None) -> Config:
         roots.append(Root(name, prefix, depth, _strings(root, "aliases", []), subject, folder_depth))
         names.add(name)
     server = _get(data, "server", {})
+    manage = _get(server, "manage_roots", "local")
+    if manage not in ("local", "any", "off"):
+        raise ValueError("manage_roots must be local, any or off")
     port = _get(server, "port", 8095)
     if not 1 <= port <= 65535:
         raise ValueError("port must be between 1 and 65535")
@@ -108,7 +112,7 @@ def load(path: str | Path | None = None) -> Config:
     return Config(
         locale, samples, _strings(data, "facets", ["motion", "camera", "pose", "expression", "audio"]),
         Server(_get(server, "host", "127.0.0.1"), port, _get(server, "base_path", ""),
-               _strings(server, "allowed_hosts", [])),
+               _strings(server, "allowed_hosts", []), manage),
         tuple(roots), path.parent / _get(data, "ledger_path", "betayaki.sqlite"),
         path.parent / _get(data, "thumbs_path", "thumbs"),
         path.parent / _get(data, "importers_path", "importers"),

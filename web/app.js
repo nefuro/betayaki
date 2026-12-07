@@ -66,13 +66,13 @@ await language((await metadata.catch(() => ({locale: 'en'}))).locale);
 document.title = document.querySelector('#brand').textContent = t('brand');
 const reimport = document.querySelector('#reimport');
 reimport.textContent = t('reimport');
-async function monitor(start) {
+async function monitor(start, root) {
   reimport.disabled = true;
   try {
     let job;
     if (start) {
-      try { job = await mutate('import', 'POST', {}); }
-      catch (error) { if (error.message !== '409') throw error; }
+      try { job = await mutate('import', 'POST', root ? {root} : {}); }
+      catch (error) { if (error.message !== '409' || root) throw error; }
     }
     job ??= await api('import');
     if (!start && job.state !== 'running') return;
@@ -91,6 +91,7 @@ async function monitor(start) {
   } catch { toast(t('error')); }
   finally { reimport.disabled = false; reimport.classList.remove('running'); }
 }
+window.addEventListener('import-root', event => monitor(true, event.detail));
 reimport.onclick = () => monitor(true);
 monitor(false);
 counts();

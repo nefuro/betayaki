@@ -354,8 +354,16 @@ def _linked_rejections(conn, locale, roots):
     conn.execute("CREATE UNIQUE INDEX verdict_cause ON verdict(caused_by_verdict_id)")
 
 
+def _library_roots(conn, locale, roots):
+    conn.execute("""CREATE TABLE root (
+        name TEXT PRIMARY KEY, path TEXT NOT NULL, subject TEXT,
+        subject_depth INTEGER NOT NULL DEFAULT 1, folder_depth INTEGER NOT NULL DEFAULT 1,
+        aliases TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+
+
 _MIGRATIONS = (_initial_schema, _file_size, _scan_files, _rescan_image_metadata, _comparison_ids,
-               _tag_positions, _asset_folders, _shared_marks, _mark_categories, _disabled_categories, _asset_presence, _identity, _saved_filters, _filter_bar, _outcomes, _linked_rejections)
+               _tag_positions, _asset_folders, _shared_marks, _mark_categories, _disabled_categories, _asset_presence, _identity, _saved_filters, _filter_bar, _outcomes, _linked_rejections, _library_roots)
 
 
 def init(conn, locale, roots=(), mark_categories=None):
