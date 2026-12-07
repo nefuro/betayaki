@@ -67,6 +67,40 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(status, 200)
         return json.loads(body)
 
+    def test_saved_filters(self):
+        headers = {"Content-Type": "application/json"}
+        def change(method, data, key="", expected=200):
+            status, _, body = self.request("/api/filters" + key, method, data, headers)
+            self.assertEqual(status, expected, body)
+            return json.loads(body)
+
+        query = "tag=a%2Bb&cellSize=90&limit=2&kind=still&subject=&q=a+b%2Fc&after=1&id=9&queue=1"
+        first = change("POST", {"name": "  First ", "query": query}, expected=201)
+        key = "/" + str(first["id"])
+        self.assertEqual(first["name"], "First")
+        self.assertEqual(first["query"], "kind=still&q=a+b%2Fc&tag=a%2Bb")
+        self.assertEqual(self.data("/api/meta?" + query)["query"], first["query"])
+        self.assertEqual(change("POST", {"name": "first", "query": ""}, expected=409)["error"],
+                         "duplicateFilterName")
+        self.assertIn("unknown_key", change("PATCH", {"query": "unknown_key=1"}, key, 400)["error"])
+        for invalid in (" ", "x" * 61):
+            change("PATCH", {"name": invalid}, key, 400)
+        second = change("POST", {"name": "Second", "query": ""}, expected=201)
+        changed = change("PATCH", {"name": "Renamed", "query": "reason=still_broken_hands", "position": 1}, key)
+        self.assertEqual(changed["name"], "Renamed")
+        rows = self.data("/api/filters")
+        self.assertEqual([(r["id"], r["position"]) for r in rows], [(second["id"], 0), (first["id"], 1)])
+        self.assertEqual(self.data("/api/meta")["filters"], rows)
+        self.assertEqual(self.request("/api/reasons/still_broken_hands", "DELETE", None, headers)[0], 200)
+        self.assertEqual(self.data("/api/assets?" + changed["query"])["items"], [])
+        self.assertEqual(self.data("/api/filters")[1], changed)
+        for method, path in (("POST", ""), ("PATCH", key), ("DELETE", key)):
+            status, _, _ = self.request("/api/filters" + path, method, {},
+                                        dict(headers, Origin="https://example.invalid"))
+            self.assertEqual(status, 403)
+        change("DELETE", {}, "/" + str(second["id"]))
+        self.assertEqual([(r["name"], r["position"]) for r in self.data("/api/filters")], [("Renamed", 0)])
+
     def test_agent_routes_and_logging(self):
         class ClosedConsole:
             def write(self, line):

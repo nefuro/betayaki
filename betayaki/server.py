@@ -21,7 +21,7 @@ from pathlib import Path, PureWindowsPath
 from urllib.parse import parse_qsl, unquote
 
 from . import db, export, paths
-from ._api import Assets
+from ._api import Assets, canonical_query
 from . import _stats_api
 
 _THUMB_SLOTS = threading.BoundedSemaphore(4)
@@ -216,6 +216,59 @@ class _Handler(BaseHTTPRequestHandler):
                     pairs.append(pair)
             verdict = db.add_verdict(assets.conn, aid, data["passed"], note, pairs)
         self.respond(201, {"id": verdict})
+
+    def saved_filter(self, assets, filter_id):
+        method = self.command
+        if filter_id is None and method in ("GET", "HEAD"):
+            return self.respond(200, assets.saved_filters())
+        if method not in (("POST",) if filter_id is None else ("PATCH", "DELETE")):
+            raise _Error(404)
+        self.check_origin()
+        data = {} if method == "DELETE" else self.json_body()
+        allowed = {"name", "query"} if method == "POST" else {"name", "query", "position"}
+        if data.keys() - allowed or (method == "POST" and data.keys() != allowed):
+            raise _Error(400)
+        if "name" in data:
+            if not isinstance(data["name"], str) or not 1 <= len(data["name"].strip()) <= 60:
+                raise _Error(400)
+            data["name"] = data["name"].strip()
+        if "query" in data:
+            if not isinstance(data["query"], str):
+                raise _Error(400)
+            try:
+                data["query"] = canonical_query(dict(parse_qsl(data["query"], keep_blank_values=True)), strict=True)
+            except ValueError as exc:
+                return self.respond(400, {"error": str(exc)})
+        conn = assets.conn
+        try:
+            with conn:
+                conn.execute("BEGIN IMMEDIATE")
+                ids = [row["id"] for row in assets.saved_filters()]
+                if method == "POST":
+                    filter_id = conn.execute("INSERT INTO saved_filter(name,query,position) VALUES (?,?,?)",
+                                             (data["name"], data["query"], len(ids))).lastrowid
+                elif filter_id not in ids:
+                    raise _Error(404)
+                elif method == "DELETE":
+                    conn.execute("DELETE FROM saved_filter WHERE id=?", (filter_id,))
+                    ids.remove(filter_id)
+                else:
+                    conn.execute("""UPDATE saved_filter SET name=coalesce(?,name), query=coalesce(?,query),
+                                    updated_at=CURRENT_TIMESTAMP WHERE id=?""",
+                                 (data.get("name"), data.get("query"), filter_id))
+                    if "position" in data:
+                        position = data["position"]
+                        if type(position) is not int or not 0 <= position < len(ids):
+                            raise _Error(400)
+                        ids.remove(filter_id)
+                        ids.insert(position, filter_id)
+                if method == "DELETE" or "position" in data:
+                    conn.executemany("UPDATE saved_filter SET position=?,updated_at=CURRENT_TIMESTAMP "
+                                     "WHERE id=? AND position!=?", ((i, key, i) for i, key in enumerate(ids)))
+                row = conn.execute("SELECT * FROM saved_filter WHERE id=?", (filter_id,)).fetchone()
+        except sqlite3.IntegrityError:
+            return self.respond(409, {"error": "duplicateFilterName"})
+        return self.respond(201 if method == "POST" else 200, dict(row) if row else {})
 
     def category(self, conn, old):
         rules = self.server.config.mark_categories
@@ -532,6 +585,9 @@ class _Handler(BaseHTTPRequestHandler):
                     except ValueError:
                         raise _Error(409) from None
                     return self.respond(200, {})
+                saved = re.fullmatch(r"/api/filters(?:/([0-9]+))?", route)
+                if saved:
+                    return self.saved_filter(assets, int(saved[1]) if saved[1] else None)
                 category = re.fullmatch(r"/api/categories(?:/([^/]+))?", route)
                 if category:
                     return self.category(conn, category[1].strip() if category[1] else None)

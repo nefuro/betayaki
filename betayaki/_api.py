@@ -1,8 +1,29 @@
 """Read models for the local JSON API."""
 import json
+from urllib.parse import urlencode
 from . import db
 from .paths import folder_sort_key
 from .stats import raw_path, utc_offset
+
+
+_COLUMNS = (("kind", "a.kind"), ("subject", "a.subject"), ("root", "a.root"),
+            ("folder", "a.folder"), ("passed", "v.passed"), ("status", "a.record_status"),
+            ("parent", "a.parent_id"), ("condition", "a.condition_key"),
+            ("template", "a.template_id"), ("asset", "a.id"))
+_RECIPE = ("model", "steps", "cfg", "sampler", "scheduler", "size", "seed", "method", "preset")
+_FILTER_KEYS = {key for key, _ in _COLUMNS} | set(_RECIPE) | {
+    "missing", "day", "offset_minutes", "lora", "source_tag", "source_model", "source_lora",
+    "raw_key", "raw_value", "reviewed", "tag", "polarity", "cohort", "template_name", "facet",
+    "value", "reason", "changed", "pair", "q",
+}
+_VIEW_KEYS = {"after", "limit", "queue", "id", "saved", "level", "segment", "cellSize"}
+
+
+def canonical_query(params, *, strict=False):
+    unknown = params.keys() - _FILTER_KEYS - _VIEW_KEYS
+    if strict and unknown:
+        raise ValueError("Unknown filter key: " + sorted(unknown)[0])
+    return urlencode(sorted((k, v) for k, v in params.items() if k in _FILTER_KEYS and v))
 
 
 _SOURCE = """
@@ -47,14 +68,12 @@ class Assets:
         return rows[0] if rows else None
 
     def filters(self, query):
+        query = {k: v for k, v in query.items() if k in _FILTER_KEYS and v}
         terms = ["1"]
         if query.get("missing") != "include":
             terms.append("a.missing_since IS NOT NULL" if query.get("missing") == "only" else "a.missing_since IS NULL")
         values = []
-        for key, column in (("kind", "a.kind"), ("subject", "a.subject"), ("root", "a.root"),
-                            ("folder", "a.folder"), ("passed", "v.passed"), ("status", "a.record_status"),
-                            ("parent", "a.parent_id"), ("condition", "a.condition_key"),
-                            ("template", "a.template_id"), ("asset", "a.id")):
+        for key, column in _COLUMNS:
             if key in query:
                 terms.append(column + "=?")
                 values.append(query[key])
@@ -62,7 +81,7 @@ class Assets:
             offset = utc_offset(query.get("offset_minutes", 0))
             terms.append("date(v.created_at, ?)=?")
             values.extend([f"{offset} minutes", query["day"]])
-        for key in ("model", "steps", "cfg", "sampler", "scheduler", "size", "seed", "method", "preset"):
+        for key in _RECIPE:
             if key in query:
                 terms.append(f"r.{key}=?")
                 values.append(query[key])
@@ -194,6 +213,9 @@ class Assets:
                 item["next_media"] = {k: rows[0][k] for k in ("kind", "media_url")} if rows else None
         return item
 
+    def saved_filters(self):
+        return self.rows("SELECT * FROM saved_filter ORDER BY position")
+
     def meta(self, config, query):
         kinds = ("still", "clip", "longform")
         counts = dict.fromkeys(kinds, 0)
@@ -208,7 +230,8 @@ class Assets:
         folders = self.rows(f"SELECT a.folder, count(*) AS count {_SOURCE} "
                             f"WHERE {where} AND a.folder!='' GROUP BY a.folder", *args)
         folders.sort(key=lambda row: folder_sort_key(row["folder"]))
-        return dict(folders=folders, locale=config.locale, facets=config.facets, roots=[r.name for r in config.roots],
+        return dict(filters=self.saved_filters(), query=canonical_query(query), folders=folders,
+                    locale=config.locale, facets=config.facets, roots=[r.name for r in config.roots],
                     subjects=[r[0] for r in self.conn.execute("SELECT DISTINCT subject FROM asset ORDER BY subject")],
                     reasons=reasons, categories=list(db.categories(self.conn, config.mark_categories).values()),
                     missing=self.conn.execute("SELECT count(*) FROM asset WHERE missing_since IS NOT NULL").fetchone()[0],
