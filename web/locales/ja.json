@@ -260,6 +260,7 @@
   "good": "GOOD",
   "bad": "BAD",
   "showOnBar": "バーに表示",
+  "closePanel": "パネルを閉じる",
   "filterBar": "フィルターバー",
   "searchNames": "名前で検索",
   "sortOrder": "並び順",

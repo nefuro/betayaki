@@ -14,66 +14,73 @@ export function savedFilters(meta, saved, marks, signal) {
   group.append(toggle, menu, actions);
   let rows = meta.filters;
 
-  const bar = el('div', null, 'saved-bar');
-  const strip = el('div', null, 'saved-strip');
-  const overflow = el('div', null, 'saved-overflow');
-  overflow.hidden = true;
-  const more = button('»', () => {
-    overflow.hidden = !overflow.hidden;
-    more.setAttribute('aria-expanded', String(!overflow.hidden));
-    if (!overflow.hidden) {
-      overflow.replaceChildren(...pinned.slice(visibleCount).map(applyLink));
-      overflow.firstChild?.focus();
-    }
-  });
-  bar.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && !overflow.hidden) {
-      overflow.hidden = true;
-      more.setAttribute('aria-expanded', 'false');
-      more.focus();
-    }
-  });
-  more.title = t('more');
-  bar.append(strip, more, overflow);
-  let pinned = [], visibleCount = 0;
-  let shown = localStorage.getItem('filterBar') !== 'hidden';
+  const panel = el('aside', null, 'filter-panel');
+  panel.id = 'filter-panel';
+  panel.setAttribute('aria-label', t('filterBar'));
+  const heading = el('div', null, 'panel-tools');
+  const find = el('input');
+  find.type = 'search';
+  find.placeholder = t('searchNames');
+  find.setAttribute('aria-label', find.placeholder);
+  const count = el('output');
+  const entries = el('div', null, 'panel-entries');
+  const narrow = matchMedia('(max-width: 899px)');
+  let overlay = false;
   const visibility = button('▤', () => {
-    shown = !shown;
-    localStorage.setItem('filterBar', shown ? 'shown' : 'hidden');
-    drawBar();
+    if (narrow.matches) overlay = !overlay;
+    else localStorage.setItem('filterBar', panel.hidden ? 'shown' : 'hidden');
+    showPanel();
+    if (overlay) find.focus();
   });
   visibility.title = t('filterBar');
   visibility.setAttribute('aria-label', visibility.title);
-  function drawBar() {
-    pinned = rows.filter(row => row.on_bar);
-    visibility.hidden = !pinned.length;
-    visibility.setAttribute('aria-pressed', String(shown));
-    bar.hidden = !shown || !pinned.length;
-    overflow.hidden = true;
-    more.setAttribute('aria-expanded', 'false');
-    strip.replaceChildren();
-    if (bar.hidden || !bar.clientWidth) return;
-    more.hidden = true;
-    visibleCount = 0;
-    for (const row of pinned) {
-      const item = applyLink(row);
-      strip.append(item);
-      if (strip.scrollWidth > strip.clientWidth) {
-        item.remove();
-        more.hidden = false;
-        while (strip.lastChild && strip.scrollWidth > strip.clientWidth) {
-          strip.lastChild.remove();
-          visibleCount--;
-        }
-        break;
-      }
-      visibleCount++;
-    }
+  visibility.setAttribute('aria-controls', panel.id);
+  function closeOverlay() {
+    overlay = false;
+    showPanel();
+    visibility.focus();
   }
-  const observer = new ResizeObserver(drawBar);
-  observer.observe(bar);
-  window.addEventListener('resize', drawBar, {signal});
-  signal.addEventListener('abort', () => observer.disconnect(), {once: true});
+  const close = button('×', closeOverlay);
+  close.setAttribute('aria-label', t('closePanel'));
+  heading.append(find, count, close);
+  panel.append(heading, entries);
+  function showPanel() {
+    visibility.hidden = !rows.some(row => row.on_bar);
+    panel.hidden = visibility.hidden || (narrow.matches ? !overlay : localStorage.getItem('filterBar') === 'hidden');
+    visibility.setAttribute('aria-expanded', String(!panel.hidden));
+  }
+  narrow.addEventListener('change', () => { overlay = false; showPanel(); }, {signal});
+  function drawPanel() {
+    const term = find.value.trim().toLocaleLowerCase();
+    const buttons = rows.filter(row => row.on_bar && row.name.toLocaleLowerCase().includes(term)).map(row => {
+      const item = button(row.name, () => {
+        recordUse(row);
+        if (overlay) closeOverlay();
+        location.hash = target(row);
+      });
+      describe(item, row);
+      item.tabIndex = -1;
+      return item;
+    });
+    if (buttons.length) buttons[0].tabIndex = 0;
+    entries.replaceChildren(...buttons);
+    entries.scrollTop = 0;
+    count.value = buttons.length;
+  }
+  find.oninput = drawPanel;
+  entries.onfocusin = event => {
+    entries.querySelector('[tabindex="0"]').tabIndex = -1;
+    event.target.tabIndex = 0;
+  };
+  entries.onkeydown = event => {
+    if (!['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+    event.preventDefault();
+    const next = event.key === 'ArrowUp' ? event.target.previousElementSibling : event.target.nextElementSibling;
+    next?.focus();
+  };
+  panel.onkeydown = event => {
+    if (overlay && event.key === 'Escape') closeOverlay();
+  };
 
   const search = el('input');
   search.type = 'search';
@@ -99,7 +106,7 @@ export function savedFilters(meta, saved, marks, signal) {
     menu.style.top = (upward ? rect.top - menu.offsetHeight : rect.bottom) + 'px';
   }
   window.addEventListener('resize', positionMenu, {signal});
-  window.addEventListener('scroll', positionMenu, {signal});
+  window.addEventListener('scroll', positionMenu, {capture: true, signal});
   function open(show) {
     menu.hidden = !show;
     toggle.setAttribute('aria-expanded', String(show));
@@ -120,10 +127,6 @@ export function savedFilters(meta, saved, marks, signal) {
   });
   document.addEventListener('pointerdown', event => {
     if (!group.contains(event.target)) open(false);
-    if (!bar.contains(event.target)) {
-      overflow.hidden = true;
-      more.setAttribute('aria-expanded', 'false');
-    }
   }, {signal});
 
   function target(row) {
@@ -131,20 +134,24 @@ export function savedFilters(meta, saved, marks, signal) {
     params.set('saved', row.id);
     return hash('browse', params);
   }
+  function describe(item, row) {
+    item.title = row.name + '\n' + filterName(row.query, marks, Infinity);
+    if (String(row.id) === saved) {
+      item.setAttribute('aria-current', 'true');
+      if (row.query !== meta.query) item.replaceChildren(el('span', row.name), ' •');
+    }
+  }
+  function recordUse(row) {
+    mutate('filters/' + row.id + '/use', 'POST', {}).then(result => {
+      if (!signal.aborted) row.last_used_at = result.last_used_at;
+    }).catch(() => {});
+  }
   function applyLink(row) {
     const a = link(row.name, target(row));
-    a.title = row.name + '\n' + filterName(row.query, marks, Infinity);
-    if (String(row.id) === saved) {
-      a.setAttribute('aria-current', 'true');
-      if (row.query !== meta.query) a.append(' •');
-    }
+    describe(a, row);
     a.onclick = () => {
-      mutate('filters/' + row.id + '/use', 'POST', {}).then(result => {
-        if (!signal.aborted) row.last_used_at = result.last_used_at;
-      }).catch(() => {});
+      recordUse(row);
       open(false);
-      overflow.hidden = true;
-      more.setAttribute('aria-expanded', 'false');
     };
     return a;
   }
@@ -209,7 +216,8 @@ export function savedFilters(meta, saved, marks, signal) {
       () => write(current, 'PATCH', {query: meta.query}, true).catch(report)));
     create.disabled = Boolean(current && !modified);
     actions.append(create);
-    drawBar();
+    showPanel();
+    drawPanel();
     if (!menu.hidden) drawList();
   }
   menu.onkeydown = event => {
@@ -271,5 +279,5 @@ export function savedFilters(meta, saved, marks, signal) {
     }));
   }
   draw();
-  return {group, bar, visibility, drawBar};
+  return {group, panel, visibility};
 }

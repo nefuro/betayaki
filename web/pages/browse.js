@@ -2,6 +2,7 @@ import {api} from '../api.js';
 import {t} from '../i18n.js';
 import {canUndo, judge, undo} from '../judgments.js';
 import {badge, markOptions, button, el, filters, hash, link, number, reviewLink, shortcuts} from '../ui.js';
+import {panelDivider} from '../divider.js';
 import {savedFilters} from '../saved-filters.js';
 import {filterLabels} from '../filter-names.js';
 
@@ -12,13 +13,18 @@ export async function render(container, params, signal) {
   if (signal.aborted) return;
   const marks = await api('reasons', {}, {signal});
   if (signal.aborted) return;
-  const {group, bar, visibility, drawBar} = savedFilters(meta, saved, marks, signal);
-  container.addEventListener('mounted', drawBar, {once: true});
+  const {group, panel, visibility} = savedFilters(meta, saved, marks, signal);
+  container.className = 'browse-layout';
+  const content = el('div', null, 'browse-content');
+  const divider = panelDivider(container, signal, {
+    side: 'left', min: 160, maximum: () => innerWidth * 0.4, initial: 220, storageKey: 'filterPanelWidth'
+  });
+  container.append(panel, divider, content);
   const form = el('form', null, 'filters');
   form.append(visibility);
   if (Object.values(meta.counts).every(count => count === 0)) {
     form.append(group);
-    container.append(form, bar, el('p', t('emptyRoot')), el('p', t('emptyImport')));
+    content.append(form, el('p', t('emptyRoot')), el('p', t('emptyImport')));
     return;
   }
   const kinds = el('div', null, 'segmented');
@@ -102,14 +108,14 @@ export async function render(container, params, signal) {
   const more = button(t('more'), load);
   const empty = el('p', t('empty'));
   empty.hidden = true;
-  container.append(form, bar, chips, grid, empty, more);
+  content.append(form, chips, grid, empty, more);
   let after, total;
   const observer = new IntersectionObserver(entries => {
     if (entries.some(e => e.isIntersecting)) load();
-  }, {rootMargin: '250px'});
+  }, {root: content, rootMargin: '250px'});
   signal.addEventListener('abort', () => observer.disconnect(), {once: true});
-  window.addEventListener('scroll', () => {
-    if (after && more.getBoundingClientRect().top < innerHeight + 250) load();
+  content.addEventListener('scroll', () => {
+    if (after && more.getBoundingClientRect().top < content.getBoundingClientRect().bottom + 250) load();
   }, {signal, passive: true});
 
   function updateTotal() {

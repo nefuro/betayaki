@@ -2,16 +2,23 @@ import {t} from './i18n.js';
 import {el} from './ui.js';
 
 export function reviewDivider(layout, signal) {
-  const divider = el('div', null, 'review-divider');
+  return panelDivider(layout, signal, {
+    side: 'right', min: 320, initial: parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--panel')),
+    maximum: divider => layout.clientWidth - divider.offsetWidth - innerWidth * 0.3,
+    storageKey: 'reviewPanelWidth'
+  });
+}
+
+export function panelDivider(layout, signal, {side, min, maximum, initial, storageKey}) {
+  const direction = side === 'left' ? 1 : -1;
+  const divider = el('div', null, 'panel-divider');
   divider.tabIndex = 0;
   divider.setAttribute('role', 'separator');
   divider.setAttribute('aria-orientation', 'vertical');
   divider.setAttribute('aria-label', t('resizePanel'));
-  const min = 320;
-  const initial = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--panel'));
   let preferred = initial;
   try {
-    const saved = Number(localStorage.getItem('reviewPanelWidth'));
+    const saved = Number(localStorage.getItem(storageKey));
     if (Number.isFinite(saved) && saved > 0) preferred = saved;
   } catch { /* Storage may be unavailable. */ }
 
@@ -19,26 +26,26 @@ export function reviewDivider(layout, signal) {
   divider.setAttribute('aria-valuemin', min);
   function apply(value) {
     width = Math.max(min, Math.min(max, Math.round(value)));
-    layout.style.setProperty('--review-panel', width + 'px');
+    layout.style.setProperty('--panel-width', width + 'px');
     divider.setAttribute('aria-valuenow', width);
   }
   function measure() {
-    max = Math.max(min, Math.floor(layout.clientWidth - divider.offsetWidth - innerWidth * 0.3));
+    max = Math.max(min, Math.floor(maximum(divider)));
     divider.setAttribute('aria-valuemax', max);
     apply(preferred);
   }
   // The router mounts the layout after render returns.
-  const mounted = setTimeout(measure, 0);
+  layout.addEventListener('mounted', measure, {once: true, signal});
   window.addEventListener('resize', measure, {signal});
 
   function save(value) {
     apply(value);
     preferred = width;
-    try { localStorage.setItem('reviewPanelWidth', width); } catch { /* Keep the in-page width. */ }
+    try { localStorage.setItem(storageKey, width); } catch { /* Keep the in-page width. */ }
   }
   divider.ondblclick = () => save(initial);
   divider.onkeydown = e => {
-    const values = {ArrowLeft: width + 16, ArrowRight: width - 16, Home: min, End: max};
+    const values = {ArrowLeft: width - direction * 16, ArrowRight: width + direction * 16, Home: min, End: max};
     if (!Object.hasOwn(values, e.key)) return;
     e.preventDefault();
     save(values[e.key]);
@@ -63,7 +70,7 @@ export function reviewDivider(layout, signal) {
   };
   divider.onpointermove = e => {
     if (e.pointerId !== pointer) return;
-    nextWidth = startWidth + origin - e.clientX;
+    nextWidth = startWidth + direction * (e.clientX - origin);
     if (frame == null) frame = requestAnimationFrame(() => {
       frame = null;
       apply(nextWidth);
@@ -72,13 +79,13 @@ export function reviewDivider(layout, signal) {
   divider.onpointerup = e => {
     if (e.pointerId !== pointer) return;
     stop();
-    save(startWidth + origin - e.clientX);
+    save(startWidth + direction * (e.clientX - origin));
   };
   divider.onlostpointercapture = e => {
     if (e.pointerId !== pointer) return;
     stop();
     apply(preferred);
   };
-  signal.addEventListener('abort', () => { clearTimeout(mounted); stop(); }, {once: true});
+  signal.addEventListener('abort', stop, {once: true});
   return divider;
 }

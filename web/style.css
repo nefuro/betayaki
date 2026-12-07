@@ -90,10 +90,10 @@ input[type=range] { width: 6rem; padding: 0; accent-color: var(--accent); }
 .grid a:hover .caption, .grid a:focus .caption { display: block; }
 .placeholder { color: var(--muted); }
 .grid + p + button { margin: var(--gutter) auto; display: block; }
-.light-table { display: grid; grid-template-columns: minmax(0,1fr) 6px var(--review-panel, var(--panel)); height: calc(100dvh - var(--bar)); }
-.review-divider { display: grid; justify-items: center; cursor: col-resize; touch-action: none; user-select: none; }
-.review-divider::after { content: ''; width: 1px; background: var(--line); }
-.review-divider:is(:hover, :focus, .dragging)::after { background: var(--accent); }
+.light-table { display: grid; grid-template-columns: minmax(0,1fr) 6px var(--panel-width, var(--panel)); height: calc(100dvh - var(--bar)); }
+.panel-divider { display: grid; justify-items: center; cursor: col-resize; touch-action: none; user-select: none; }
+.panel-divider::after { content: ''; width: 1px; background: var(--line); }
+.panel-divider:is(:hover, :focus, .dragging)::after { background: var(--accent); }
 .stage { min-height: 0; display: grid; place-items: center; }
 .stage > * { min-height: 0; max-height: 100%; }
 .panel { min-width: 0; overflow: auto; background: var(--surface); padding: var(--gutter); overflow-wrap: anywhere; }
@@ -131,7 +131,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .reason-editor input[maxlength] { width: 3em; }
 @media (max-width: 899px) {
   .review-info { flex-direction: column; }
-  .review-divider { display: none; }
+  .panel-divider { display: none; }
   .light-table { height: auto; grid-template-columns: minmax(0,1fr); }
   .stage { height: min(62dvh, 80vw); }
   .panel { overflow: visible; border: 0; }
@@ -226,11 +226,25 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .saved-tools input { flex: 1; }
 .saved-entry a { flex: 1; min-width: 0; }
 .saved-entry label { max-width: 7em; }
-.saved-bar, .saved-strip { display: flex; align-items: center; gap: var(--xs); }
-.saved-bar { position: relative; margin-bottom: var(--sm); }
-.saved-strip { overflow: hidden; flex: 1; }
-.saved-bar a { display: block; flex: none; max-width: 14em; padding: var(--xs) var(--sm); background: var(--surface-2);
-  border-radius: var(--radius); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-decoration: none; }
-.saved-bar [aria-current] { color: var(--accent); box-shadow: inset 0 -2px var(--accent); }
-.saved-overflow { position: absolute; right: 0; top: 100%; z-index: 3; padding: var(--xs); background: var(--surface);
-  max-height: 70vh; overflow: auto; border: 1px solid var(--line); }
+body:has(.browse-layout) { height: 100dvh; display: grid; grid-template-rows: auto minmax(0, 1fr); overflow: hidden; }
+main:has(.browse-layout) { min-height: 0; padding: 0; }
+.browse-layout { position: relative; display: grid; height: 100%; grid-template-columns: var(--panel-width, 220px) 6px minmax(0, 1fr); }
+.browse-layout:has(.filter-panel[hidden]) { grid-template-columns: minmax(0, 1fr); }
+.filter-panel[hidden] + .panel-divider { display: none; }
+.browse-content { min-width: 0; overflow: auto; padding-inline: var(--gutter); }
+.filter-panel { display: flex; flex-direction: column; min-height: 0; background: var(--surface); padding: var(--xs); }
+.panel-tools { display: flex; align-items: center; gap: var(--xs); padding-bottom: var(--xs); }
+.panel-tools input { flex: 1; }
+.panel-tools button { display: none; }
+.panel-entries { overflow: auto; }
+.panel-entries button { display: block; width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  text-align: start; border-color: transparent; background: transparent; }
+.panel-entries button:has(span) { display: flex; gap: var(--xs); }
+.panel-entries button span { overflow: hidden; text-overflow: ellipsis; }
+.panel-entries button:is(:hover, :focus-visible) { background: var(--surface-2); outline-offset: -2px; }
+.panel-entries [aria-current] { color: var(--accent); box-shadow: inset 2px 0 var(--accent); }
+@media (max-width: 899px) {
+  .browse-layout { grid-template-columns: minmax(0, 1fr); }
+  .filter-panel { position: absolute; inset: 0 auto 0 0; width: min(20rem, 90%); z-index: 2; border-right: 1px solid var(--line); }
+  .panel-tools button { display: block; }
+}
