@@ -1,3 +1,4 @@
+import {positionLabel, positionText, savedComparison} from '../player-position.js';
 import {api, metadata, mutate} from '../api.js';
 import {t} from '../i18n.js';
 import {button, el, hash, link, shortcuts, toast, localTime} from '../ui.js';
@@ -16,7 +17,8 @@ function diffTable(container, rows) {
   label.append(toggle, t('showAll'));
   const table = el('table', null, 'diff-table');
   const header = table.createTHead().insertRow();
-  header.append(el('th', t('settings')), el('th', t('left')), el('th', t('right')));
+  header.append(el('th', t('settings')));
+  for (const side of ['a', 'b']) header.appendChild(el('th')).append(positionLabel(side, 'side'));
   const body = table.createTBody();
   function draw() {
     body.replaceChildren();
@@ -37,9 +39,9 @@ function diffTable(container, rows) {
   container.append(label, table);
 }
 
-function outcome(row, left = row.a_id) {
-  if (row.winner === 'draw') return t('draw');
-  return (row.winner === 'a' ? row.a_id : row.b_id) === left ? t('leftWins') : t('rightWins');
+function winnerFor(row, first) {
+  if (row.winner === 'draw') return 'draw';
+  return (row.winner === 'a' ? row.a_id : row.b_id) === first ? 'a' : 'b';
 }
 
 export async function render(container, params, signal) {
@@ -47,13 +49,40 @@ export async function render(container, params, signal) {
   container.append(el('h1', t('compare')));
   if (!params.has('a') && !params.has('b')) {
     const rows = await api('comparisons');
+    if (signal.aborted) return;
     container.append(el('p', t('compareGuide')), el('h2', t('recentComparisons')));
     if (!rows.length) container.append(el('p', t('noComparisons')));
+    const pending = new Map();
     for (const row of rows) {
       const p = el('p');
+      const outcome = el('span', positionText(row.winner, 'wins', row.a_height > row.a_width));
+      if (row.winner !== 'draw' && !(row.a_width > 0 && row.a_height > 0)) {
+        outcome.textContent = t('winningVideo', {path: row.winner === 'a' ? row.a_path : row.b_path});
+        if (!pending.has(row.a_id)) pending.set(row.a_id, []);
+        pending.get(row.a_id).push({outcome, winner: row.winner});
+      }
       p.append(link(row.a_path + ' / ' + row.b_path, hash('compare', {a: row.a_id, b: row.b_id})),
-        ' · ', [localTime(row.created_at), outcome(row), row.changed].filter(Boolean).join(' · '));
+        ' · ', localTime(row.created_at), ' · ', outcome);
+      if (row.changed) p.append(' · ' + row.changed);
       container.append(p);
+    }
+    // Old records may have no dimensions. Read metadata once per distinct first video.
+    for (const [id, entries] of pending) {
+      const media = el('video');
+      media.preload = 'metadata';
+      function release() {
+        signal.removeEventListener('abort', release);
+        media.removeAttribute('src');
+        media.load();
+      }
+      media.onloadedmetadata = () => {
+        for (const {outcome, winner} of entries) {
+          outcome.textContent = positionText(winner, 'wins', media.videoHeight > media.videoWidth);
+        }
+        release();
+      };
+      media.src = new URL('../../media/' + id, import.meta.url);
+      signal.addEventListener('abort', release, {once: true});
     }
     return;
   }
@@ -84,7 +113,9 @@ export async function render(container, params, signal) {
     history.replaceChildren(el('h2', t('comparisonHistory')));
     if (!pair.length) history.append(el('p', t('noComparisons')));
     for (const row of pair) {
-      const p = el('p', [localTime(row.created_at), outcome(row, a.id), row.changed, row.note].filter(Boolean).join(' · '));
+      const p = el('p', localTime(row.created_at) + ' · ');
+      p.append(positionLabel(winnerFor(row, a.id), 'wins'));
+      for (const detail of [row.changed, row.note]) if (detail) p.append(' · ' + detail);
       if (row === pair[0]) p.append(' ', button(t('undo'), () => record(null, row.id)));
       history.append(p);
     }
@@ -98,15 +129,17 @@ export async function render(container, params, signal) {
       else await mutate('comparisons', 'POST', {a_id: a.id, b_id: b.id, changed: changed.value, winner, note: note.value});
       const fresh = await api('comparisons', {asset: a.id});
       pair = fresh.filter(r => r.a_id === b.id || r.b_id === b.id);
-      if (!signal.aborted) { drawHistory(); toast(undoId ? t('undone') : t('saved')); }
+      if (!signal.aborted) { drawHistory(); toast(undoId ? t('undone') : savedComparison(winner)); }
     } catch {
       if (!signal.aborted) toast(t('error'));
     } finally {
       actions.inert = history.inert = busy = false;
     }
   }
-  for (const [key, title, winner] of [['1', 'leftWins', 'a'], ['2', 'rightWins', 'b'], ['0', 'draw', 'draw']]) {
-    actions.append(button(t(title), () => record(winner), key));
+  for (const [key, winner] of [['1', 'a'], ['2', 'b'], ['0', 'draw']]) {
+    const action = button('', () => record(winner), key);
+    action.prepend(positionLabel(winner, 'better'));
+    actions.append(action);
   }
   drawHistory();
   container.append(el('h2', t('judgment')), fields, actions, history);

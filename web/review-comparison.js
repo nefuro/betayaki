@@ -1,3 +1,4 @@
+import {positionLabel, savedComparison} from './player-position.js';
 import {segmentName} from './timeline.js';
 import {api, mutate} from './api.js';
 import {differences, changeSummary} from './comparison-diff.js';
@@ -107,14 +108,16 @@ export function reviewComparison(item, facets, media, stage, signal) {
             status.replaceChildren(t('undone'));
           } else {
             const result = await mutate('comparisons', 'POST', {a_id: item.id, b_id: id, changed, winner, note: ''});
-            status.replaceChildren(t('saved') + ' ', button(t('undo'), () => record(null, result.id)));
+            status.replaceChildren(savedComparison(winner), ' ', button(t('undo'), () => record(null, result.id)));
           }
           if (strip.isConnected) timer = setTimeout(() => status.replaceChildren(), 8000);
         } catch { if (strip.isConnected) toast(t('error')); }
         finally { actions.inert = false; }
       }
-      for (const [label, winner] of [['betterLeft', 'a'], ['betterRight', 'b'], ['draw', 'draw']]) {
-        actions.append(button(t(label), () => record(winner)));
+      for (const winner of ['a', 'b', 'draw']) {
+        const action = button('', () => record(winner));
+        action.append(positionLabel(winner, 'better'));
+        actions.append(action);
       }
       actions.append(link(t('fullComparison'), hash('compare', {a: item.id, b: id})),
         button(t('closeComparison'), close), status);
