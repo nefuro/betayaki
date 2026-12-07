@@ -260,6 +260,7 @@
   "good": "GOOD",
   "bad": "BAD",
   "showOnBar": "Show on bar",
+  "closePanel": "Close panel",
   "filterBar": "Filter bar",
   "searchNames": "Search by name",
   "sortOrder": "Sort order",
