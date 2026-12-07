@@ -1,4 +1,3 @@
-import {comparisonSection} from '../comparison-section.js';
 import {reviewComparison} from '../review-comparison.js';
 import {reviewDivider} from '../divider.js';
 import {markGroups} from '../mark-groups.js';
@@ -10,12 +9,13 @@ import {t} from '../i18n.js';
 import {canUndo, judge, rejectChoices, takeDraft, undo} from '../judgments.js';
 import {badge, compareMarks, button, el, filters, hash, link, number, reviewLink, shortcuts, toast, localTime} from '../ui.js';
 
-export const INFO_COLUMN_WIDTHS = [420, 640];
+export const INFO_COLUMN_WIDTHS = [420, 540, 640];
 
 const columnPlans = [
-  [["settings", "prompt", "segment", "negative", "related", "metrics", "history", "raw"]],
-  [["settings", "related", "history"], ["prompt", "segment", "negative", "metrics", "raw"]],
-  [["settings"], ["prompt", "segment"], ["negative", "metrics"], ["related", "history", "raw"]]
+  [["related", "settings", "prompt", "segment", "negative", "metrics", "history", "raw"]],
+  [["related", "prompt", "negative"], ["settings", "segment", "metrics", "history", "raw"]],
+  [["related", "history"], ["settings", "metrics"], ["prompt", "segment", "negative", "raw"]],
+  [["related"], ["settings", "metrics"], ["prompt", "negative"], ["segment", "history", "raw"]]
 ];
 
 function arrangeInfo(info, sections, signal) {
@@ -242,7 +242,7 @@ export async function render(container, params, signal) {
   }
   media.src = item.media_url;
   stage.append(media);
-  const comparison = item.kind !== 'still' ? reviewComparison(item, meta.facets, media, stage, signal, updateSections) : null;
+  const comparison = item.kind !== 'still' ? reviewComparison(item, meta.facets, media, stage, signal) : null;
   const long = item.kind === 'longform' ? longVideo(item, meta, media, stage, signal, comparison.toggle) : null;
   if (long && requestedSegment != null) {
     media.addEventListener('loadedmetadata', () => long.seekSegment(Number(requestedSegment)), {once: true, signal});
@@ -442,28 +442,6 @@ export async function render(container, params, signal) {
   const raw = el('details', null, 'review-raw');
   raw.append(el('summary', t('raw')), el('pre', JSON.stringify(recipe.raw ?? null, null, 2)));
   sections.raw = raw;
-  const generation = new Map();
-  if (comparison) {
-    for (const key of ['settings','prompt','segment','negative','metrics']) {
-      const wrapper = el('div');
-      const original = sections[key];
-      if (original) wrapper.append(original);
-      else wrapper.hidden = true;
-      generation.set(key, {wrapper, original});
-      sections[key] = wrapper;
-    }
-  }
-  function updateSections(rows) {
-    const scroll = panel.scrollTop;
-    for (const [key, {wrapper, original}] of generation) {
-      const matching = rows?.filter(row => row.section === key);
-      wrapper.replaceChildren();
-      if (matching?.length) wrapper.append(comparisonSection(key, matching));
-      else if (!rows && original) wrapper.append(original);
-      wrapper.hidden = !wrapper.childElementCount;
-    }
-    panel.scrollTop = scroll;
-  }
   arrangeInfo(info, sections, signal);
   comparison?.automatic();
   if (item.kind === 'longform' && item.segments.length) panel.append(saveTemplate(item.id));

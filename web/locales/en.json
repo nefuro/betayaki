@@ -296,8 +296,10 @@
   "previousVersion": "Previous",
   "comparePrevious": "Compare with previous version",
   "noPrevious": "No previous version available",
-  "diffLegend": "+ added · − removed · ↔ moved",
-  "differencesOnly": "Differences only",
+  "differences": "Differences",
+  "noPanelDifferences": "No differences",
+  "movedOnly": "Moved only",
+  "copyDifferences": "Copy differences",
   "compared": "Compared",
   "segment": "Segments"
 }
