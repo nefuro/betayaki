@@ -61,6 +61,7 @@ Set filters in Browse, then choose **Review** to start with the first matching u
 |---|---|
 | `1` | Pass and advance |
 | `2` | Fail with the selected marks and note, then advance |
+| `3` | Reject and advance. Rejecting a video flags its source. |
 | `g` / `b` | Focus the GOOD or BAD mark input. Type to filter. |
 | Enter in a mark input | Select the first match, or create a mark. Use `category: label` to set its category. |
 | Letter on a mark | Toggle it. On long videos the mark records the current segment. |

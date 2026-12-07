@@ -43,7 +43,7 @@ def _source(scope):
 def _record(conn, row):
     asset = {k: row[k] for k in ("root", "relpath", "kind", "subject", "folder")}
     asset["missing"] = row["missing_since"] is not None
-    verdict = dict(passed=bool(row["passed"]), note=row["note"], created_at=row["created_at"])
+    verdict = dict(outcome=row["outcome"], passed=bool(row["passed"]), note=row["note"], created_at=row["created_at"])
     marks = [dict(m) for m in conn.execute("""SELECT code,label,polarity,category,segment_idx
         FROM verdict_reason JOIN reason ON reason_code=code WHERE verdict_id=?
         ORDER BY code,segment_idx""", (row["vid"],))]
@@ -73,7 +73,7 @@ def _record(conn, row):
 
 def verdicts(conn, scope=Scope()):
     source, args = _source(scope)
-    rows = conn.execute(f"""SELECT a.*,v.id AS vid,v.passed,v.note,v.created_at,
+    rows = conn.execute(f"""SELECT a.*,v.id AS vid,v.outcome,v.passed,v.note,v.created_at,
         (SELECT name FROM template WHERE id=a.template_id) AS template,
         (SELECT count(*) FROM verdict WHERE asset_id=a.id) AS history_count
         {source} AND v.id IS NOT NULL ORDER BY v.created_at DESC,v.id DESC""", args)
@@ -103,9 +103,10 @@ def marks(conn, scope=Scope()):
 def _groups(conn, scope, keys):
     source, args = _source(scope)
     columns = ",".join("a." + k for k in keys)
-    return [dict(r, pass_rate=stats._rate(r["passed"], r["reviewed"]))
+    return [dict(r, pass_rate=stats._rate(r["passed"], r["reviewed"] - r["rejected"]))
             for r in conn.execute(f"""SELECT {columns},count(*) assets,count(v.id) reviewed,
-                coalesce(sum(v.passed),0) passed {source} GROUP BY {columns} ORDER BY {columns}""", args)]
+                count(*) FILTER (WHERE v.outcome='pass') passed, count(*) FILTER (WHERE v.outcome='reject') rejected
+                {source} GROUP BY {columns} ORDER BY {columns}""", args)]
 
 
 def _associations(conn, config, scope):
@@ -154,7 +155,7 @@ def summary(conn, config, scope=Scope()):
             top.append(dict(code=code, label=mark["label"], count=count))
     source, args = _source(scope)
     notes = [dict(r, passed=bool(r["passed"])) for r in conn.execute(f"""SELECT count(*) OVER () AS total,a.root,a.relpath,
-        v.passed,v.note,v.created_at {source} AND trim(v.note, char(9,10,11,12,13,32))!=''
+        v.outcome,v.passed,v.note,v.created_at {source} AND trim(v.note, char(9,10,11,12,13,32))!=''
         ORDER BY v.created_at DESC,v.id DESC LIMIT 100""", args)]
     note_count = notes[0]["total"] if notes else 0
     for note in notes:
@@ -165,7 +166,21 @@ def summary(conn, config, scope=Scope()):
             for key in ("prompt", "negative"):
                 if part and part.get(key):
                     part[key] = part[key][:400]
-    return dict(schema=1, generated_at=datetime.now(timezone.utc).isoformat(), scope=asdict(scope),
+    where, args = replace(scope, since=None).predicate()
+    since = ""
+    if scope.since:
+        since = "HAVING max(julianday(f.created_at))>=julianday(?)"
+        args.append(scope.since)
+    flagged = []
+    for row in conn.execute(f"""SELECT a.id,a.root,a.relpath,a.subject,a.folder,min(f.created_at) flagged_since
+            FROM asset a JOIN asset_flag f ON f.asset_id=a.id WHERE {where} AND flag='unfit_video_source'
+            GROUP BY a.id {since} ORDER BY a.root,a.relpath""", args):
+        item = dict(row)
+        causes = conn.execute("""SELECT p.root,p.relpath FROM asset_flag f LEFT JOIN asset p ON p.id=f.cause_asset_id
+            WHERE f.asset_id=? AND flag='unfit_video_source' ORDER BY p.root,p.relpath""", (item.pop("id"),)).fetchall()
+        flagged.append(dict(item, manual=any(r["root"] is None for r in causes),
+                            causes=[dict(r) for r in causes if r["root"] is not None]))
+    return dict(unfit_video_sources=flagged, schema=1, generated_at=datetime.now(timezone.utc).isoformat(), scope=asdict(scope),
                 totals=totals, folders=folders, marks=vocabulary,
                 min_samples=config.min_samples,
                 associations={r["kind"]: _associations(conn, config, replace(scope, kind=r["kind"]))
@@ -206,14 +221,18 @@ def markdown(data):
         if omitted:
             lines.extend(["", f"{omitted} items omitted."])
 
-    table("Totals", ["Kind", "Assets", "Reviewed", "Passed", "Pass rate"],
-          ((r["kind"], r["assets"], r["reviewed"], r["passed"], rate(r["pass_rate"])) for r in data["totals"]), 3)
+    table("Totals", ["Kind", "Assets", "Reviewed", "Passed", "Rejected", "Pass rate"],
+          ((r["kind"], r["assets"], r["reviewed"], r["passed"], r["rejected"], rate(r["pass_rate"])) for r in data["totals"]), 3)
+
+    table("Unfit video sources", ["Source", "Rejected videos", "Manual", "Flagged since"],
+          ((r["root"] + "/" + r["relpath"], ", ".join(c["root"] + "/" + c["relpath"] for c in r["causes"]),
+            r["manual"], r["flagged_since"]) for r in data["unfit_video_sources"]), 30)
 
     def top(marks):
         return ", ".join(f"{m['label']} ({m['count']})" for m in marks)
 
-    table("Folders", ["Subject", "Folder", "Reviewed", "Passed", "Pass rate", "Top GOOD", "Top BAD"],
-          ((r["subject"], r["folder"], r["reviewed"], r["passed"], rate(r["pass_rate"]),
+    table("Folders", ["Subject", "Folder", "Reviewed", "Passed", "Rejected", "Pass rate", "Top GOOD", "Top BAD"],
+          ((r["subject"], r["folder"], r["reviewed"], r["passed"], r["rejected"], rate(r["pass_rate"]),
             top(r["good"]), top(r["bad"])) for r in data["folders"]), 30)
     reviewed = sum(r["reviewed"] for r in data["totals"])
     table("Marks", ["Code", "Label", "Polarity", "Category", "Assets / reviewed", "Share"],
@@ -237,11 +256,11 @@ def markdown(data):
         else:
             lines.extend(["", "## " + title, "",
                           f"No decided associations (minimum {data['min_samples']} reviewed assets per group)."])
-    table("Notes", ["Asset", "Passed", "Time", "Note"],
-          ((n["root"] + "/" + n["relpath"], n["passed"], n["created_at"], n["note"]) for n in data["notes"]),
+    table("Notes", ["Asset", "Outcome", "Time", "Note"],
+          ((n["root"] + "/" + n["relpath"], n["outcome"], n["created_at"], n["note"]) for n in data["notes"]),
           25, data["note_count"])
-    table("Recent verdicts", ["Asset", "Missing", "Passed", "Time", "Prompt"],
-          ((r["asset"]["root"] + "/" + r["asset"]["relpath"], r["asset"]["missing"], r["verdict"]["passed"],
+    table("Recent verdicts", ["Asset", "Missing", "Outcome", "Time", "Prompt"],
+          ((r["asset"]["root"] + "/" + r["asset"]["relpath"], r["asset"]["missing"], r["verdict"]["outcome"],
             r["verdict"]["created_at"], ((r["recipe"] or {}).get("prompt") or
             " ".join(s["prompt"] or "" for s in r["segments"]))[:400]) for r in data["recent"]), 20, reviewed)
     return "\n".join(lines) + "\n"

@@ -52,12 +52,20 @@ class LedgerTests(unittest.TestCase):
             pairs = [(code, None)]
             if kind == "clip":
                 pairs.extend([("still_broken_body", None), (code, 0)])
-            vid = db.add_verdict(conn, aid, kind != "clip", note=kind, reasons=pairs)
+            vid = conn.execute("INSERT INTO verdict(asset_id,passed,note) VALUES(?,?,?)",
+                               (aid, kind != "clip", kind)).lastrowid
+            for code, idx in pairs:
+                conn.execute("INSERT INTO verdict_reason VALUES (?,?,?)", (vid, code, idx))
             expected.append((vid, aid, int(kind != "clip"), kind))
+        conn.execute("UPDATE verdict SET created_at='2024-01-01 12:34:56'")
         for _ in range(2):
             db.init(conn, "en")
+            self.assertEqual([r[0] for r in conn.execute("SELECT DISTINCT created_at FROM verdict")],
+                             ["2024-01-01 12:34:56"])
             self.assertEqual([tuple(r) for r in conn.execute("SELECT id,asset_id,passed,note FROM verdict ORDER BY id")],
                              expected)
+            self.assertEqual([r[0] for r in conn.execute("SELECT outcome FROM verdict ORDER BY id")],
+                             ["pass", "fail", "pass"])
             links = conn.execute("SELECT verdict_id,reason_code,segment_idx FROM verdict_reason ORDER BY 1,3")
             self.assertEqual([tuple(r) for r in links], [(1, "still_broken_body", None),
                              (2, "still_broken_body", None), (2, "still_broken_body", 0),
@@ -79,7 +87,7 @@ class LedgerTests(unittest.TestCase):
                 self.assertEqual(tuple(conn.execute("SELECT label, active FROM reason " + where).fetchone()),
                                  ("custom", 0))
                 self.assertEqual(conn.execute("SELECT count(*) FROM reason").fetchone()[0], 13)
-                self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 14)
+                self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 15)
 
     def test_upgrade_backfills_folders_once(self):
         old = db.connect(":memory:")

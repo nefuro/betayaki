@@ -161,7 +161,7 @@
   "queueEmpty": "未レビューの作品はありません。",
   "note": "メモ",
   "confirm": "確定",
-  "undo": "取り消す",
+  "undo": "元に戻す",
   "undone": "判定を取り消しました",
   "passedToast": "合格にしました",
   "failedToast": "不合格にしました",
@@ -268,5 +268,11 @@
   "nameOrder": "名前順",
   "recentlyUsed": "最近使った順",
   "includeMissing": "欠損ファイルを含む",
-  "filterPart": "{title}・{value}"
+  "filterPart": "{title}・{value}",
+  "reject": "不採用",
+  "rejected": "不採用",
+  "unfitSource": "動画のソースとして不適合",
+  "videoSource": "動画ソース",
+  "unfitOnly": "不適合のみ",
+  "hideUnfit": "不適合を隠す"
 }

@@ -181,15 +181,27 @@ class _Handler(BaseHTTPRequestHandler):
             raise _Error(400)
         return data
 
-    def mutation(self, assets, item):
+    def mutation(self, assets, item, params):
         self.check_origin()
         aid = item["id"]
         if self.command == "DELETE":
-            db.undo_verdict(assets.conn, aid)
-            return self.respond(200, {})
+            with assets.conn:
+                assets.conn.execute("BEGIN IMMEDIATE")
+                if "verdict_id" in params:
+                    current = db.latest_verdicts(assets.conn, [aid]).get(aid)
+                    if current is None or current["id"] != int(params["verdict_id"]):
+                        raise _Error(409)
+                undone = db.undo_verdict(assets.conn, aid)
+            return self.respond(200, undone or {})
         data = self.json_body()
-        if type(data.get("passed")) not in (bool, int) or data["passed"] not in (0, 1):
+        outcome = data.get("outcome")
+        if "outcome" in data:
+            if outcome not in ("pass", "fail", "reject"):
+                raise _Error(400)
+        elif type(data.get("passed")) not in (bool, int) or data["passed"] not in (0, 1):
             raise _Error(400)
+        else:
+            outcome = "pass" if data["passed"] else "fail"
         note = data.get("note")
         reasons = data.get("reasons", [])
         if (note is not None and not isinstance(note, str)) or not isinstance(reasons, list):
@@ -214,8 +226,8 @@ class _Handler(BaseHTTPRequestHandler):
                     return self.respond(400, {"error": "mark_unavailable"})
                 if pair not in pairs:
                     pairs.append(pair)
-            verdict = db.add_verdict(assets.conn, aid, data["passed"], note, pairs)
-        self.respond(201, {"id": verdict})
+            verdict = db.add_verdict(assets.conn, aid, outcome=outcome, note=note, reasons=pairs)
+        self.respond(201, {"id": verdict, "outcome": outcome})
 
     def use_filter(self, conn, filter_id):
         if self.command != "POST":
@@ -634,7 +646,7 @@ class _Handler(BaseHTTPRequestHandler):
                                                   unresolved=len(reconcile.unresolved(conn))))
                 if read and route == "/api/assets":
                     return self.respond(200, assets.page(params))
-                match = re.fullmatch(r"/(api/assets|media|thumb)/([0-9]+)(/verdict)?", route)
+                match = re.fullmatch(r"/(api/assets|media|thumb)/([0-9]+)(/verdict|/flags/unfit_video_source)?", route)
                 if not match:
                     raise _Error(404)
                 group, aid, verdict = match.groups()
@@ -645,8 +657,18 @@ class _Handler(BaseHTTPRequestHandler):
                 item = assets.one(int(aid))
                 if not item:
                     raise _Error(404)
-                if verdict and group == "api/assets" and self.command in ("POST", "DELETE"):
-                    return self.mutation(assets, item)
+                if verdict == "/flags/unfit_video_source" and group == "api/assets" and self.command in ("PUT", "DELETE"):
+                    self.check_origin()
+                    if self.command == "PUT":
+                        conn.execute("INSERT OR IGNORE INTO asset_flag(asset_id,flag,cause_asset_id) "
+                                     "VALUES (?,'unfit_video_source',0)", (aid,))
+                    else:
+                        conn.execute("DELETE FROM asset_flag WHERE asset_id=? AND flag='unfit_video_source' "
+                                     "AND cause_asset_id=0", (aid,))
+                    conn.commit()
+                    return self.respond(200, {})
+                if verdict == "/verdict" and group == "api/assets" and self.command in ("POST", "DELETE"):
+                    return self.mutation(assets, item, params)
                 if (not read and not deleting) or verdict:
                     raise _Error(404)
                 if group == "api/assets" and read:
@@ -692,7 +714,7 @@ class _Handler(BaseHTTPRequestHandler):
         message = HTTPStatus(status).phrase
         self.respond(status, {"error": message} if api else message)
 
-    do_GET = do_HEAD = do_POST = do_PATCH = do_DELETE = dispatch
+    do_GET = do_HEAD = do_POST = do_PUT = do_PATCH = do_DELETE = dispatch
 
 
 class _Server(ThreadingHTTPServer):

@@ -1,3 +1,4 @@
+import {dismissUndo} from './judgments.js';
 import {backupTime} from './pages/unresolved.js';
 import {api, metadata, mutate, refreshMeta} from './api.js';
 import {language, t} from './i18n.js';
@@ -21,6 +22,7 @@ async function navigate() {
   const {signal} = lifetime;
   const [page = '', search] = location.hash.slice(1).split('?');
   const name = page || 'browse';
+  if (!['review','still','browse'].includes(name)) dismissUndo();
   document.title = t(name === 'reasons' ? 'editReasons' : 'brand');
   const params = new URLSearchParams(search);
   const browse = name === 'compare' ? new URLSearchParams() : filters(params);

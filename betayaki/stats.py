@@ -79,14 +79,16 @@ def conditions(conn, *, subject=None, kind=None, folder=None, min_samples=1):
     rows = _rows(conn, f"""
         WITH groups AS (
             SELECT a.condition_key, min(a.id) AS asset_id, count(*) AS assets,
-                   count(v.id) AS reviewed, coalesce(sum(v.passed),0) AS passed
+                   count(v.id) AS reviewed, count(*) FILTER (WHERE v.outcome='pass') AS passed,
+                   count(*) FILTER (WHERE v.outcome='reject') AS rejected
             FROM asset a {_LATEST} WHERE {where} AND a.condition_key IS NOT NULL
             GROUP BY a.condition_key)
         SELECT groups.*, r.model, substr(r.prompt,1,100) AS prompt FROM groups
         JOIN asset a ON a.id=groups.asset_id LEFT JOIN recipe r ON r.id=a.recipe_id
         ORDER BY reviewed DESC, condition_key""", args)
     for row in rows:
-        row.update(rate=_rate(row["passed"], row["reviewed"]), undecided=row["reviewed"] < min_samples)
+        judged = row["reviewed"] - row["rejected"]
+        row.update(rate=_rate(row["passed"], judged), undecided=judged < min_samples)
     return rows
 
 
@@ -100,18 +102,22 @@ def ingredients(conn, dimension, *, subject=None, kind=None, folder=None, min_sa
         where += " AND a.kind IN ('clip','longform')"
     if dimension == "folder":
         where += " AND a.folder!=''"
-    measure = "v.passed"
-    if outcome:
+    measure = "CASE v.outcome WHEN 'pass' THEN 1 WHEN 'fail' THEN 0 END"
+    if outcome == "reject":
+        measure = "v.outcome='reject'"
+    elif outcome:
         measure = ("CASE WHEN v.id IS NOT NULL THEN EXISTS "
                    "(SELECT 1 FROM verdict_reason WHERE verdict_id=v.id AND reason_code=?) END")
         args.insert(0, outcome)
-    cohort = f"SELECT a.id,a.parent_id,a.folder,a.recipe_id,a.template_id,{measure} AS passed FROM asset a {_LATEST} WHERE {where}"
-    total, passes = conn.execute(f"SELECT count(passed),coalesce(sum(passed),0) FROM ({cohort})", args).fetchone()
+    cohort = f"""SELECT a.id,a.parent_id,a.folder,a.recipe_id,a.template_id,{measure} AS passed,
+                        v.outcome='reject' AS rejected FROM asset a {_LATEST} WHERE {where}"""
+    total, passes, rejects = conn.execute(
+        f"SELECT count(passed),coalesce(sum(passed),0),coalesce(sum(rejected),0) FROM ({cohort})", args).fetchone()
     raw = dimension.startswith("raw:")
     if raw:
         path = raw_path(dimension[4:])
-        source = """(SELECT c.id,c.passed,json_extract(r.raw,?) AS scalar,json_type(r.raw,?) AS scalar_type
-                     FROM c JOIN recipe r ON r.id=c.recipe_id WHERE c.passed IS NOT NULL) c"""
+        source = """(SELECT c.id,c.passed,c.rejected,json_extract(r.raw,?) AS scalar,json_type(r.raw,?) AS scalar_type
+                     FROM c JOIN recipe r ON r.id=c.recipe_id WHERE c.passed IS NOT NULL OR c.rejected) c"""
         args.extend((path, path))
         value = "c.scalar"
     elif dimension == "source_tag":
@@ -135,7 +141,7 @@ def ingredients(conn, dimension, *, subject=None, kind=None, folder=None, min_sa
     elif dimension in ("lora", "source_lora"):
         recipe = ("JOIN asset p ON p.id=c.parent_id JOIN recipe r ON r.id=p.recipe_id"
                   if dimension == "source_lora" else "JOIN recipe r ON r.id=c.recipe_id")
-        source = f"""(SELECT DISTINCT c.id, c.passed, json_extract(j.value,'$.name') AS name
+        source = f"""(SELECT DISTINCT c.id, c.passed, c.rejected, json_extract(j.value,'$.name') AS name
                       FROM c {recipe} JOIN json_each(r.loras) j) c"""
         value = "c.name"
     elif dimension.startswith("facet:") and dimension[6:]:
@@ -150,7 +156,8 @@ def ingredients(conn, dimension, *, subject=None, kind=None, folder=None, min_sa
     type_column = f", {scalar_class} AS scalar_class" if raw else ""
     grouping = f"{value}, scalar_class" if raw else value
     rows = _rows(conn, f"""WITH c AS MATERIALIZED ({cohort})
-        SELECT {value} AS value{type_column}, count(c.passed) AS with_reviewed, coalesce(sum(c.passed),0) AS with_passed
+        SELECT {value} AS value{type_column}, count(c.passed) AS with_reviewed, coalesce(sum(c.passed),0) AS with_passed,
+               coalesce(sum(c.rejected),0) AS with_rejected
         FROM {source} WHERE {predicate} GROUP BY {grouping}
         HAVING count(c.passed)>=? ORDER BY with_reviewed DESC,{grouping}""", [*args, minimum])
     for row in rows:
@@ -160,7 +167,8 @@ def ingredients(conn, dimension, *, subject=None, kind=None, folder=None, min_sa
         without_reviewed, without_passed = total - reviewed, passes - passed
         with_rate = _rate(passed, reviewed)
         without_rate = _rate(without_passed, without_reviewed)
-        row.update(without_reviewed=without_reviewed, without_passed=without_passed,
+        row.update(without_rejected=rejects - row["with_rejected"],
+                   without_reviewed=without_reviewed, without_passed=without_passed,
                    with_rate=with_rate, without_rate=without_rate, interval=_wilson(passed, reviewed),
                    without_interval=_wilson(without_passed, without_reviewed),
                    in_every_result=total > 0 and without_reviewed == 0,
@@ -211,9 +219,10 @@ def overview(conn, *, subject=None, kind=None, folder=None, offset_minutes=0):
     where, args = _scope(subject, kind, folder)
     source = f"FROM asset a {_LATEST}"
     rows = _rows(conn, f"""SELECT a.kind,count(*) AS assets,count(v.id) AS reviewed,
-        coalesce(sum(v.passed),0) AS passed {source} WHERE {where} GROUP BY a.kind""", args)
+        count(*) FILTER (WHERE v.outcome='pass') AS passed, count(*) FILTER (WHERE v.outcome='reject') AS rejected
+        {source} WHERE {where} GROUP BY a.kind""", args)
     counts = {row["kind"]: row for row in rows}
-    rows = [counts.get(k, dict(kind=k, assets=0, reviewed=0, passed=0))
+    rows = [counts.get(k, dict(kind=k, assets=0, reviewed=0, passed=0, rejected=0))
             for k in ([kind] if kind else ("still", "clip", "longform"))]
     today = (datetime.now(timezone.utc) + timedelta(minutes=offset)).date()
     start = today - timedelta(days=29)
@@ -224,12 +233,16 @@ def overview(conn, *, subject=None, kind=None, folder=None, offset_minutes=0):
     reasons = _rows(conn, f"""SELECT r.polarity,r.code,r.label,count(DISTINCT v.id) AS frequency
         {source} JOIN verdict_reason vr ON vr.verdict_id=v.id JOIN reason r ON r.code=vr.reason_code
         WHERE {where} GROUP BY r.code ORDER BY r.polarity,frequency DESC,r.code""", args)
-    folders = _rows(conn, f"""SELECT a.kind,a.folder,count(*) AS assets,count(v.id) AS reviewed,
-        coalesce(sum(v.passed),0) AS passed,
-        sum(count(v.id)) OVER by_kind - count(v.id) AS without_reviewed,
-        sum(coalesce(sum(v.passed),0)) OVER by_kind - coalesce(sum(v.passed),0) AS without_passed
-        {source} WHERE {where} AND a.folder!='' GROUP BY a.kind,a.folder
-        WINDOW by_kind AS (PARTITION BY a.kind)""", args)
+    folders = _rows(conn, f"""WITH counts AS (
+        SELECT a.kind,a.folder,count(*) AS assets,count(v.id) AS reviewed,
+               count(*) FILTER (WHERE v.outcome='pass') AS passed,
+               count(*) FILTER (WHERE v.outcome='reject') AS rejected
+        {source} WHERE {where} AND a.folder!='' GROUP BY a.kind,a.folder)
+        SELECT counts.*,sum(reviewed-rejected) OVER by_kind - (reviewed-rejected) AS without_reviewed,
+               sum(passed) OVER by_kind - passed AS without_passed
+        FROM counts WINDOW by_kind AS (PARTITION BY kind)""", args)
+    for row in [*rows, *folders]:
+        row["rate"] = _rate(row["passed"], row["reviewed"] - row["rejected"])
     for row in folders:
         row["without_rate"] = _rate(row["without_passed"], row["without_reviewed"])
     folders.sort(key=lambda r: (r["kind"], folder_sort_key(r["folder"])))

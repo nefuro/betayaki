@@ -42,6 +42,22 @@ class ExportTest(unittest.TestCase):
             self.conn.execute("UPDATE verdict SET created_at='2026-01-02' WHERE id=?", (first,))
             self.conn.execute("UPDATE verdict SET created_at='2026-01-03' WHERE id=?", (last,))
 
+    def test_rejection_digest(self):
+        source = self.conn.execute("SELECT id FROM asset WHERE relpath='one.png'").fetchone()[0]
+        video = self.conn.execute("SELECT id FROM asset WHERE relpath='two.mp4'").fetchone()[0]
+        db.add_verdict(self.conn, video, outcome="reject", note="skip")
+        self.conn.execute("INSERT INTO asset_flag VALUES (?,'unfit_video_source',0,'2025-01-01')", (source,))
+        data = export.summary(self.conn, self.config)
+        flagged, = data["unfit_video_sources"]
+        self.assertEqual(flagged, dict(root="output", relpath="one.png", subject="project", folder="first", manual=True,
+                                       flagged_since="2025-01-01", causes=[dict(root="output", relpath="two.mp4")]))
+        self.assertEqual(data["recent"][0]["verdict"]["outcome"], "reject")
+        self.assertEqual(data["notes"][0]["outcome"], "reject")
+        folder = next(row for row in data["folders"] if row["folder"] == "second")
+        self.assertEqual((folder["rejected"], folder["pass_rate"]), (1, None))
+        self.assertIn("## Unfit video sources", export.markdown(data))
+        self.assertEqual(export.summary(self.conn, self.config, export.Scope(folder="second"))["unfit_video_sources"], [])
+
     def test_records_and_summary(self):
         video, still = map(json.loads, export.json_lines(self.conn, export.Scope()))
         self.assertEqual(still["history_count"], 2)
@@ -56,7 +72,7 @@ class ExportTest(unittest.TestCase):
         self.assertEqual(video["template"], "pair")
         self.assertEqual([m["segment_idx"] for m in video["marks"]], [0, 1, None])
         data = export.summary(self.conn, self.config)
-        self.assertEqual(data["totals"][1], dict(kind="still", assets=2, reviewed=1, passed=1, pass_rate=1))
+        self.assertEqual(data["totals"][1], dict(kind="still", assets=2, reviewed=1, passed=1, rejected=0, pass_rate=1))
         self.assertEqual([(m["count"], m["share"]) for m in data["marks"]], [(2, 1), (2, 1)])
         self.assertEqual([n["note"] for n in data["notes"]], ["second", "first"])
         self.assertEqual(data["recent"][0]["segments"][0]["prompt"], "B"*400)
@@ -177,7 +193,7 @@ class ExportTest(unittest.TestCase):
             with self.subTest(kwargs=kwargs):
                 scope = export.Scope(**kwargs, limit=0)
                 data = export.summary(self.conn, self.config, scope)
-                self.assertEqual(data["totals"], [dict(kind="longform", assets=1, reviewed=1, passed=0, pass_rate=0)])
+                self.assertEqual(data["totals"], [dict(kind="longform", assets=1, reviewed=1, passed=0, rejected=0, pass_rate=0)])
                 self.assertEqual(data["marks"][0]["count"], 1)
                 self.assertEqual(data["folders"][0]["subject"], "other")
                 self.assertEqual(len(data["notes"]), 1)

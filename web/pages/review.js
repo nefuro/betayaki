@@ -5,7 +5,7 @@ import {segmentName} from '../timeline.js';
 import {saveTemplate} from '../templates.js';
 import {api, mutate, refreshMeta} from '../api.js';
 import {t} from '../i18n.js';
-import {canUndo, judge, undo} from '../judgments.js';
+import {canUndo, judge, takeDraft, undo} from '../judgments.js';
 import {badge, compareMarks, button, el, filters, hash, link, number, reviewLink, shortcuts, toast, localTime} from '../ui.js';
 
 export const INFO_COLUMN_WIDTHS = [700, 1050, 1400];
@@ -143,7 +143,6 @@ export async function render(container, params, signal) {
   function empty() {
     container.className = 'empty-queue';
     container.append(el('h1', t('queueEmpty')), link(t('browse'), back));
-    if (canUndo()) container.append(button(t('undo'), () => undo(), 'U'));
     shortcuts(signal, key => {
       if (key !== 'u' || !canUndo()) return false;
       undo();
@@ -161,7 +160,8 @@ export async function render(container, params, signal) {
   if (!params.has('id')) { await first(); return; }
   const [item, meta] = await Promise.all([api('assets/' + encodeURIComponent(params.get('id')), query), refreshMeta()]);
   if (signal.aborted) return;
-  if (queue && !item.position) { await first(); return; }
+  const draft = takeDraft(item.id);
+  if (!draft && queue && !item.position) { await first(); return; }
   const recipe = item.recipe || {};
   if (item.missing_since) {
     const remove = button(t('removeAsset'), async () => {
@@ -211,23 +211,23 @@ export async function render(container, params, signal) {
   note.type = 'text';
   note.placeholder = t('note');
   note.setAttribute('aria-label', t('note'));
-  const previous = item.verdicts[0];
+  const previous = draft || item.verdicts[0];
   note.value = previous?.note || '';
   const chosen = (previous?.reasons || []).map(r => ({code:r.code, segment_idx:r.segment_idx}));
   const inputs = {};
   const toggles = new Map();
-  function save(passed) {
-    const data = {passed, note: note.value, reasons: chosen};
-    judge(item.id, params, data, () => {
+  function save(outcome) {
+    const data = {outcome, note: note.value, reasons: chosen};
+    judge(item, params, data, () => {
       if (signal.aborted) return;
       if (item.next) go(item.next);
       else if (queue) location.hash = reviewLink(params);
       else location.hash = back;
     });
   }
-  const pass = button(t('pass'), () => save(true), '1');
-  const fail = button(t('fail'), () => save(false), '2');
-  controls.append(pass, fail);
+  const pass = button(t('pass'), () => save('pass'), '1');
+  const fail = button(t('fail'), () => save('fail'), '2');
+  controls.append(pass, fail, button(t('reject'), () => save('reject'), '3'));
   const redraw = [];
   const categories = [...meta.categories];
   const drawGroups = markGroups(reasons, () => { redraw.forEach(draw => draw()); refreshMeta(); });
@@ -324,8 +324,8 @@ export async function render(container, params, signal) {
     draw();
   }
   fields.append(categoryLabel);
-  const reverse = button(t('undo'), () => undo({id: item.id, params}), 'U');
-  reverse.disabled = !canUndo() && !item.latest_verdict;
+  const reverse = button(t('undo'), () => undo({id: item.id, verdictId:item.latest_verdict?.id, params}), 'U');
+  reverse.disabled = !item.latest_verdict;
   const actions = el('div', null, 'row');
   const editParams = new URLSearchParams(params);
   actions.append(reverse, link(t('editReasons'), hash('reasons', editParams)));
@@ -350,6 +350,25 @@ export async function render(container, params, signal) {
     if (long && key === 'prompt') sections.segment = long.info;
   }
   const related = el('div', null, 'review-related');
+  if (item.kind === 'still') {
+    const flag = item.flags.find(f => f.flag === 'unfit_video_source');
+    const label = el('label');
+    const toggle = el('input');
+    toggle.type = 'checkbox';
+    toggle.checked = Boolean(flag?.manual);
+    toggle.indeterminate = Boolean(flag?.causes.length && !flag.manual);
+    toggle.onchange = async () => {
+      toggle.disabled = true;
+      try { await mutate('assets/' + item.id + '/flags/unfit_video_source', toggle.checked ? 'PUT' : 'DELETE'); }
+      catch { toggle.checked = !toggle.checked; toast(t('error')); }
+      finally { toggle.indeterminate = Boolean(flag?.causes.length && !toggle.checked); toggle.disabled = false; }
+    };
+    label.append(toggle, t('unfitSource'));
+    related.append(label);
+    strip(related, t('rejected'), flag?.causes || []);
+  } else if (item.parent?.unfit_video_source) {
+    related.append(link(t('unfitSource') + ' · ' + item.parent.relpath, reviewLink(new URLSearchParams(), item.parent.id)));
+  }
   const sources = long ? [item.parent].filter(Boolean) : [item.parent, ...item.segments.map(s => s.clip)].filter(Boolean);
   strip(related, t('source'), sources);
   strip(related, t('children'), item.children);
@@ -377,12 +396,14 @@ export async function render(container, params, signal) {
     if (long && key === ' ') long.toggle();
     else if (long && key === ',') long.step(-1);
     else if (long && key === '.') long.step(1);
-    else if (key === '1') save(true);
-    else if (key === '2') save(false);
+    else if (key === '1') save('pass');
+    else if (key === '2') save('fail');
+    else if (key === '3') save('reject');
     else if (key === 'c') newCategory.focus();
     else if (key === 'g' || key === 'b') inputs[key === 'g' ? 'good' : 'bad'].focus();
     else if (key === 'ArrowLeft') go(item.previous);
     else if (key === 'ArrowRight') go(item.next);
+    else if (key === 'u' && canUndo()) undo();
     else if (key === 'u' && !reverse.disabled) reverse.click();
     else if (toggles.has(key)) toggles.get(key)();
     else return false;

@@ -32,6 +32,23 @@ class StatisticsTests(unittest.TestCase):
             if kind=="clip":
                 db.replace_segments(self.conn, aid,[{"idx":0,"facets":{"motion":"slow"}}])
 
+    def test_rejection_rates(self):
+        db.add_verdict(self.conn, self.ids[2], outcome="reject", reasons=["still_low_quality"])
+        group, = stats.conditions(self.conn, subject="group", min_samples=3)
+        self.assertEqual((group["reviewed"], group["rejected"], group["rate"], group["undecided"]), (3, 1, 0.5, True))
+        self.conn.execute("UPDATE asset SET folder='first' WHERE id IN (?,?)", (self.ids[0], self.ids[2]))
+        self.conn.execute("UPDATE asset SET folder='second' WHERE id=?", (self.ids[1],))
+        overview = stats.overview(self.conn, subject="group", kind="still")
+        overall, = overview["kinds"]
+        self.assertEqual((overall["reviewed"], overall["rate"], overall["rejected"]), (3, 0.5, 1))
+        first, second = overview["folders"]
+        self.assertEqual((first["rate"], first["rejected"], second["without_rate"]), (1, 1, 1))
+        for outcome, expected in [(None, (1, 1)), ("reject", (1, 2)), ("still_low_quality", (1, 2))]:
+            row, = stats.ingredients(self.conn, "tag", subject="group", outcome=outcome, all=True)
+            self.assertEqual((row["with_passed"], row["with_reviewed"]), expected)
+            self.assertEqual(row["without_reviewed"], 1)
+            self.assertEqual((row["with_rejected"], row["without_rejected"]), (1, 0))
+
     def test_mark_outcome(self):
         self.conn.execute("INSERT INTO reason(code,polarity,label,active) VALUES('clean','good','Clean',1)")
         db.add_verdict(self.conn, self.ids[0], False, reasons=["clean"])
@@ -129,7 +146,7 @@ class IngredientPerformanceTests(unittest.TestCase):
             conn.execute("""WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<20000)
                 INSERT INTO asset(id,kind,root,relpath,subject,source)
                 SELECT i,'still','media',i,'sample','test' FROM n""")
-            conn.execute("INSERT INTO verdict(asset_id,passed) SELECT id,id%2 FROM asset")
+            conn.execute("INSERT INTO verdict(asset_id,passed,outcome) SELECT id,id%2,CASE id%2 WHEN 1 THEN 'pass' ELSE 'fail' END FROM asset")
             conn.execute("""WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i<39)
                 INSERT INTO tag(asset_id,tag,negative,position) SELECT a.id,'tag'||((a.id+i)%200),0,i FROM asset a CROSS JOIN n""")
             conn.commit()

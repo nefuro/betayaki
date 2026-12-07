@@ -322,8 +322,34 @@ def _filter_bar(conn, locale, roots):
     conn.execute("ALTER TABLE saved_filter ADD COLUMN last_used_at TEXT")
 
 
+def _outcomes(conn, locale, roots):
+    seq = conn.execute("SELECT seq FROM sqlite_sequence WHERE name='verdict'").fetchone()
+    conn.execute("CREATE TEMP TABLE saved_marks AS SELECT * FROM verdict_reason")
+    conn.execute("""CREATE TABLE new_verdict (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, asset_id INTEGER NOT NULL REFERENCES asset,
+        passed INTEGER NOT NULL CHECK(passed IN (0,1)), note TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        outcome TEXT NOT NULL CHECK(outcome IN ('pass','fail','reject')),
+        CHECK(passed=(outcome='pass')))""")
+    conn.execute("INSERT INTO new_verdict SELECT *, CASE passed WHEN 1 THEN 'pass' ELSE 'fail' END FROM verdict")
+    conn.execute("DROP TABLE verdict")
+    conn.execute("ALTER TABLE new_verdict RENAME TO verdict")
+    if seq:
+        conn.execute("UPDATE sqlite_sequence SET seq=max(seq,?) WHERE name='verdict'", tuple(seq))
+    conn.execute("INSERT INTO verdict_reason SELECT * FROM saved_marks")
+    conn.execute("DROP TABLE saved_marks")
+    conn.execute("CREATE INDEX verdict_latest ON verdict(asset_id,created_at DESC,id DESC)")
+    conn.execute("""CREATE TABLE asset_flag (
+        asset_id INTEGER NOT NULL REFERENCES asset ON DELETE CASCADE, flag TEXT NOT NULL,
+        cause_asset_id INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY(asset_id,flag,cause_asset_id))""")
+    conn.execute("CREATE INDEX asset_flag_cause ON asset_flag(cause_asset_id)")
+    conn.execute("""CREATE TRIGGER remove_flag_cause AFTER DELETE ON asset BEGIN
+        DELETE FROM asset_flag WHERE cause_asset_id=OLD.id; END""")
+
+
 _MIGRATIONS = (_initial_schema, _file_size, _scan_files, _rescan_image_metadata, _comparison_ids,
-               _tag_positions, _asset_folders, _shared_marks, _mark_categories, _disabled_categories, _asset_presence, _identity, _saved_filters, _filter_bar)
+               _tag_positions, _asset_folders, _shared_marks, _mark_categories, _disabled_categories, _asset_presence, _identity, _saved_filters, _filter_bar, _outcomes)
 
 
 def init(conn, locale, roots=(), mark_categories=None):
@@ -438,22 +464,43 @@ def replace_metrics(conn, asset_id, metrics):
                          ((asset_id, key, value) for key, value in metrics.items()))
 
 
-def add_verdict(conn, asset_id, passed, note=None, reasons=()) -> int:
+def sync_source_flag(conn, asset_id):
+    parent = conn.execute("""SELECT parent_id FROM asset WHERE id=? AND kind IN ('clip','longform')
+        AND (SELECT outcome FROM verdict WHERE asset_id=asset.id ORDER BY created_at DESC,id DESC LIMIT 1)='reject'
+        """, (asset_id,)).fetchone()
+    target = parent[0] if parent else None
+    conn.execute("DELETE FROM asset_flag WHERE cause_asset_id=? AND flag='unfit_video_source' AND asset_id IS NOT ?",
+                 (asset_id, target))
+    if target is not None:
+        conn.execute("INSERT OR IGNORE INTO asset_flag(asset_id,flag,cause_asset_id) VALUES (?,'unfit_video_source',?)",
+                     (target, asset_id))
+
+
+def add_verdict(conn, asset_id, passed=None, note=None, reasons=(), *, outcome=None) -> int:
     """Append a verdict with reason codes or (code, segment_idx) pairs."""
     with _atomic(conn):
-        verdict = conn.execute("INSERT INTO verdict(asset_id,passed,note) VALUES (?,?,?)",
-                               (asset_id, passed, note)).lastrowid
+        if outcome is None and passed in (0, 1):
+            outcome = "pass" if passed else "fail"
+        verdict = conn.execute("INSERT INTO verdict(asset_id,passed,note,outcome) VALUES (?,?,?,?)",
+                               (asset_id, outcome == "pass", note, outcome)).lastrowid
         for reason in reasons:
             code, idx = (reason, None) if isinstance(reason, str) else reason
             conn.execute("INSERT INTO verdict_reason(verdict_id,reason_code,segment_idx) VALUES (?,?,?)",
                          (verdict, code, idx))
+        sync_source_flag(conn, asset_id)
         return verdict
 
 
 def undo_verdict(conn, asset_id):
     with _atomic(conn):
-        conn.execute("DELETE FROM verdict WHERE id=(SELECT id FROM verdict WHERE asset_id=? "
-                     "ORDER BY created_at DESC,id DESC LIMIT 1)", (asset_id,))
+        row = latest_verdicts(conn, [asset_id]).get(asset_id)
+        if row is None:
+            return None
+        reasons = [dict(r) for r in conn.execute("SELECT code,label,polarity,category,key,segment_idx FROM verdict_reason "
+                                                 "JOIN reason ON code=reason_code WHERE verdict_id=? ORDER BY verdict_reason.rowid", (row["id"],))]
+        conn.execute("DELETE FROM verdict WHERE id=?", (row["id"],))
+        sync_source_flag(conn, asset_id)
+        return dict(row, reasons=reasons)
 
 
 def latest_verdicts(conn, asset_ids=None):

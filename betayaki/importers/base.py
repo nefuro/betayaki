@@ -271,6 +271,7 @@ def _link(conn, roots, refs, report):
                 else:
                     conn.execute("UPDATE segment SET clip_id=? WHERE asset_id=? AND idx=?",
                                  (target[0], asset, idx))
+            db.sync_source_flag(conn, asset)
 
 
 def _import_file(conn, file, rel, ctx, modules, roots, refs, report, stat, observed):

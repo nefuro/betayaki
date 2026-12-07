@@ -48,6 +48,8 @@ class MoveTests(unittest.TestCase):
                 verdict = db.add_verdict(self.conn, aid, True, reasons=[(reason, 1)])
                 comparison = db.add_comparison(self.conn, aid, peer, "motion", "a")
                 self.conn.execute("UPDATE asset SET parent_id=? WHERE id=?", (aid, peer))
+                db.add_verdict(self.conn, peer, outcome="reject")
+                self.conn.execute("INSERT INTO asset_flag(asset_id,flag,cause_asset_id) VALUES(?,'unfit_video_source',0)", (aid,))
                 self.conn.execute("UPDATE segment SET clip_id=? WHERE asset_id=?", (aid, peer))
                 template = db.get_or_create_template(self.conn, "timeline")
                 self.conn.execute("UPDATE asset SET template_id=? WHERE id=?", (template, aid))
@@ -68,6 +70,8 @@ class MoveTests(unittest.TestCase):
                 self.assertEqual((report.merged, report.moved), (int(imported), int(not imported)))
                 dest, tid = self.conn.execute("SELECT id,template_id FROM asset WHERE relpath=?", (target.name,)).fetchone()
                 self.assertEqual(tid, template)
+                causes = self.conn.execute("SELECT cause_asset_id FROM asset_flag WHERE asset_id=? ORDER BY cause_asset_id", (dest,))
+                self.assertEqual([r[0] for r in causes], [0, peer])
                 if imported:
                     self.assertEqual(db.latest_verdicts(self.conn)[dest]["id"], newest)
                 self.assertEqual(tuple(self.conn.execute("SELECT asset_id,segment_idx FROM verdict JOIN verdict_reason "
@@ -81,6 +85,25 @@ class MoveTests(unittest.TestCase):
                 snapshot = list(self.conn.iterdump())
                 self.scan()
                 self.assertEqual(snapshot, list(self.conn.iterdump()))
+
+    def test_moving_rejection_to_reviewed_video(self):
+        for name in ("source", "video", "copy"):
+            (self.a / name).write_bytes(name.encode())
+        self.scan()
+        ids = dict(self.conn.execute("SELECT relpath,id FROM asset"))
+        source, old, dest = (ids[key] for key in ("source", "video", "copy"))
+        self.conn.execute("UPDATE asset SET parent_id=? WHERE id=?", (source, old))
+        db.add_verdict(self.conn, dest, True)
+        db.add_verdict(self.conn, old, outcome="reject")
+        row = self.conn.execute("SELECT * FROM asset WHERE id=?", (old,)).fetchone()
+        reconcile.merge(self.conn, row, dest, "manual")
+        flags = "SELECT asset_id,cause_asset_id FROM asset_flag"
+        self.assertEqual(list(map(tuple, self.conn.execute(flags))), [(source, dest)])
+        move = self.conn.execute("SELECT id FROM asset_move").fetchone()[0]
+        restored = reconcile.undo_move(self.conn, move)
+        self.assertEqual(list(map(tuple, self.conn.execute(flags))), [(source, restored)])
+        db.add_verdict(self.conn, restored, outcome="fail")
+        self.assertEqual(list(self.conn.execute(flags)), [])
 
     def test_volume_identity_before_identical_copy(self):
         original = self.a / "source"
