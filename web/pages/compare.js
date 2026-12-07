@@ -1,3 +1,4 @@
+import * as prefs from '../prefs.js';
 import {positionLabel, positionText, savedComparison} from '../player-position.js';
 import {api, metadata, mutate} from '../api.js';
 import {t} from '../i18n.js';
@@ -55,11 +56,26 @@ export async function render(container, params, signal) {
     const pending = new Map();
     for (const row of rows) {
       const p = el('p');
-      const outcome = el('span', positionText(row.winner, 'wins', row.a_height > row.a_width));
-      if (row.winner !== 'draw' && !(row.a_width > 0 && row.a_height > 0)) {
-        outcome.textContent = t('winningVideo', {path: row.winner === 'a' ? row.a_path : row.b_path});
+      const outcome = el('span');
+      let portrait = row.a_width > 0 && row.a_height > 0 ? row.a_height > row.a_width : null;
+      function describe(mode) {
+        if (row.winner === 'draw') outcome.textContent = t('draw');
+        else if (mode === 'auto-portrait' || (mode === 'auto-landscape' && portrait === null)) {
+          // This list has no player area to measure.
+          outcome.textContent = t('winningVideo', {path: row.winner === 'a' ? row.a_path : row.b_path});
+        } else {
+          outcome.textContent = positionText(row.winner, 'wins', mode === 'side-by-side' ||
+            (mode === 'auto-landscape' && portrait));
+        }
+      }
+      describe(prefs.get('compareArrangement'));
+      prefs.subscribe('compareArrangement', describe, signal);
+      if (row.winner !== 'draw' && portrait === null) {
         if (!pending.has(row.a_id)) pending.set(row.a_id, []);
-        pending.get(row.a_id).push({outcome, winner: row.winner});
+        pending.get(row.a_id).push(value => {
+          portrait = value;
+          describe(prefs.get('compareArrangement'));
+        });
       }
       p.append(link(row.a_path + ' / ' + row.b_path, hash('compare', {a: row.a_id, b: row.b_id})),
         ' · ', localTime(row.created_at), ' · ', outcome);
@@ -76,9 +92,7 @@ export async function render(container, params, signal) {
         media.load();
       }
       media.onloadedmetadata = () => {
-        for (const {outcome, winner} of entries) {
-          outcome.textContent = positionText(winner, 'wins', media.videoHeight > media.videoWidth);
-        }
+        for (const update of entries) update(media.videoHeight > media.videoWidth);
         release();
       };
       media.src = new URL('../../media/' + id, import.meta.url);
@@ -92,8 +106,8 @@ export async function render(container, params, signal) {
     api('comparisons', {asset: ids[0]})]);
   if (signal.aborted) return;
   if (a.kind === 'still' || b.kind === 'still') throw new Error();
-  const toggle = transport(container, [a, b], meta.facets, signal);
   const rows = differences(a, b, meta.facets);
+  const toggle = transport(container, [a, b], meta.facets, signal, rows);
   container.append(el('h2', t('settingsDiff')));
   diffTable(container, rows);
   const changed = el('input');

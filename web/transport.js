@@ -1,9 +1,10 @@
+import {comparisonLayout, diffPanel} from './diff-panel.js';
 import {positionLabel} from './player-position.js';
 import {t} from './i18n.js';
 import {button, el, number, toast} from './ui.js';
 import {timeline} from './timeline.js';
 
-export function transport(container, items, facets, signal, review = null) {
+export function transport(container, items, facets, signal, rows, review = null) {
   const sides = review?.sides ?? el('div', null, 'compare-players');
   const controls = el('div', null, 'transport');
   const seek = el('input');
@@ -16,7 +17,13 @@ export function transport(container, items, facets, signal, review = null) {
   let animation = 0;
   let position = review?.media.currentTime ?? 0;
   let extent = 0;
-  const heads = [];
+  const area = review?.rail.parentElement ?? el('div', null, 'player-area');
+  const rail = review?.rail ?? el('div', null, 'player-rail');
+  const headings = el('div', null, 'comparison-headings');
+  const panel = diffPanel(rows);
+  rail.append(panel);
+  if (!review) { area.append(sides, rail); container.append(area); }
+  area.before(headings);
   const players = items.map((item, i) => {
     const existing = i === 0 && review;
     const side = existing ? review.side : el('section');
@@ -49,7 +56,6 @@ export function transport(container, items, facets, signal, review = null) {
     sound.setAttribute('aria-labelledby', sound.id + ' ' + position.id);
     head.append(title, sound);
     if (review) {
-      heads.push({head, side});
       head.append(review.marks(item, signal));
       signal.addEventListener('abort', () => {
         if (existing) {
@@ -59,21 +65,15 @@ export function transport(container, items, facets, signal, review = null) {
         } else { head.remove(); side.remove(); }
       }, {once: true});
     }
-    side.prepend(head);
+    headings.append(head);
     if (!existing) { side.append(media); sides.append(side); }
     return media;
   });
-  function arrange() {
-    const {width, height} = items[0];
-    const portrait = width > 0 && height > 0 ? height > width : players[0].videoHeight > players[0].videoWidth;
-    for (const {head, side} of heads) {
-      if (portrait) side.prepend(head);
-      else review.rail.append(head);
-    }
-    sides.classList.toggle('portrait-pair', portrait);
-  }
-  arrange();
-  players[0].addEventListener('loadedmetadata', arrange, {signal});
+  comparisonLayout(area, sides, panel, items, players, signal);
+  signal.addEventListener('abort', () => {
+    headings.remove();
+    panel.remove();
+  }, {once: true});
   const tracks = review ? [] : items.map(item => timeline(item, facets, move));
   function duration(i) {
     return Number.isFinite(players[i].duration) ? players[i].duration : (items[i].duration_s || tracks[i]?.duration || 0);
@@ -137,7 +137,6 @@ export function transport(container, items, facets, signal, review = null) {
   speed.onchange = () => players.forEach(video => { video.playbackRate = Number(speed.value); });
   seek.oninput = () => move(Number(seek.value));
   controls.append(play, seek, readout, speed);
-  if (!review) container.append(sides);
   container.append(controls);
   tracks.forEach((track, i) => {
     track.element.setAttribute('aria-labelledby', 'comparison-position-' + (i ? 'b' : 'a'));

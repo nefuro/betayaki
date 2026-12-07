@@ -1,3 +1,4 @@
+import * as prefs from './prefs.js';
 import {api, mutate} from './api.js';
 import {t} from './i18n.js';
 import {button, deleteControl, el, hash, link, toast} from './ui.js';
@@ -28,7 +29,7 @@ export function savedFilters(meta, saved, marks, signal) {
   let overlay = false;
   const visibility = button('▤', () => {
     if (narrow.matches) overlay = !overlay;
-    else localStorage.setItem('filterBar', panel.hidden ? 'shown' : 'hidden');
+    else prefs.set('filterBar', panel.hidden ? 'shown' : 'hidden');
     showPanel();
     if (overlay) find.focus();
   });
@@ -46,9 +47,10 @@ export function savedFilters(meta, saved, marks, signal) {
   panel.append(heading, entries);
   function showPanel() {
     visibility.hidden = !rows.some(row => row.on_bar);
-    panel.hidden = visibility.hidden || (narrow.matches ? !overlay : localStorage.getItem('filterBar') === 'hidden');
+    panel.hidden = visibility.hidden || (narrow.matches ? !overlay : prefs.get('filterBar') === 'hidden');
     visibility.setAttribute('aria-expanded', String(!panel.hidden));
   }
+  prefs.subscribe('filterBar', showPanel, signal);
   narrow.addEventListener('change', () => { overlay = false; showPanel(); }, {signal});
   function drawPanel() {
     const term = find.value.trim().toLocaleLowerCase();

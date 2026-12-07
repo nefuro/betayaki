@@ -4,7 +4,7 @@ import {api, metadata, mutate, refreshMeta} from './api.js';
 import {language, t} from './i18n.js';
 import {el, filters, hash, link, number, toast} from './ui.js';
 
-const routes = {unresolved: 'unresolved', browse: 'browse', still: 'review', review: 'review', reasons: 'reasons', compare: 'compare', statistics: 'stats'};
+const routes = {unresolved: 'unresolved', browse: 'browse', still: 'review', review: 'review', reasons: 'reasons', compare: 'compare', statistics: 'stats', settings: 'settings'};
 const main = document.querySelector('main');
 let lifetime;
 
@@ -35,6 +35,7 @@ async function navigate() {
   const links = [link(t('browse'), hash('browse', browse)), link(t('reviewPage'), hash('review', queue))];
   links.push(link(t('compare'), hash('compare')));
   links.push(link(t('statistics'), hash('statistics', [...browse].filter(([key]) => ['subject','folder'].includes(key)))));
+  links.push(link(t('settingsPage'), hash('settings')));
   const meta = await metadata;
   if (signal.aborted) return;
   if (meta.unresolved) {
@@ -42,7 +43,7 @@ async function navigate() {
     decisions.append(el('span', number(meta.unresolved), 'badge'));
     links.push(decisions);
   }
-  const current = {unresolved: 4, browse: 0, compare: 2, statistics: 3}[name] ?? 1;
+  const current = {settings: 4, unresolved: 5, browse: 0, compare: 2, statistics: 3}[name] ?? 1;
   links[current]?.setAttribute('aria-current', 'page');
   document.querySelector('#sections').replaceChildren(...links);
   const container = el('section');

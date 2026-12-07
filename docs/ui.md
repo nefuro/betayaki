@@ -68,7 +68,7 @@ The review layout with a timeline under the player: one block per segment, width
 
 Videos open paused alongside the one generated just before this one. Among earlier videos of the same kind and source, a rejected video is chosen only when all earlier ones are rejected. The sibling list shows newest first with local dates and times. Generation time comes from the run-time record or, when unavailable, the media modification time. Asset ID breaks ties. The checkbox above the players remembers this preference. Closing a pair keeps that asset in single view. Press the active Compare button to close the pair. The media area lists differing fields beside stacked players or below side-by-side players. In tight spaces, open Differences to read or copy the changes.
 
-Choose **Compare** beside a video from the same source to watch it alongside the video under review. Each sibling and each player shows its latest outcome and BAD marks, with segment numbers where available. Expand +N for more than six marks. The Include GOOD setting is remembered in this browser. Portrait video pairs sit side by side. Landscape and square videos stack with the video under review on top. The first video determines the arrangement on both comparison views. Both players share playback controls. The timeline, marks and review keys still apply to the left video. Record a preference in the strip, open the full settings comparison, or press Escape to return to one player.
+Choose **Compare** beside a video from the same source to watch it alongside the video under review. Each sibling and each player shows its latest outcome and BAD marks, with segment numbers where available. Expand +N for more than six marks. The Include GOOD setting is remembered in this browser. By default, the video under review determines the arrangement. Portrait videos sit side by side and other videos stack. In Settings, choose automatic fitting for a portrait display or fix either arrangement. Drag the differences panel separator or use its arrow keys to resize it. Double-click to restore its default. Both players share playback controls. The timeline, marks and review keys still apply to the left video. Record a preference in the strip, open the full settings comparison, or press Escape to return to one player.
 
 ## Compare
 
@@ -81,3 +81,7 @@ Plain tables with sticky headers, sortable by any column. Rates are shown as a n
 ## Text
 
 Every string comes from the locale files. Labels are short nouns; buttons are verbs. Numbers use the browser's locale formatting.
+
+## Settings
+
+Open Settings after Statistics to change comparison, layout and browse preferences. Changes apply immediately to open tabs in this browser. Each modified preference has its own reset button.

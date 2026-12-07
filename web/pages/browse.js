@@ -1,3 +1,4 @@
+import * as prefs from '../prefs.js';
 import {api} from '../api.js';
 import {t} from '../i18n.js';
 import {canUndo, judge, rejectChoices, undo} from '../judgments.js';
@@ -104,10 +105,11 @@ export async function render(container, params, signal) {
   size.type = 'range';
   size.min = 72;
   size.max = 280;
-  size.value = localStorage.getItem('cellSize') || 144;
+  size.value = prefs.get('cellSize');
   const grid = el('div', null, 'grid');
   const resize = () => grid.style.setProperty('--cell', size.value + 'px');
-  size.oninput = () => { resize(); localStorage.setItem('cellSize', size.value); };
+  size.oninput = () => prefs.set('cellSize', size.value);
+  prefs.subscribe('cellSize', value => { size.value = value; resize(); }, signal);
   resize();
   const sizing = el('label', t('cellSize'));
   sizing.append(size);

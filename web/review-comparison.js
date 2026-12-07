@@ -1,4 +1,4 @@
-import {diffPanel} from './diff-panel.js';
+import * as prefs from './prefs.js';
 import {positionLabel, savedComparison} from './player-position.js';
 import {segmentName} from './timeline.js';
 import {api, mutate} from './api.js';
@@ -20,8 +20,7 @@ export function reviewComparison(item, facets, media, stage, signal) {
   const label = el('label');
   const previous = el('input');
   previous.type = 'checkbox';
-  previous.checked = true;
-  try { previous.checked = localStorage.getItem('reviewComparePrevious') !== 'false'; } catch {}
+  previous.checked = prefs.get('reviewComparePrevious');
   previous.disabled = !item.previous_version;
   label.title = previous.disabled ? t('noPrevious') + '. ' + t('previousHint') : t('previousHint');
   previous.title = label.title;
@@ -47,12 +46,13 @@ export function reviewComparison(item, facets, media, stage, signal) {
       open(item.previous_version.id, buttons.get(item.previous_version.id), true);
     }
   }
-  previous.onchange = () => {
-    try { localStorage.setItem('reviewComparePrevious', previous.checked); } catch {}
+  previous.onchange = () => prefs.set('reviewComparePrevious', previous.checked);
+  prefs.subscribe('reviewComparePrevious', value => {
+    previous.checked = value;
     rememberClosed(false);
     if (previous.checked) automatic();
     else close(false);
-  };
+  }, signal);
   let request = 0;
   let session;
   let activeButton;
@@ -60,10 +60,9 @@ export function reviewComparison(item, facets, media, stage, signal) {
 
   const showGood = el('input');
   showGood.type = 'checkbox';
-  try { showGood.checked = localStorage.getItem('reviewShowGood') === 'true'; } catch {}
-  showGood.onchange = () => {
-    try { localStorage.setItem('reviewShowGood', String(showGood.checked)); } catch {}
-  };
+  showGood.checked = prefs.get('reviewShowGood');
+  showGood.onchange = () => prefs.set('reviewShowGood', showGood.checked);
+  prefs.subscribe('reviewShowGood', value => { showGood.checked = value; }, signal);
 
   function marks(asset, lifetime) {
     const summary = el('span', null, 'sibling-marks');
@@ -83,7 +82,7 @@ export function reviewComparison(item, facets, media, stage, signal) {
         summary.append(button('+' + number(visible.length - 6), () => { expanded = true; draw(); }));
       }
     }
-    showGood.addEventListener('change', draw, {signal: lifetime});
+    prefs.subscribe('reviewShowGood', draw, lifetime);
     draw();
     return summary;
   }
@@ -141,11 +140,9 @@ export function reviewComparison(item, facets, media, stage, signal) {
       sides.classList.add('compare-players');
       const strip = el('div', null, 'comparison-strip');
       frame.append(strip);
-      shared = transport(strip, [item, other], facets, session.signal, {sides, side, media, marks, rail});
       const rows = differences(item, other, facets);
+      shared = transport(strip, [item, other], facets, session.signal, rows, {sides, side, media, marks, rail});
       const changed = changeSummary(rows);
-      const panel = diffPanel(rows);
-      rail.append(panel);
       const actions = el('div', null, 'row');
       const status = el('span');
       status.setAttribute('role', 'status');
@@ -176,7 +173,6 @@ export function reviewComparison(item, facets, media, stage, signal) {
       strip.append(actions);
       session.signal.addEventListener('abort', () => {
         clearTimeout(timer);
-        panel.remove();
         strip.remove();
         sides.classList.remove('compare-players', 'portrait-pair');
         media.controls = true;

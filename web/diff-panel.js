@@ -1,3 +1,6 @@
+import * as prefs from './prefs.js';
+import {panelDivider} from './divider.js';
+import {comparisonArrangement} from './player-position.js';
 import {t} from './i18n.js';
 import {segmentName} from './timeline.js';
 import {button, el, toast} from './ui.js';
@@ -71,4 +74,68 @@ export function diffPanel(rows) {
   content.append(heading, body);
   root.append(toggle, content);
   return root;
+}
+
+export function comparisonLayout(area, sides, panel, items, players, signal) {
+  const gap = 6;
+  const dividers = [];
+  const sizes = {};
+  let previous, lastMode, pending;
+  function schedule() {
+    if (pending == null) pending = requestAnimationFrame(() => {
+      pending = null;
+      arrange();
+    });
+  }
+  function arrange() {
+    const width = area.clientWidth, height = area.clientHeight;
+    if (!width || !height || sizes.x == null || sizes.y == null) return;
+    const mode = prefs.get('compareArrangement');
+    const ratios = items.map((item, i) => item.width > 0 && item.height > 0
+      ? item.width / item.height : players[i].videoWidth / players[i].videoHeight || 1);
+    const playerGap = parseFloat(getComputedStyle(sides).gap);
+    const stackCollapsed = width < 450, pairCollapsed = height < 450;
+    const buttonHeight = stackCollapsed || pairCollapsed ? railButtonHeight() : 0;
+    const areas = {
+      stacked: {width: width - (stackCollapsed ? 0 : sizes.x + gap),
+        height: height - (stackCollapsed ? buttonHeight : 0), gap: playerGap},
+      'side-by-side': {width, height: height - (pairCollapsed ? buttonHeight : sizes.y + gap), gap: playerGap},
+    };
+    previous = comparisonArrangement(mode, ratios, areas, lastMode === mode ? previous : null);
+    lastMode = mode;
+    const pair = previous === 'side-by-side';
+    const collapsed = pair ? pairCollapsed : stackCollapsed;
+    area.classList.toggle('collapsed', collapsed);
+    sides.classList.toggle('portrait-pair', pair);
+    dividers[0].hidden = collapsed || pair;
+    dividers[1].hidden = collapsed || !pair;
+  }
+  // Measure the collapsed button at the actual rail width before choosing a candidate.
+  function railButtonHeight() {
+    const toggle = panel.querySelector('.diff-toggle');
+    toggle.style.display = 'block';
+    const height = toggle.offsetHeight;
+    toggle.style.removeProperty('display');
+    return height;
+  }
+  for (const axis of ['x', 'y']) {
+    const horizontal = axis === 'x';
+    const extent = () => horizontal ? area.clientWidth : area.clientHeight;
+    const divider = panelDivider(area, signal, {
+      axis, side: horizontal ? 'left' : 'bottom', min: 120,
+      storageKey: horizontal ? 'diffPanelWidth' : 'diffPanelHeight',
+      property: horizontal ? '--diff-width' : '--diff-height',
+      initial: () => extent() * 0.4, maximum: () => extent() * 0.6 - gap,
+      onSize: value => { sizes[axis] = value; schedule(); },
+    });
+    dividers.push(divider);
+    area.append(divider);
+  }
+  prefs.subscribe('compareArrangement', schedule, signal);
+  players.forEach(video => video.addEventListener('loadedmetadata', schedule, {signal}));
+  signal.addEventListener('abort', () => {
+    cancelAnimationFrame(pending);
+    dividers.forEach(node => node.remove());
+    area.classList.remove('collapsed');
+  }, {once: true});
 }
