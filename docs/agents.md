@@ -49,7 +49,7 @@ Within a schema version fields are only added. Consumers should ignore unknown f
 ### Verdict records
 
 - `asset` contains the logical root name, forward-slash relpath beneath it, kind, subject, folder and missing (the ledger recorded the file as absent).
-- `verdict` contains outcome (`pass`, `fail` or `reject`), passed (true only for a pass), note (optional reviewer text) and created_at (ledger verdict time in UTC). Tied timestamps use the newest verdict ID.
+- `verdict` contains outcome (`pass`, `fail` or `reject`), passed (true only for a pass), note (optional reviewer text) and created_at (ledger verdict time in UTC). A source rejected with a video also carries `verdict.caused_by` with that video’s root and relpath. Tied timestamps use the newest verdict ID.
 - `marks` contains code, label, polarity, category and segment_idx (null for a whole-asset mark).
 - `recipe` is null when unknown. Otherwise it includes model, steps, cfg (guidance scale), sampler, scheduler, seed (text), size, loras (array of name and weight), prompt, negative (negative prompt), tool, tool_sha256 (recorded script hash), method and preset. Missing scalar settings may be null.
 - `segments` lists video segments in idx order, with start_s and end_s in seconds, prompt, facets (named values) and seed. Stills have an empty array.

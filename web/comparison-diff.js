@@ -1,25 +1,102 @@
 import {t} from './i18n.js';
 import {segmentName, facetKeys} from './timeline.js';
 
+// Match the normalization used by importers/prompt.py, retaining first occurrence.
+export function promptTags(text) {
+  const clean = (text || '').replace(/<[^>]*>/g, '')
+    .replace(/:\s*[-+]?(?:\d+(?:\.\d*)?|\.\d+)[ \t]*(?=[\])},\n]|$)/g, '')
+    .replace(/\\.|[\[\](){}]/g, match => match.startsWith('\\') ? match : '');
+  return [...new Set(clean.split(/[,\n]|\bBREAK\b/).map(tag => tag.trim().replace(/\s+/g, ' ')).filter(Boolean))];
+}
+
+export function tagDiff(left, right) {
+  const tags = [left, right].map(promptTags);
+  return tags.map((side, i) => {
+    const positions = new Map(tags[1-i].map((tag, index) => [tag, index]));
+    return side.map((text, index) => ({
+      text, mark: !positions.has(text) ? (i ? 'add' : 'del') : positions.get(text) !== index ? 'move' : ''
+    }));
+  });
+}
+
+// Find a longest common sequence of words; retain whitespace from each original.
+export function wordDiff(left, right) {
+  const sides = [left, right].map(text => (text || '').match(/\s+|\S+/g) || []);
+  const words = sides.map(tokens => tokens.filter(token => token.trim()));
+  const [a, b] = words;
+  const common = [new Set(), new Set()];
+  // Sparse longest-common-subsequence reconstruction, matching duplicate words in order.
+  const positions = new Map();
+  b.forEach((word, i) => {
+    if (!positions.has(word)) positions.set(word, []);
+    positions.get(word).push(i);
+  });
+  const ends = [];
+  a.forEach((word, i) => {
+    const matches = positions.get(word) || [];
+    for (let n = matches.length - 1; n >= 0; n--) {
+      const j = matches[n];
+      let low = 0, high = ends.length;
+      while (low < high) {
+        const mid = (low + high) >>> 1;
+        if (ends[mid].j < j) low = mid + 1;
+        else high = mid;
+      }
+      ends[low] = {i, j, previous: ends[low - 1]};
+    }
+  });
+  for (let node = ends.at(-1); node; node = node.previous) {
+    common[0].add(node.i);
+    common[1].add(node.j);
+  }
+  return sides.map((tokens, side) => {
+    let index = 0;
+    return tokens.map(text => ({text, mark: !text.trim() || common[side].has(index++) ? '' : side ? 'add' : 'del'}));
+  });
+}
+
+function equal(a, b, numeric) {
+  if (a == null || b == null) return a == null && b == null;
+  if (!numeric) return a === b;
+  if (/^[+-]?\d+$/.test(a) && /^[+-]?\d+$/.test(b)) return BigInt(a) === BigInt(b);
+  return Number(a) === Number(b);
+}
+
 export function differences(a, b, facets) {
   const rows = [];
-  const add = (label, left, right) => rows.push({label, left, right, differs: JSON.stringify(left ?? null) !== JSON.stringify(right ?? null)});
-  for (const key of ['model', 'steps', 'cfg', 'sampler', 'scheduler', 'seed', 'size', 'loras', 'tool',
-    'tool_sha256', 'method', 'preset', 'prompt', 'negative']) {
-    add(key === 'prompt' ? t('sharedPrompt') : t(key), a.recipe?.[key], b.recipe?.[key]);
+  function add(section, label, left, right, numeric = false) {
+    rows.push({section, label, left, right, differs: !equal(left, right, numeric)});
   }
-  const maps = [a, b].map(item => new Map(item.segments.map(s => [s.idx, s])));
-  const indices = [...new Set([...maps[0].keys(), ...maps[1].keys()])].sort((x, y) => x - y);
-  for (const idx of indices) {
-    const [x, y] = maps.map(map => map.get(idx));
+  function prompt(section, label, left, right) {
+    add(section, label, left, right);
+    const row = rows.at(-1);
+    row.tags = tagDiff(left, right);
+  }
+  for (const key of ['model','steps','cfg','sampler','scheduler','seed','size','tool','tool_sha256','method','preset']) {
+    add('settings', t(key), a.recipe?.[key], b.recipe?.[key], ['steps','cfg','seed'].includes(key));
+  }
+  add('settings', t('folder'), a.folder, b.folder);
+  add('settings', t('status'), a.record_status && t(a.record_status), b.record_status && t(b.record_status));
+  const loras = [a,b].map(item => new Map((item.recipe?.loras || []).map(lora => [lora.name, lora.weight])));
+  for (const name of new Set(loras.flatMap(map => [...map.keys()]))) {
+    const values = loras.map(map => map.has(name) ? map.get(name) ?? t('present') : null);
+    add('settings', t('lora') + ' · ' + name, ...values, values.every(value => value == null || Number.isFinite(Number(value))));
+  }
+  for (const key of ['prompt','negative']) prompt(key, t(key === 'prompt' ? 'sharedPrompt' : key), a.recipe?.[key], b.recipe?.[key]);
+  const maps = [a,b].map(item => new Map(item.segments.map(s => [s.idx,s])));
+  for (const idx of [...new Set(maps.flatMap(map => [...map.keys()]))].sort((x,y) => x-y)) {
+    const [x,y] = maps.map(map => map.get(idx));
     const prefix = segmentName(idx) + ' · ';
-    if (!x || !y) add(segmentName(idx), x && t('present'), y && t('present'));
-    for (const key of ['start_s', 'end_s', 'seed', 'prompt']) {
-      add(prefix + t(key), x?.[key], y?.[key]);
+    if (!x || !y) add('segment', segmentName(idx), x && t('present'), y && t('present'));
+    for (const key of ['start_s','end_s','seed']) add('segment', prefix + t(key), x?.[key], y?.[key], true);
+    prompt('segment', prefix + t('prompt'), x?.prompt, y?.prompt);
+    for (const key of facetKeys({facets:{...x?.facets,...y?.facets}}, facets)) {
+      add('segment', prefix + key, x?.facets[key], y?.facets[key]);
     }
-    for (const key of facetKeys({facets: {...x?.facets, ...y?.facets}}, facets)) {
-      add(prefix + key, x?.facets[key], y?.facets[key]);
-    }
+  }
+  for (const key of new Set([...Object.keys(a.metrics), ...Object.keys(b.metrics)])) {
+    add('metrics', key, a.metrics[key], b.metrics[key], true);
+    if (a.metrics[key] != null && b.metrics[key] != null) rows.at(-1).direction = Math.sign(b.metrics[key] - a.metrics[key]);
   }
   return rows;
 }

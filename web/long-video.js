@@ -53,8 +53,8 @@ export function videoLinks(panel, item, comparison) {
       }
       panel.append(clips);
     }
-    if (item.siblings?.length) comparison.appendSiblings(panel);
   }
+  if (item.siblings?.length) comparison.appendSiblings(panel);
   if (item.kind === 'clip' && item.longforms.length) {
     panel.append(el('h3', t('usedIn')));
     for (const video of item.longforms) {

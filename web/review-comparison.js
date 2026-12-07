@@ -4,16 +4,58 @@ import {api, mutate} from './api.js';
 import {differences, changeSummary} from './comparison-diff.js';
 import {t} from './i18n.js';
 import {transport} from './transport.js';
-import {badge, button, compareMarks, el, hash, link, number, reviewLink, toast} from './ui.js';
+import {badge, button, compareMarks, el, hash, link, localTime, number, reviewLink, toast} from './ui.js';
 
-export function reviewComparison(item, facets, media, stage, signal) {
+const closedAssets = new Set();
+
+export function reviewComparison(item, facets, media, stage, signal, update) {
   const frame = el('div', null, 'review-frame');
   const sides = el('div', null, 'review-players');
   const side = el('section');
   stage.prepend(frame);
   side.append(media);
   sides.append(side);
-  frame.append(sides);
+  const header = el('div', null, 'comparison-header');
+  const label = el('label');
+  const previous = el('input');
+  previous.type = 'checkbox';
+  previous.checked = true;
+  try { previous.checked = localStorage.getItem('reviewComparePrevious') !== 'false'; } catch {}
+  previous.disabled = !item.previous_version;
+  label.title = previous.disabled ? t('noPrevious') + '. ' + t('previousHint') : t('previousHint');
+  previous.title = label.title;
+  label.append(previous, t('comparePrevious'));
+  const legend = el('span', t('diffLegend'));
+  const filter = el('label');
+  const only = el('input');
+  only.type = 'checkbox';
+  filter.append(only, t('differencesOnly'));
+  filter.hidden = legend.hidden = true;
+  only.onchange = () => stage.parentElement.classList.toggle('differences-only', only.checked);
+  header.append(label, filter, legend);
+  frame.append(header, sides);
+  const buttons = new Map();
+  const closedKey = 'reviewComparisonClosed.' + item.id;
+  try { if (sessionStorage.getItem(closedKey)) closedAssets.add(item.id); } catch {}
+  function rememberClosed(closed) {
+    if (closed) closedAssets.add(item.id);
+    else closedAssets.delete(item.id);
+    try {
+      if (closed) sessionStorage.setItem(closedKey, '1');
+      else sessionStorage.removeItem(closedKey);
+    } catch {}
+  }
+  function automatic() {
+    if (previous.checked && item.previous_version && !closedAssets.has(item.id)) {
+      open(item.previous_version.id, buttons.get(item.previous_version.id), true);
+    }
+  }
+  previous.onchange = () => {
+    try { localStorage.setItem('reviewComparePrevious', previous.checked); } catch {}
+    rememberClosed(false);
+    if (previous.checked) automatic();
+    else close(false);
+  };
   let request = 0;
   let session;
   let activeButton;
@@ -59,7 +101,11 @@ export function reviewComparison(item, facets, media, stage, signal) {
       const row = el('p', null, 'sibling-row');
       const description = el('span');
       description.append(link(other.relpath, reviewLink({}, other.id)), ' ', marks(other, signal));
+      const when = el('small', other.generation_time == null ? t('unknown') : localTime(other.generation_time * 1000));
+      if (other.id === item.previous_version?.id) when.append(' · ', el('strong', t('previousVersion')));
+      description.append(el('br'), when);
       const action = button(t('compare'), () => open(other.id, action));
+      buttons.set(other.id, action);
       action.setAttribute('aria-label', t('compare') + ' · ' + other.relpath);
       action.setAttribute('aria-pressed', 'false');
       row.append(description, action);
@@ -67,33 +113,41 @@ export function reviewComparison(item, facets, media, stage, signal) {
     }
   }
 
-  function close() {
+  function close(manual = true, changing = false) {
     request++;
     if (!session) return false;
+    if (manual) rememberClosed(true);
     session.abort();
     session = shared = null;
-    activeButton.setAttribute('aria-pressed', 'false');
+    filter.hidden = legend.hidden = true;
+    if (!signal.aborted && !changing) update(null);
+    activeButton?.setAttribute('aria-pressed', 'false');
     return true;
   }
-  signal.addEventListener('abort', close, {once: true});
+  signal.addEventListener('abort', () => close(false), {once: true});
 
-  async function open(id, action) {
+  async function open(id, action, atStart = false) {
     const token = ++request;
     if (session && action === activeButton) return;
     try {
       const other = await api('assets/' + id);
       if (signal.aborted || token !== request) return;
-      close();
+      close(false, true);
+      rememberClosed(false);
+      if (atStart) { media.pause(); media.currentTime = 0; }
       session = new AbortController();
       activeButton = action;
-      action.setAttribute('aria-pressed', 'true');
+      action?.setAttribute('aria-pressed', 'true');
       const muted = media.muted;
       media.controls = false;
       sides.classList.add('compare-players');
       const strip = el('div', null, 'comparison-strip');
       frame.append(strip);
       shared = transport(strip, [item, other], facets, session.signal, {sides, side, media, marks});
-      const changed = changeSummary(differences(item, other, facets));
+      const rows = differences(item, other, facets);
+      const changed = changeSummary(rows);
+      filter.hidden = legend.hidden = false;
+      update(rows);
       const actions = el('div', null, 'row');
       const status = el('span');
       status.setAttribute('role', 'status');
@@ -129,7 +183,7 @@ export function reviewComparison(item, facets, media, stage, signal) {
         media.controls = true;
         media.muted = muted;
       }, {once: true});
-    } catch { if (!signal.aborted && token === request) toast(t('error')); }
+    } catch { if (!signal.aborted) toast(t('error')); }
   }
 
   function toggle() {
@@ -137,5 +191,5 @@ export function reviewComparison(item, facets, media, stage, signal) {
     else if (media.paused) media.play().catch(() => toast(t('error')));
     else media.pause();
   }
-  return {appendSiblings, close, toggle};
+  return {appendSiblings, close, toggle, automatic};
 }

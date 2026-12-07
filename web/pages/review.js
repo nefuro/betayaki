@@ -1,3 +1,4 @@
+import {comparisonSection} from '../comparison-section.js';
 import {reviewComparison} from '../review-comparison.js';
 import {reviewDivider} from '../divider.js';
 import {markGroups} from '../mark-groups.js';
@@ -6,15 +7,14 @@ import {segmentName} from '../timeline.js';
 import {saveTemplate} from '../templates.js';
 import {api, mutate, refreshMeta} from '../api.js';
 import {t} from '../i18n.js';
-import {canUndo, judge, takeDraft, undo} from '../judgments.js';
+import {canUndo, judge, rejectChoices, takeDraft, undo} from '../judgments.js';
 import {badge, compareMarks, button, el, filters, hash, link, number, reviewLink, shortcuts, toast, localTime} from '../ui.js';
 
-export const INFO_COLUMN_WIDTHS = [700, 1050, 1400];
+export const INFO_COLUMN_WIDTHS = [420, 640];
 
 const columnPlans = [
   [["settings", "prompt", "segment", "negative", "related", "metrics", "history", "raw"]],
   [["settings", "related", "history"], ["prompt", "segment", "negative", "metrics", "raw"]],
-  [["settings", "related", "history"], ["prompt", "segment"], ["negative", "metrics", "raw"]],
   [["settings"], ["prompt", "segment"], ["negative", "metrics"], ["related", "history", "raw"]]
 ];
 
@@ -38,10 +38,9 @@ function arrangeInfo(info, sections, signal) {
   }
   arrange(1);
   const observer = new ResizeObserver(([entry]) => {
-    const stacked = getComputedStyle(info).flexDirection === 'column';
-    arrange(stacked ? 1 : 1 + INFO_COLUMN_WIDTHS.filter(width => entry.contentRect.width >= width).length);
+    arrange(1 + INFO_COLUMN_WIDTHS.filter(width => entry.borderBoxSize[0].inlineSize >= width).length);
   });
-  observer.observe(info);
+  observer.observe(info.parentElement, {box:'border-box'});
   signal.addEventListener('abort', () => observer.disconnect(), {once: true});
 }
 
@@ -103,19 +102,69 @@ function prompt(title, text, tags) {
   return section;
 }
 
-function strip(panel, title, items, sourceId) {
+function resizableSource(link, img, asset, signal) {
+  const box = el('div', null, 'source-box');
+  const handle = el('button', '↘');
+  handle.type = 'button';
+  handle.className = 'source-handle';
+  handle.setAttribute('aria-label', t('resizeSource'));
+  box.append(link, handle);
+  const initialHeight = 264;
+  let preferred = initialHeight;
+  try { preferred = Number(localStorage.getItem('reviewSourceHeight')) || initialHeight; } catch {}
+  let ratio, height, max;
+  function measure() {
+    ratio = asset.width / asset.height || img.naturalWidth / img.naturalHeight || 1;
+    max = Math.min(innerHeight * 0.8, box.parentElement.clientWidth / ratio);
+    height = Math.min(max, Math.max(80, preferred));
+    box.style.width = (height * ratio) + 'px';
+    box.style.height = height + 'px';
+    const url = Math.max(height, height * ratio) * devicePixelRatio > 512 ? asset.media_url : asset.thumbnail_url;
+    if (img.getAttribute('src') !== url) img.src = url;
+  }
+  img.addEventListener('load', measure, {signal});
+  const observer = new ResizeObserver(measure);
+  // The strip is assembled before the router mounts the page.
+  queueMicrotask(() => { if (!signal.aborted) observer.observe(box.parentElement); });
+  signal.addEventListener('abort', () => observer.disconnect(), {once:true});
+  window.addEventListener('resize', measure, {signal});
+  let start;
+  handle.onpointerdown = e => {
+    if (e.button || !e.isPrimary) return;
+    e.preventDefault();
+    handle.setPointerCapture(e.pointerId);
+    start = {y:e.clientY, height};
+  };
+  handle.onpointermove = e => {
+    if (!handle.hasPointerCapture(e.pointerId) || !start) return;
+    preferred = Math.min(max, Math.max(80, start.height + e.clientY - start.y));
+    measure();
+  };
+  handle.onpointerup = () => {
+    try { localStorage.setItem('reviewSourceHeight', preferred); } catch {}
+  };
+  handle.ondblclick = () => {
+    preferred = initialHeight;
+    try { localStorage.removeItem('reviewSourceHeight'); } catch {}
+    measure();
+  };
+  return box;
+}
+
+function strip(panel, title, items, sourceId, signal) {
   if (!items.length) return;
   const list = el('div', null, 'strip');
   for (const asset of new Map(items.map(asset => [asset.id, asset])).values()) {
     const a = link('', reviewLink({}, asset.id));
     if (asset.id === sourceId) a.className = 'source-thumb';
     const img = el('img');
-    img.loading = 'lazy';
+    img.loading = asset.id === sourceId ? 'eager' : 'lazy';
     img.src = asset.thumbnail_url;
     img.alt = asset.relpath;
     a.title = asset.relpath;
     a.append(img);
-    list.append(a);
+    if (asset.id === sourceId) list.append(resizableSource(a, img, asset, signal));
+    else list.append(a);
   }
   panel.append(el('h3', title), list);
 }
@@ -193,8 +242,8 @@ export async function render(container, params, signal) {
   }
   media.src = item.media_url;
   stage.append(media);
-  const comparison = item.kind === 'longform' ? reviewComparison(item, meta.facets, media, stage, signal) : null;
-  const long = comparison ? longVideo(item, meta, media, stage, signal, comparison.toggle) : null;
+  const comparison = item.kind !== 'still' ? reviewComparison(item, meta.facets, media, stage, signal, updateSections) : null;
+  const long = item.kind === 'longform' ? longVideo(item, meta, media, stage, signal, comparison.toggle) : null;
   if (long && requestedSegment != null) {
     media.addEventListener('loadedmetadata', () => long.seekSegment(Number(requestedSegment)), {once: true, signal});
   }
@@ -219,8 +268,8 @@ export async function render(container, params, signal) {
   const chosen = (previous?.reasons || []).map(r => ({code:r.code, segment_idx:r.segment_idx}));
   const inputs = {};
   const toggles = new Map();
-  function save(outcome) {
-    const data = {outcome, note: note.value, reasons: chosen};
+  function save(outcome, reject_source = false) {
+    const data = {outcome, reject_source, note: note.value, reasons: chosen};
     judge(item, params, data, () => {
       if (signal.aborted) return;
       if (item.next) go(item.next);
@@ -230,7 +279,8 @@ export async function render(container, params, signal) {
   }
   const pass = button(t('pass'), () => save('pass'), '1');
   const fail = button(t('fail'), () => save('fail'), '2');
-  controls.append(pass, fail, button(t('reject'), () => save('reject'), '3'));
+  const reject = button(t('reject'), () => rejectChoices(item, reject, signal, both => save('reject', both)), '3');
+  controls.append(pass, fail, reject);
   const redraw = [];
   const categories = [...meta.categories];
   const drawGroups = markGroups(reasons, () => { redraw.forEach(draw => draw()); refreshMeta(); });
@@ -373,7 +423,7 @@ export async function render(container, params, signal) {
     related.append(link(t('unfitSource') + ' · ' + item.parent.relpath, reviewLink(new URLSearchParams(), item.parent.id)));
   }
   const sources = long ? [item.parent].filter(Boolean) : [item.parent, ...item.segments.map(s => s.clip)].filter(Boolean);
-  strip(related, t('source'), sources, item.parent?.id);
+  strip(related, t('source'), sources, item.parent?.id, signal);
   strip(related, t('children'), item.children);
   videoLinks(related, item, comparison);
   if (related.childElementCount) sections.related = related;
@@ -392,7 +442,30 @@ export async function render(container, params, signal) {
   const raw = el('details', null, 'review-raw');
   raw.append(el('summary', t('raw')), el('pre', JSON.stringify(recipe.raw ?? null, null, 2)));
   sections.raw = raw;
+  const generation = new Map();
+  if (comparison) {
+    for (const key of ['settings','prompt','segment','negative','metrics']) {
+      const wrapper = el('div');
+      const original = sections[key];
+      if (original) wrapper.append(original);
+      else wrapper.hidden = true;
+      generation.set(key, {wrapper, original});
+      sections[key] = wrapper;
+    }
+  }
+  function updateSections(rows) {
+    const scroll = panel.scrollTop;
+    for (const [key, {wrapper, original}] of generation) {
+      const matching = rows?.filter(row => row.section === key);
+      wrapper.replaceChildren();
+      if (matching?.length) wrapper.append(comparisonSection(key, matching));
+      else if (!rows && original) wrapper.append(original);
+      wrapper.hidden = !wrapper.childElementCount;
+    }
+    panel.scrollTop = scroll;
+  }
   arrangeInfo(info, sections, signal);
+  comparison?.automatic();
   if (item.kind === 'longform' && item.segments.length) panel.append(saveTemplate(item.id));
   container.append(stage, reviewDivider(container, signal), panel);
   shortcuts(signal, key => {
@@ -402,7 +475,7 @@ export async function render(container, params, signal) {
     else if (long && key === '.') long.step(1);
     else if (key === '1') save('pass');
     else if (key === '2') save('fail');
-    else if (key === '3') save('reject');
+    else if (key === '3') reject.click();
     else if (key === 'c') newCategory.focus();
     else if (key === 'g' || key === 'b') inputs[key === 'g' ? 'good' : 'bad'].focus();
     else if (key === 'ArrowLeft') go(item.previous);

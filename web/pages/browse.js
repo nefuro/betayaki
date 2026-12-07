@@ -1,6 +1,6 @@
 import {api} from '../api.js';
 import {t} from '../i18n.js';
-import {canUndo, judge, undo} from '../judgments.js';
+import {canUndo, judge, rejectChoices, undo} from '../judgments.js';
 import {badge, markOptions, button, el, filters, hash, link, number, reviewLink, shortcuts} from '../ui.js';
 import {panelDivider} from '../divider.js';
 import {savedFilters} from '../saved-filters.js';
@@ -216,9 +216,9 @@ export async function render(container, params, signal) {
     if (!asset) return false;
     if (['1','2','3'].includes(key)) {
       const outcome = {'1':'pass', '2':'fail', '3':'reject'}[key];
-      judge(asset, params, {outcome}, async () => {
+      const save = reject_source => judge(asset, params, {outcome, reject_source}, async () => {
         if (signal.aborted) return;
-        if (asset.parent_id && (params.has('flag') || params.has('noflag'))) {
+        if (reject_source || asset.parent_id && (params.has('flag') || params.has('noflag'))) {
           window.dispatchEvent(new Event('hashchange'));
           return;
         }
@@ -246,6 +246,8 @@ export async function render(container, params, signal) {
           if (!signal.aborted) showFolders(refreshed.folders);
         }
       });
+      if (outcome === 'reject') rejectChoices(asset, cell, signal, save);
+      else save(false);
       return true;
     }
     const columns = getComputedStyle(grid).gridTemplateColumns.split(' ').length;

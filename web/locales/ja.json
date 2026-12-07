@@ -287,5 +287,17 @@
   "unfitSource": "動画のソースとして不適合",
   "videoSource": "動画ソース",
   "unfitOnly": "不適合のみ",
-  "hideUnfit": "不適合を隠す"
+  "hideUnfit": "不適合を隠す",
+  "videoAndSource": "静止画と動画を不採用にする",
+  "rejectedBoth": "動画と元画像を除外しました",
+  "sourcePreserved": "動画の判定を取り消しました。元画像の後の判定は保持しました。",
+  "resizeSource": "元画像のサイズ変更",
+  "previousHint": "この動画の直前に生成された動画と比較します",
+  "previousVersion": "前回",
+  "comparePrevious": "前のバージョンと比較",
+  "noPrevious": "前のバージョンがありません",
+  "diffLegend": "+ 追加 · − 削除 · ↔ 移動",
+  "differencesOnly": "差分のみ",
+  "compared": "比較対象",
+  "segment": "セグメント"
 }

@@ -44,6 +44,9 @@ def _record(conn, row):
     asset = {k: row[k] for k in ("root", "relpath", "kind", "subject", "folder")}
     asset["missing"] = row["missing_since"] is not None
     verdict = dict(outcome=row["outcome"], passed=bool(row["passed"]), note=row["note"], created_at=row["created_at"])
+    if row["caused_by_asset_id"] is not None:
+        verdict["caused_by"] = dict(conn.execute("SELECT root,relpath FROM asset WHERE id=?",
+                                                 (row["caused_by_asset_id"],)).fetchone())
     marks = [dict(m) for m in conn.execute("""SELECT code,label,polarity,category,segment_idx
         FROM verdict_reason JOIN reason ON reason_code=code WHERE verdict_id=?
         ORDER BY code,segment_idx""", (row["vid"],))]
@@ -73,7 +76,7 @@ def _record(conn, row):
 
 def verdicts(conn, scope=Scope()):
     source, args = _source(scope)
-    rows = conn.execute(f"""SELECT a.*,v.id AS vid,v.outcome,v.passed,v.note,v.created_at,
+    rows = conn.execute(f"""SELECT a.*,v.id AS vid,v.outcome,v.passed,v.note,v.created_at,v.caused_by_asset_id,
         (SELECT name FROM template WHERE id=a.template_id) AS template,
         (SELECT count(*) FROM verdict WHERE asset_id=a.id) AS history_count
         {source} AND v.id IS NOT NULL ORDER BY v.created_at DESC,v.id DESC""", args)

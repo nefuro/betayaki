@@ -1,4 +1,5 @@
 """Read models for the local JSON API."""
+from datetime import datetime, timezone
 import json
 from urllib.parse import urlencode
 from . import db
@@ -31,6 +32,23 @@ _SOURCE = """
     LEFT JOIN verdict v ON v.id=(SELECT id FROM verdict WHERE asset_id=a.id
                                   ORDER BY created_at DESC,id DESC LIMIT 1)
 """
+
+
+def _generation_time(created_at, mtime):
+    if isinstance(created_at, str):
+        try:
+            stamp = datetime.fromisoformat(created_at)
+            if stamp.tzinfo is None:
+                stamp = stamp.replace(tzinfo=timezone.utc)
+            return (stamp - datetime(1970, 1, 1, tzinfo=timezone.utc)).total_seconds()
+        except (ValueError, OverflowError):
+            pass
+    return mtime
+
+
+def _generation_order(asset):
+    timestamp = asset["generation_time"]
+    return timestamp is not None, timestamp, asset["id"]
 
 
 class Assets:
@@ -203,9 +221,22 @@ class Assets:
         for video in item["longforms"]:
             video["segment_indices"] = [row[0] for row in self.conn.execute(
                 "SELECT idx FROM segment WHERE asset_id=? AND clip_id=? ORDER BY idx", (video["id"], aid))]
-        if item["kind"] == "longform" and item["parent_id"] is not None:
-            item["siblings"] = self.select("a.kind='longform' AND a.parent_id=? AND a.id<>?",
-                                           (item["parent_id"], aid), limit=-1)
+        item["previous_version"] = None
+        if item["kind"] != "still" and item["parent_id"] is not None:
+            siblings = self.select("a.kind=? AND a.parent_id=? AND a.id<>? AND a.missing_since IS NULL",
+                                   (item["kind"], item["parent_id"], aid), limit=-1)
+            created = dict(self.conn.execute("""SELECT a.id,json_extract(r.raw,'$.created_at') FROM asset a
+                JOIN recipe r ON r.id=a.recipe_id WHERE a.source='sidecar' AND a.parent_id=? AND a.kind=?""",
+                (item["parent_id"], item["kind"])))
+            for video in [item, *siblings]:
+                video["generation_time"] = _generation_time(created.get(video["id"]), video["file_mtime"])
+            siblings.sort(key=_generation_order, reverse=True)
+            item["siblings"] = siblings
+            current = _generation_order(item)
+            earlier = [v for v in siblings if v["generation_time"] is not None and _generation_order(v) < current]
+            if earlier:
+                item["previous_version"] = next((v for v in earlier
+                                                 if (v["latest_verdict"] or {}).get("outcome") != "reject"), earlier[0])
         item["flags"] = [dict(flag=r["flag"], manual=bool(r["manual"]), causes=self.select(
             "a.id IN (SELECT cause_asset_id FROM asset_flag WHERE asset_id=? AND flag=?)", (aid, r["flag"]), limit=-1))
             for r in self.rows("SELECT flag,max(cause_asset_id=0) AS manual FROM asset_flag WHERE asset_id=? GROUP BY flag", aid)]

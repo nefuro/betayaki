@@ -3,7 +3,7 @@ import {el} from './ui.js';
 
 export function reviewDivider(layout, signal) {
   return panelDivider(layout, signal, {
-    side: 'right', min: 320, initial: parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--panel')),
+    side: 'right', min: 320, initial: () => innerWidth / 2,
     maximum: divider => layout.clientWidth - divider.offsetWidth - innerWidth * 0.3,
     storageKey: 'reviewPanelWidth'
   });
@@ -16,7 +16,8 @@ export function panelDivider(layout, signal, {side, min, maximum, initial, stora
   divider.setAttribute('role', 'separator');
   divider.setAttribute('aria-orientation', 'vertical');
   divider.setAttribute('aria-label', t('resizePanel'));
-  let preferred = initial;
+  const defaultWidth = () => typeof initial === 'function' ? initial() : initial;
+  let preferred;
   try {
     const saved = Number(localStorage.getItem(storageKey));
     if (Number.isFinite(saved) && saved > 0) preferred = saved;
@@ -32,7 +33,7 @@ export function panelDivider(layout, signal, {side, min, maximum, initial, stora
   function measure() {
     max = Math.max(min, Math.floor(maximum(divider)));
     divider.setAttribute('aria-valuemax', max);
-    apply(preferred);
+    apply(preferred ?? defaultWidth());
   }
   // The router mounts the layout after render returns.
   layout.addEventListener('mounted', measure, {once: true, signal});
@@ -43,7 +44,11 @@ export function panelDivider(layout, signal, {side, min, maximum, initial, stora
     preferred = width;
     try { localStorage.setItem(storageKey, width); } catch { /* Keep the in-page width. */ }
   }
-  divider.ondblclick = () => save(initial);
+  divider.ondblclick = () => {
+    preferred = undefined;
+    try { localStorage.removeItem(storageKey); } catch {}
+    measure();
+  };
   divider.onkeydown = e => {
     const values = {ArrowLeft: width - direction * 16, ArrowRight: width + direction * 16, Home: min, End: max};
     if (!Object.hasOwn(values, e.key)) return;
@@ -84,7 +89,7 @@ export function panelDivider(layout, signal, {side, min, maximum, initial, stora
   divider.onlostpointercapture = e => {
     if (e.pointerId !== pointer) return;
     stop();
-    apply(preferred);
+    apply(preferred ?? defaultWidth());
   };
   signal.addEventListener('abort', stop, {once: true});
   return divider;
