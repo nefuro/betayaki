@@ -35,6 +35,8 @@ aliases = ["C:/outputs"]
 - **Folder** filters Browse and compares pass rates in Statistics. With a path-derived subject, `project/v2/image.png` has folder `v2` at the default depths. A fixed subject starts the folder at the root. Set `folder_depth = 2` to use two directory levels or `0` to disable folders. After changing the depth, run `python -m betayaki import --full` to update existing assets.
 - An **alias** recognizes a path recorded elsewhere. Here, a record naming `C:/outputs/project/still.png` points to that same image. Set `path` to the actual folder on the machine running the server.
 
+You can also omit the `[[roots]]` tables and add folders after starting the server. Open **Settings → Library folders → Add folder**, choose your output folder and check the preview. Saving starts the import. Folders listed in the config remain editable in that file.
+
 ## Import and open Browse
 
 ```sh

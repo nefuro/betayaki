@@ -26,6 +26,8 @@ port = 8095
 base_path = ""
 # Additional host names accepted through a reverse proxy or VPN, without ports.
 allowed_hosts = []
+# Library folder management: "local", "any" or "off".
+manage_roots = "local"
 
 # A root is a folder of generated files. Results are identified by the root's
 # name and their path below it, so the ledger keeps working if the folder moves

@@ -2,7 +2,7 @@ const root = new URL('../api/', import.meta.url);
 
 export async function api(path, params = {}, options = {}) {
   const url = new URL(path, root);
-  url.search = new URLSearchParams(params);
+  for (const [key, value] of new URLSearchParams(params)) url.searchParams.append(key, value);
   const response = await fetch(url, options);
   if (!response.ok) {
     const error = new Error(String(response.status));

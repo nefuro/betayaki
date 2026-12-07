@@ -6,12 +6,13 @@ import re
 import shutil
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import threading
 import uuid
 import time
-from . import backup, hashing, reconcile
-from dataclasses import asdict
+from . import backup, hashing, library, reconcile
+from dataclasses import asdict, replace
 from .importers.base import scan
 from .reconcile import delete_asset
 from contextlib import closing
@@ -103,6 +104,7 @@ class _Handler(BaseHTTPRequestHandler):
         if not match or match[1].lower() not in self.server.allowed_hosts:
             self.respond(421, "Host refused. Check server.allowed_hosts.")
             return False
+        self.local_host = match[1].lower() in ("localhost", "127.0.0.1", "[::1]")
         return True
 
     def log_request(self, code="-", size="-"):
@@ -473,15 +475,83 @@ class _Handler(BaseHTTPRequestHandler):
             return self.headers_for(302, "text/plain", 0, {**cache, "Location": item["media_url"]})
         return self.file(path, ranges=group == "media", headers=cache)
 
+    def management_denial(self):
+        mode = self.server.config.server.manage_roots
+        if mode == "off":
+            return "rootManagementOff"
+        if mode == "local" and not self.local_host:
+            return "rootLocalOnly"
+
+    def library_route(self, conn, route, params):
+        config = self.server.config
+        denial = self.management_denial()
+        native = sys.platform == "win32" and self.local_host and not denial
+        read = self.command in ("GET", "HEAD")
+        if read and route == "/api/roots":
+            counts = dict(conn.execute("SELECT root,count(*) FROM asset GROUP BY root"))
+            configured = {r.name for r in config.roots}
+            rows = [dict(asdict(r), source="config" if r.name in configured else "ledger",
+                         count=counts.get(r.name, 0), reachable=Path(r.path).is_dir())
+                    for r in library.effective_roots(conn, config)]
+            return self.respond(200, dict(roots=rows, can_manage=not denial, reason=denial, native_picker=native))
+        if route == "/api/fs/pick" and sys.platform != "win32":
+            raise _Error(404)
+        if denial or route == "/api/fs/pick" and not self.local_host:
+            return self.respond(403, {"error": denial or "rootLocalOnly"})
+        if not read:
+            self.check_origin()
+        if route == "/api/fs" and read:
+            return self.respond(200, library.folders(params.get("path"), library.effective_roots(conn, config)))
+        if route == "/api/fs/pick" and self.command == "POST":
+            start = self.json_body().get("path") or ""
+            if start:
+                start = str(library.directory(start))
+            if not self.server.pick_lock.acquire(blocking=False):
+                raise _Error(409)
+            try:
+                chosen = self.server.picker(start)
+            except subprocess.SubprocessError:
+                raise _Error(503) from None
+            finally:
+                self.server.pick_lock.release()
+            return self.respond(200, {"path": chosen})
+        if route == "/api/roots/preview" and self.command == "POST":
+            return self.respond(200, library.preview(self.json_body()))
+        if route != "/api/roots" and not route.startswith("/api/roots/"):
+            raise _Error(405)
+        old = params.get("name") if route == "/api/roots" else route.removeprefix("/api/roots/")
+        if not (route == "/api/roots" and old is None and self.command == "POST" or
+                old and self.command in ("DELETE", "PATCH")):
+            raise _Error(405)
+        with self.server.import_lock, conn:
+            if self.server.import_state["state"] == "running":
+                raise _Error(409)
+            conn.execute("BEGIN IMMEDIATE")
+            roots = library.effective_roots(conn, config)
+            if old is not None:
+                if any(r.name == old for r in config.roots):
+                    raise _Error(409)
+                if not any(r.name == old for r in roots):
+                    raise _Error(404)
+            if self.command == "DELETE":
+                conn.execute("DELETE FROM root WHERE name=?", (old,))
+            else:
+                try:
+                    library.save(conn, roots, old, self.json_body())
+                except sqlite3.IntegrityError:
+                    raise _Error(409) from None
+        return self.respond(201 if old is None else 200, {})
+
     def import_job(self):
         server = self.server
+        root_name = None
 
         def run(job):
             try:
                 with closing(db.connect(server.config.ledger_path)) as ledger:
                     server.stop_hashing()
                     backup.backup_if_changed(server.config)
-                    report = scan(ledger, server.config)
+                    report = scan(ledger, server.config, root_name=root_name)
                 server.start_hashing()
                 result = dict(state="done", report=asdict(report))
             except Exception as exc:
@@ -491,7 +561,15 @@ class _Handler(BaseHTTPRequestHandler):
 
         if self.command == "POST":
             self.check_origin()
+            if self.headers.get("Content-Length", "0") != "0":
+                root_name = self.json_body().get("root")
+            if root_name is not None and self.management_denial():
+                return self.respond(403, {"error": self.management_denial()})
         with server.import_lock:
+            if root_name is not None:
+                with closing(db.connect(server.config.ledger_path)) as conn:
+                    if not any(r.name == root_name for r in library.effective_roots(conn, server.config)):
+                        raise _Error(404)
             status = 200
             if self.command == "POST":
                 if server.import_state["state"] == "running":
@@ -516,7 +594,7 @@ class _Handler(BaseHTTPRequestHandler):
             conn.execute("BEGIN")
             if route == "/api/agent/verdicts":
                 self.headers_for(200, "application/x-ndjson", None)
-                for line in export.json_lines(conn, scope):
+                for line in export.json_lines(conn, scope, config=config):
                     self.wfile.write(line.encode())
             elif route == "/api/agent/marks":
                 self.respond(200, export.marks(conn, scope))
@@ -558,10 +636,16 @@ class _Handler(BaseHTTPRequestHandler):
             if route == "/api/import" and (read or self.command == "POST"):
                 return self.import_job()
             with closing(db.connect(config.ledger_path)) as conn:
-                assets = Assets(conn, base)
                 params = dict(parse_qsl(query, keep_blank_values=True))
                 if read and api:
                     conn.execute("BEGIN")  # Counts, neighbors and rows share one snapshot.
+                if route in ("/api/roots", "/api/fs", "/api/fs/pick") or route.startswith("/api/roots/"):
+                    try:
+                        return self.library_route(conn, route, params)
+                    except ValueError as exc:
+                        return self.respond(400, {"error": str(exc) if str(exc).startswith("root") else "rootInvalid"})
+                config = replace(config, roots=library.effective_roots(conn, config))
+                assets = Assets(conn, base, config.roots)
                 if read and route == "/api/unresolved":
                     return self.respond(200, reconcile.unresolved(conn))
                 if read and route == "/api/moves":
@@ -645,7 +729,7 @@ class _Handler(BaseHTTPRequestHandler):
                         return self.reason(conn, code)
                     raise _Error(404)
                 if read and route == "/api/meta":
-                    return self.respond(200, dict(assets.meta(config, params), newest_backup=backup.newest_backup(config),
+                    return self.respond(200, dict(assets.meta(config, params), can_manage_roots=not self.management_denial(), newest_backup=backup.newest_backup(config),
                                                   unresolved=len(reconcile.unresolved(conn))))
                 if read and route == "/api/assets":
                     return self.respond(200, assets.page(params))
@@ -730,7 +814,7 @@ class _Server(ThreadingHTTPServer):
 
         def run():
             with closing(db.connect(self.config.ledger_path)) as conn:
-                hashing.hash_assets(conn, self.config.roots, self.hash_stop,
+                hashing.hash_assets(conn, library.effective_roots(conn, self.config), self.hash_stop,
                                     lambda n: setattr(self, "hashed", n))
 
         self.hash_thread = threading.Thread(target=run, daemon=True)
@@ -750,11 +834,11 @@ class _Server(ThreadingHTTPServer):
             self.log_file.close()
 
 
-def create_server(config, *, port=None):
+def create_server(config, *, port=None, picker=library.pick_folder):
     """Initialize the ledger and bind the server; use port=0 for an ephemeral port."""
     config.ledger_path.parent.mkdir(parents=True, exist_ok=True)
     with closing(db.connect(config.ledger_path)) as conn:
-        db.init(conn, config.locale, config.roots, config.mark_categories)
+        db.init(conn, config.locale, library.effective_roots(conn, config), config.mark_categories)
     address = (config.server.host, config.server.port if port is None else port)
     server = _Server(address, _Handler)
     try:
@@ -765,6 +849,8 @@ def create_server(config, *, port=None):
     names = ("localhost", "127.0.0.1", "[::1]", config.server.host, *config.server.allowed_hosts)
     server.allowed_hosts = {f"[{name}]" if ":" in name and not name.startswith("[") else name
                             for name in (host.lower() for host in names)}
+    server.picker = picker
+    server.pick_lock = threading.Lock()
     server.import_lock = threading.Lock()
     server.import_state = dict(state="idle")
     server.config = config

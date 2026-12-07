@@ -1,3 +1,4 @@
+import {libraryFolders} from '../library-folders.js';
 import {definitions, get, reset, set, subscribe} from '../prefs.js';
 import {t} from '../i18n.js';
 import {button, el} from '../ui.js';
@@ -5,6 +6,7 @@ import {button, el} from '../ui.js';
 export function render(container, params, signal) {
   container.className = 'settings-page';
   container.append(el('h1', t('settingsPage')));
+  libraryFolders(container, signal);
   for (const group of ['comparisonGroup', 'layoutGroup', 'browse']) {
     const section = el('section');
     section.append(el('h2', t(group)));

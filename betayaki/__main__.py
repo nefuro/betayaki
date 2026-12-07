@@ -7,6 +7,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from . import backup, config, db, export, hashing
+from .library import effective_roots
 from .importers.base import scan
 
 
@@ -17,7 +18,7 @@ def _export(settings, out, scope):
         files = {"summary.md": [export.markdown(summary)],
                  "summary.json": [json.dumps(summary, ensure_ascii=False, indent=2) + "\n"],
                  "marks.json": [json.dumps(export.marks(conn, scope), ensure_ascii=False, indent=2) + "\n"],
-                 "verdicts.jsonl": export.json_lines(conn, scope)}
+                 "verdicts.jsonl": export.json_lines(conn, scope, config=settings)}
         out.mkdir(parents=True, exist_ok=True)
         for name, lines in files.items():
             f = tempfile.NamedTemporaryFile(dir=out, delete=False, mode="w", encoding="utf-8", newline="\n")
@@ -68,7 +69,7 @@ def main():
             parser.exit(2, f"{exc}\n")
     settings.ledger_path.parent.mkdir(parents=True, exist_ok=True)
     with closing(db.connect(settings.ledger_path)) as conn:
-        db.init(conn, settings.locale, settings.roots, settings.mark_categories)
+        db.init(conn, settings.locale, effective_roots(conn, settings), settings.mark_categories)
         if args.command == "init":
             print(conn.execute("PRAGMA user_version").fetchone()[0])
         else:
@@ -76,7 +77,7 @@ def main():
                 backup.backup_if_changed(settings)
                 print(scan(conn, settings, root_name=args.root, full=args.full))
                 if args.hash:
-                    hashing.hash_assets(conn, settings.roots)
+                    hashing.hash_assets(conn, effective_roots(conn, settings))
                 print(f"{hashing.backlog(conn)} files waiting for hashing")
             except ValueError as exc:
                 parser.exit(2, f"{exc}\n")
