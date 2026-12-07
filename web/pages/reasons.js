@@ -1,51 +1,7 @@
 import {markGroups} from '../mark-groups.js';
 import {api, mutate, refreshMeta} from '../api.js';
 import {t} from '../i18n.js';
-import {button, compareMarks, el, link, reviewLink, toast} from '../ui.js';
-
-function deleteControl(label, confirmation, remove, iconTitle) {
-  const control = el('span', null, 'delete-control');
-  let timer;
-  function reset() {
-    clearTimeout(timer);
-    timer = undefined;
-    action.textContent = label;
-    if (iconTitle) {
-      action.title = iconTitle;
-      action.setAttribute('aria-label', iconTitle);
-    }
-    action.classList.remove('confirm-delete');
-    if (document.activeElement === cancel) action.focus();
-    cancel.hidden = true;
-  }
-  const action = button(label, async () => {
-    if (timer === undefined) {
-      action.textContent = confirmation;
-      action.removeAttribute('title');
-      action.removeAttribute('aria-label');
-      action.classList.add('confirm-delete');
-      cancel.hidden = false;
-      timer = setTimeout(reset, 6000);
-      return;
-    }
-    reset();
-    action.disabled = true;
-    try { await remove(); }
-    catch (error) { toast(t(error.reason || 'error')); }
-    finally { action.disabled = false; }
-  });
-  const cancel = button(t('cancelDelete'), reset);
-  reset();
-  control.append(action, cancel);
-  control.onkeydown = event => {
-    if (event.repeat && ['Enter', ' '].includes(event.key)) event.preventDefault();
-    if (event.key === 'Escape') reset();
-  };
-  control.onfocusout = event => {
-    if (!control.contains(event.relatedTarget)) reset();
-  };
-  return control;
-}
+import {button, deleteControl, compareMarks, el, link, reviewLink, toast} from '../ui.js';
 
 export async function render(container, params, signal) {
   let [rows, groups] = await Promise.all(['reasons','categories'].map(path => api(path, {}, {signal})));

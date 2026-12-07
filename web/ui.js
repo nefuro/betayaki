@@ -54,6 +54,50 @@ export function button(text, action, key) {
   return node;
 }
 
+export function deleteControl(label, confirmation, remove, iconTitle) {
+  const control = el('span', null, 'delete-control');
+  let timer;
+  function reset() {
+    clearTimeout(timer);
+    timer = undefined;
+    action.textContent = label;
+    if (iconTitle) {
+      action.title = iconTitle;
+      action.setAttribute('aria-label', iconTitle);
+    }
+    action.classList.remove('confirm-delete');
+    if (document.activeElement === cancel) action.focus();
+    cancel.hidden = true;
+  }
+  const action = button(label, async () => {
+    if (timer === undefined) {
+      action.textContent = confirmation;
+      action.removeAttribute('title');
+      action.removeAttribute('aria-label');
+      action.classList.add('confirm-delete');
+      cancel.hidden = false;
+      timer = setTimeout(reset, 6000);
+      return;
+    }
+    reset();
+    action.disabled = true;
+    try { await remove(); }
+    catch (error) { toast(t(error.reason || 'error')); }
+    finally { action.disabled = false; }
+  });
+  const cancel = button(t('cancelDelete'), reset);
+  reset();
+  control.append(action, cancel);
+  control.onkeydown = event => {
+    if (event.repeat && ['Enter', ' '].includes(event.key)) event.preventDefault();
+    if (event.key === 'Escape') reset();
+  };
+  control.onfocusout = event => {
+    if (!control.contains(event.relatedTarget)) reset();
+  };
+  return control;
+}
+
 export function localTime(utc) {
   return new Date(utc).toLocaleString();
 }
@@ -64,7 +108,7 @@ export function number(n) {
 
 export function filters(params) {
   const copy = new URLSearchParams(params);
-  for (const key of ['id', 'queue', 'after', 'limit', 'level', 'segment']) copy.delete(key);
+  for (const key of ['saved', 'id', 'queue', 'after', 'limit', 'level', 'segment']) copy.delete(key);
   return copy;
 }
 

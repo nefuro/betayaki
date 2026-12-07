@@ -309,8 +309,16 @@ def _identity(conn, locale, roots):
         PRIMARY KEY(source,target))""")
 
 
+def _saved_filters(conn, locale, roots):
+    conn.execute("""CREATE TABLE saved_filter (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        query TEXT NOT NULL, position INTEGER NOT NULL,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )""")
+
+
 _MIGRATIONS = (_initial_schema, _file_size, _scan_files, _rescan_image_metadata, _comparison_ids,
-               _tag_positions, _asset_folders, _shared_marks, _mark_categories, _disabled_categories, _asset_presence, _identity)
+               _tag_positions, _asset_folders, _shared_marks, _mark_categories, _disabled_categories, _asset_presence, _identity, _saved_filters)
 
 
 def init(conn, locale, roots=(), mark_categories=None):

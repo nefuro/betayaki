@@ -40,6 +40,7 @@ A 44 px top bar: the name at the left, then the sections (Browse, Review, Compar
 ## Browse: the contact sheet
 
 - A filter row under the bar: kind as segmented buttons, then subject, review state and record status as compact selects, a search field, and a cell-size slider (remembered in `localStorage`). Active filters show as removable chips. The count of matching assets is shown at the right.
+- **Saved** opens named filters shared by devices using the ledger. Save the current filters with an inline name, or update a modified selection. The menu supports renaming, reordering and confirmed deletion. The hash keeps the filter values when a saved entry is deleted.
 - The grid is dense: cells touch with a 2 px gap, no borders, no captions. Each cell keeps the asset's aspect ratio inside a fixed-height row (justified rows are not required; `object-fit: contain` on `--surface` is fine).
 - Marks, drawn like grease pencil on a contact sheet: a pass is a 3 px `--pass` frame; a fail is a `--fail` frame with a diagonal slash across the cell; unreviewed cells have no mark. A small corner glyph distinguishes clips and long videos, with the duration.
 - Hover or keyboard focus shows a caption strip with the file name and model. Arrow keys move the focus through the grid; `Enter` opens; `1` and `2` record a verdict on the focused cell without leaving the grid.

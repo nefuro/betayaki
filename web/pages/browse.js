@@ -2,13 +2,15 @@ import {api} from '../api.js';
 import {t} from '../i18n.js';
 import {canUndo, judge, undo} from '../judgments.js';
 import {badge, markOptions, button, el, filters, hash, link, number, reviewLink, shortcuts} from '../ui.js';
+import {savedFilters} from '../saved-filters.js';
 
 export async function render(container, params, signal) {
+  const saved = params.get('saved');
   params = filters(params);
   const meta = await api('meta', params, {signal});
   if (signal.aborted) return;
   if (Object.values(meta.counts).every(count => count === 0)) {
-    container.append(el('p', t('emptyRoot')), el('p', t('emptyImport')));
+    container.append(savedFilters(meta, saved, signal), el('p', t('emptyRoot')), el('p', t('emptyImport')));
     return;
   }
   const form = el('form', null, 'filters');
@@ -20,6 +22,10 @@ export async function render(container, params, signal) {
     if (value) next.set(key, value);
     else next.delete(key);
     if (key === 'subject' || key === 'root') next.delete('folder');
+    return browseHash(next);
+  }
+  function browseHash(next) {
+    if (saved) next.set('saved', saved);
     return hash('browse', next);
   }
   for (const kind of ['', 'still', 'clip', 'longform']) {
@@ -58,7 +64,7 @@ export async function render(container, params, signal) {
     next.delete('missing');
     if (review.value === 'missing') next.set('missing', 'only');
     else if (review.value) next.set('reviewed', review.value);
-    location.hash = hash('browse', next);
+    location.hash = browseHash(next);
   };
   const marks = await api('reasons', {}, {signal});
   markOptions(select('reason', t('reason'), []), marks, params.get('reason'));
@@ -82,7 +88,7 @@ export async function render(container, params, signal) {
   const sizing = el('label', t('cellSize'));
   sizing.append(size);
   const count = el('output');
-  form.append(search, sizing, count);
+  form.append(search, savedFilters(meta, saved, signal), sizing, count);
   const chips = el('div', null, 'chips filters-active');
   const labels = {q: 'search', reviewed: 'review', passed: 'review', missing: 'review'};
   for (const [key, value] of params) {

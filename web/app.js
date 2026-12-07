@@ -28,6 +28,7 @@ async function navigate() {
     for (const key of [...browse.keys()]) if (!['subject', 'kind', 'folder'].includes(key)) browse.delete(key);
   }
   const queue = new URLSearchParams(browse);
+  if (params.has('saved') && name === 'browse') browse.set('saved', params.get('saved'));
   queue.set('queue', '1');
   const links = [link(t('browse'), hash('browse', browse)), link(t('reviewPage'), hash('review', queue))];
   links.push(link(t('compare'), hash('compare')));

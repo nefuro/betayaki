@@ -212,3 +212,12 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 #reimport.running::before { content: ""; display: inline-block; width: .8em; height: .8em; margin-right: .4em; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: import-spin .8s linear infinite; }
 @keyframes import-spin { to { transform: rotate(360deg); } }
+.saved-filters, .saved-entry { display: inline-flex; align-items: center; gap: var(--xs); }
+.saved-filters { position: relative; flex-wrap: wrap; }
+.saved-menu {
+  position: absolute; inset-block-start: 100%; z-index: 3; padding: var(--sm);
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+  max-height: 50vh; overflow: auto; min-width: max-content;
+}
+.saved-entry { display: flex; margin-block: var(--xs); }
+.saved-entry a { max-width: 12em; overflow-wrap: anywhere; margin-inline-end: auto; }
