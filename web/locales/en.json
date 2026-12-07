@@ -287,5 +287,17 @@
   "unfitSource": "Unfit as a video source",
   "videoSource": "Video source",
   "unfitOnly": "Unfit only",
-  "hideUnfit": "Hide unfit"
+  "hideUnfit": "Hide unfit",
+  "videoAndSource": "Reject the video and its source image",
+  "rejectedBoth": "Rejected video and source",
+  "sourcePreserved": "Video verdict undone. A later source judgment was kept.",
+  "resizeSource": "Resize source image",
+  "previousHint": "Compare with the one generated just before this one",
+  "previousVersion": "Previous",
+  "comparePrevious": "Compare with previous version",
+  "noPrevious": "No previous version available",
+  "diffLegend": "+ added · − removed · ↔ moved",
+  "differencesOnly": "Differences only",
+  "compared": "Compared",
+  "segment": "Segments"
 }

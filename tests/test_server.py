@@ -67,6 +67,70 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(status, 200)
         return json.loads(body)
 
+    def test_linked_rejection_and_undo(self):
+        source = f"/api/assets/{self.still}"
+        clip = f"/api/assets/{self.clip}"
+        def write(asset, method, **payload):
+            status, _, body = self.request(asset + "/verdict", method, payload, {"Content-Type": "application/json"})
+            self.assertIn(status, (200, 201), body)
+            return json.loads(body)
+
+        for rejudge in (False, True):
+            write(clip, "POST", outcome="reject", reject_source=True)
+            self.assertEqual(self.data(clip)["latest_verdict"]["outcome"], "reject")
+            parent = self.data(source)
+            self.assertEqual(parent["latest_verdict"]["outcome"], "reject")
+            self.assertIn("clip.mp4", parent["latest_verdict"]["note"])
+            self.assertEqual([r["id"] for r in parent["flags"][0]["causes"]], [self.clip])
+            records = [json.loads(line) for line in self.request("/api/agent/verdicts")[2].splitlines()]
+            still = next(r for r in records if r["asset"]["kind"] == "still")
+            self.assertEqual(still["verdict"]["caused_by"], {"root": "output", "relpath": "clip.mp4"})
+            if rejudge:
+                write(source, "POST", outcome="fail")
+            self.assertEqual(write(clip, "DELETE")["source_preserved"], rejudge)
+            self.assertIsNone(self.data(clip)["latest_verdict"])
+            parent = self.data(source)
+            self.assertEqual(parent["flags"], [])
+            self.assertEqual(parent["latest_verdict"]["outcome"], "fail" if rejudge else "pass")
+            self.assertEqual(len(parent["verdicts"]), 3 if rejudge else 1)
+
+        write(clip, "POST", outcome="reject", reject_source=True)
+        write(source, "DELETE")
+        self.assertTrue(self.data(clip)["flagged_source"])
+        self.assertEqual(self.data(clip)["latest_verdict"]["outcome"], "reject")
+
+    def test_previous_version(self):
+        with closing(db.connect(self.config.ledger_path)) as conn:
+            def video(folder, suffix, age):
+                return db.upsert_asset(conn, "output", f"{folder}/{suffix}.mp4", kind="clip", subject="",
+                                       source="test", origin="standalone", folder=folder, file_mtime=age, parent_id=self.still)
+            conn.execute("UPDATE asset SET parent_id=NULL WHERE id=?", (self.clip,))
+            oldest = video("v10", "first", 10)
+            recorded = video("v2", "record", 100)
+            tied = video("v2.5", "equal", 20)
+            latest = video("v2.10", "last", 30)
+            conn.execute("UPDATE asset SET source='sidecar' WHERE id=?", (recorded,))
+            db.set_recipe(conn, recorded, raw={"created_at": "1970-01-01T01:00:20+01:00"})
+            conn.commit()
+
+            def previous(aid):
+                other = self.data(f"/api/assets/{aid}")["previous_version"]
+                return other and other["id"]
+
+            self.assertEqual([previous(v) for v in (oldest, recorded, tied, latest)],
+                             [None, oldest, recorded, tied])
+            siblings = self.data(f"/api/assets/{oldest}")["siblings"]
+            self.assertEqual([(v["id"], v["generation_time"]) for v in siblings],
+                             [(latest, 30), (tied, 20), (recorded, 20)])
+            db.add_verdict(conn, tied, outcome="reject")
+            self.assertEqual(previous(latest), recorded)
+            db.add_verdict(conn, recorded, outcome="reject")
+            db.add_verdict(conn, oldest, outcome="reject")
+            self.assertEqual(previous(latest), tied)
+            conn.execute("UPDATE asset SET missing_since=CURRENT_TIMESTAMP WHERE id=?", (tied,))
+            conn.commit()
+            self.assertEqual(previous(latest), recorded)
+
     def test_rejection_source_and_queue(self):
         source = f"/api/assets/{self.still}"
         clip = f"/api/assets/{self.clip}"

@@ -202,6 +202,9 @@ class _Handler(BaseHTTPRequestHandler):
             raise _Error(400)
         else:
             outcome = "pass" if data["passed"] else "fail"
+        reject_source = data.get("reject_source", False)
+        if type(reject_source) is not bool or (reject_source and outcome != "reject"):
+            raise _Error(400)
         note = data.get("note")
         reasons = data.get("reasons", [])
         if (note is not None and not isinstance(note, str)) or not isinstance(reasons, list):
@@ -226,7 +229,7 @@ class _Handler(BaseHTTPRequestHandler):
                     return self.respond(400, {"error": "mark_unavailable"})
                 if pair not in pairs:
                     pairs.append(pair)
-            verdict = db.add_verdict(assets.conn, aid, outcome=outcome, note=note, reasons=pairs)
+            verdict = db.add_verdict(assets.conn, aid, outcome=outcome, note=note, reasons=pairs, reject_source=reject_source)
         self.respond(201, {"id": verdict, "outcome": outcome})
 
     def use_filter(self, conn, filter_id):

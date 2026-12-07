@@ -348,8 +348,14 @@ def _outcomes(conn, locale, roots):
         DELETE FROM asset_flag WHERE cause_asset_id=OLD.id; END""")
 
 
+def _linked_rejections(conn, locale, roots):
+    conn.execute("ALTER TABLE verdict ADD COLUMN caused_by_asset_id INTEGER REFERENCES asset ON DELETE SET NULL")
+    conn.execute("ALTER TABLE verdict ADD COLUMN caused_by_verdict_id INTEGER REFERENCES verdict ON DELETE SET NULL")
+    conn.execute("CREATE UNIQUE INDEX verdict_cause ON verdict(caused_by_verdict_id)")
+
+
 _MIGRATIONS = (_initial_schema, _file_size, _scan_files, _rescan_image_metadata, _comparison_ids,
-               _tag_positions, _asset_folders, _shared_marks, _mark_categories, _disabled_categories, _asset_presence, _identity, _saved_filters, _filter_bar, _outcomes)
+               _tag_positions, _asset_folders, _shared_marks, _mark_categories, _disabled_categories, _asset_presence, _identity, _saved_filters, _filter_bar, _outcomes, _linked_rejections)
 
 
 def init(conn, locale, roots=(), mark_categories=None):
@@ -476,7 +482,7 @@ def sync_source_flag(conn, asset_id):
                      (target, asset_id))
 
 
-def add_verdict(conn, asset_id, passed=None, note=None, reasons=(), *, outcome=None) -> int:
+def add_verdict(conn, asset_id, passed=None, note=None, reasons=(), *, outcome=None, reject_source=False) -> int:
     """Append a verdict with reason codes or (code, segment_idx) pairs."""
     with _atomic(conn):
         if outcome is None and passed in (0, 1):
@@ -488,6 +494,14 @@ def add_verdict(conn, asset_id, passed=None, note=None, reasons=(), *, outcome=N
             conn.execute("INSERT INTO verdict_reason(verdict_id,reason_code,segment_idx) VALUES (?,?,?)",
                          (verdict, code, idx))
         sync_source_flag(conn, asset_id)
+        if reject_source:
+            video = conn.execute("""SELECT a.root,a.relpath,p.id FROM asset a JOIN asset p ON p.id=a.parent_id
+                WHERE a.id=? AND a.kind IN ('clip','longform') AND p.kind='still'""", (asset_id,)).fetchone()
+            if outcome != "reject" or not video:
+                raise ValueError("Source rejection requires a rejected video with a source image")
+            conn.execute("""INSERT INTO verdict(asset_id,passed,note,outcome,caused_by_asset_id,caused_by_verdict_id)
+                VALUES (?,0,?,'reject',?,?)""",
+                (video["id"], f"Rejected with video {video['root']}/{video['relpath']}", asset_id, verdict))
         return verdict
 
 
@@ -498,9 +512,16 @@ def undo_verdict(conn, asset_id):
             return None
         reasons = [dict(r) for r in conn.execute("SELECT code,label,polarity,category,key,segment_idx FROM verdict_reason "
                                                  "JOIN reason ON code=reason_code WHERE verdict_id=? ORDER BY verdict_reason.rowid", (row["id"],))]
+        caused = conn.execute("SELECT id,asset_id FROM verdict WHERE caused_by_verdict_id=?", (row["id"],)).fetchone()
+        preserved = False
+        if caused:
+            latest = latest_verdicts(conn, [caused["asset_id"]])[caused["asset_id"]]
+            preserved = latest["id"] != caused["id"]
+            if not preserved:
+                conn.execute("DELETE FROM verdict WHERE id=?", (caused["id"],))
         conn.execute("DELETE FROM verdict WHERE id=?", (row["id"],))
         sync_source_flag(conn, asset_id)
-        return dict(row, reasons=reasons)
+        return dict(row, reasons=reasons, source_preserved=preserved)
 
 
 def latest_verdicts(conn, asset_ids=None):
