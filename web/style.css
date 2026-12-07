@@ -266,7 +266,6 @@ main:has(.browse-layout) { min-height: 0; padding: 0; }
   .panel-tools button { display: block; }
 }
 
-.info-column:not(:has(> :not([hidden]))) { display: none; }
 .source-box { position: relative; flex: none; max-width: 100%; }
 .strip .source-thumb { display: block; width: 100%; height: 100%; }
 .source-handle { position: absolute; right: 0; bottom: 0; touch-action: none; cursor: nwse-resize; }
@@ -278,13 +277,8 @@ main:has(.browse-layout) { min-height: 0; padding: 0; }
 .reject-choices button { display: block; width: 100%; text-align: start; }
 .source-thumb img { display: block; }
 .comparison-header { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sm); font-size: var(--label); }
-.diff-pair { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
-.diff-pair > * { min-width: 0; padding: var(--xs); white-space: pre-wrap; }
-.diff-pair > :last-child { border-inline-start: 1px solid var(--line); }
-.differences-only .diff-row.identical { display: none; }
 .diff-add { background: var(--diff-add-bg); color: var(--diff-add-text); }
 .diff-del { background: var(--diff-del-bg); color: var(--diff-del-text); }
-.diff-move { text-decoration: underline dotted var(--diff-move); }
 .review-frame { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-width: 0; }
 .review-players { display: grid; min-height: 0; }
 .review-players:not(.compare-players) section { min-height: 0; min-width: 0; display: flex; flex-direction: column; }
@@ -306,3 +300,35 @@ body:has(.compare-players.portrait-pair) .position-label > :last-child { display
 .sibling-marks button { padding: 0 var(--xs); }
 .sibling-marks:empty { display: none; }
 .compare-players .sibling-marks { display: block; width: 100%; min-height: 1lh; overflow-wrap: anywhere; }
+.player-area { container: media / size; position: relative; min-height: 0; display: grid; }
+.player-rail:empty { display: none; }
+.player-area:has(.compare-players:not(.portrait-pair)) { grid-template-columns: 40% 60%; }
+.player-area .compare-players:not(.portrait-pair) { grid-column: 2; grid-row: 1; grid-template-columns: minmax(0,1fr); }
+.player-rail { grid-column: 1; grid-row: 1; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.player-rail > .row { max-height: 28%; overflow: auto; flex: none; }
+.player-rail .sibling-marks { width: 100%; }
+.player-area:has(.portrait-pair) { grid-template-rows: minmax(60%,1fr) auto; }
+.player-area:has(.portrait-pair) .player-rail { grid-row: 2; height: 40cqh; }
+.diff-panel { order: 1; }
+.diff-panel, .diff-content { min-height: 0; flex: 1; display: flex; flex-direction: column; }
+.diff-content { display: block; overflow: auto; overflow-wrap: anywhere; background: var(--surface); padding: var(--sm); }
+.diff-heading { display: flex; flex-wrap: wrap; gap: var(--xs); align-items: center; }
+.diff-content :is(h3,h4) { font-size: inherit; margin: var(--sm) 0 var(--xs); }
+.diff-field { margin-block: var(--xs); font-size: var(--label); }
+.diff-field > :not(strong) { font-family: ui-monospace, monospace; white-space: pre-wrap; }
+.diff-note { color: var(--muted); }
+.diff-toggle { display: none; }
+@container media (width < 450px) {
+  .review-players:not(.portrait-pair) + .player-rail .diff-toggle { display: block; }
+  .review-players:not(.portrait-pair) + .player-rail .diff-panel:not(.expanded) .diff-content { display: none; }
+  .review-players:not(.portrait-pair) + .player-rail .diff-panel.expanded { position: absolute; inset: 0; z-index: 1; background: var(--surface); }
+}
+@container media (height < 450px) {
+  .review-players.portrait-pair + .player-rail { height: auto; }
+  .review-players.portrait-pair + .player-rail .diff-toggle { display: block; }
+  .review-players.portrait-pair + .player-rail .diff-panel:not(.expanded) .diff-content { display: none; }
+  .review-players.portrait-pair + .player-rail .diff-panel.expanded { position: absolute; inset: 0; z-index: 1; background: var(--surface); }
+}
+@media (max-width: 899px) {
+  .stage:has(.review-players.compare-players) { height: min(78dvh, 40rem); }
+}

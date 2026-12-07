@@ -65,7 +65,7 @@ function equal(a, b, numeric) {
 export function differences(a, b, facets) {
   const rows = [];
   function add(section, label, left, right, numeric = false) {
-    rows.push({section, label, left, right, differs: !equal(left, right, numeric)});
+    rows.push({section, label, left, right, numeric, differs: !equal(left, right, numeric)});
   }
   function prompt(section, label, left, right) {
     add(section, label, left, right);
@@ -86,12 +86,17 @@ export function differences(a, b, facets) {
   const maps = [a,b].map(item => new Map(item.segments.map(s => [s.idx,s])));
   for (const idx of [...new Set(maps.flatMap(map => [...map.keys()]))].sort((x,y) => x-y)) {
     const [x,y] = maps.map(map => map.get(idx));
+    const first = rows.length;
     const prefix = segmentName(idx) + ' · ';
     if (!x || !y) add('segment', segmentName(idx), x && t('present'), y && t('present'));
     for (const key of ['start_s','end_s','seed']) add('segment', prefix + t(key), x?.[key], y?.[key], true);
     prompt('segment', prefix + t('prompt'), x?.prompt, y?.prompt);
     for (const key of facetKeys({facets:{...x?.facets,...y?.facets}}, facets)) {
       add('segment', prefix + key, x?.facets[key], y?.facets[key]);
+    }
+    for (const row of rows.slice(first)) {
+      row.segment = x ?? y;
+      row.field = row.label.startsWith(prefix) ? row.label.slice(prefix.length) : row.label;
     }
   }
   for (const key of new Set([...Object.keys(a.metrics), ...Object.keys(b.metrics)])) {

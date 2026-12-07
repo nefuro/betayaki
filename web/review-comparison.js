@@ -1,3 +1,4 @@
+import {diffPanel} from './diff-panel.js';
 import {positionLabel, savedComparison} from './player-position.js';
 import {segmentName} from './timeline.js';
 import {api, mutate} from './api.js';
@@ -8,7 +9,7 @@ import {badge, button, compareMarks, el, hash, link, localTime, number, reviewLi
 
 const closedAssets = new Set();
 
-export function reviewComparison(item, facets, media, stage, signal, update) {
+export function reviewComparison(item, facets, media, stage, signal) {
   const frame = el('div', null, 'review-frame');
   const sides = el('div', null, 'review-players');
   const side = el('section');
@@ -25,15 +26,11 @@ export function reviewComparison(item, facets, media, stage, signal, update) {
   label.title = previous.disabled ? t('noPrevious') + '. ' + t('previousHint') : t('previousHint');
   previous.title = label.title;
   label.append(previous, t('comparePrevious'));
-  const legend = el('span', t('diffLegend'));
-  const filter = el('label');
-  const only = el('input');
-  only.type = 'checkbox';
-  filter.append(only, t('differencesOnly'));
-  filter.hidden = legend.hidden = true;
-  only.onchange = () => stage.parentElement.classList.toggle('differences-only', only.checked);
-  header.append(label, filter, legend);
-  frame.append(header, sides);
+  const area = el('div', null, 'player-area');
+  const rail = el('div', null, 'player-rail');
+  header.append(label);
+  area.append(sides, rail);
+  frame.append(header, area);
   const buttons = new Map();
   const closedKey = 'reviewComparisonClosed.' + item.id;
   try { if (sessionStorage.getItem(closedKey)) closedAssets.add(item.id); } catch {}
@@ -113,14 +110,12 @@ export function reviewComparison(item, facets, media, stage, signal, update) {
     }
   }
 
-  function close(manual = true, changing = false) {
+  function close(manual = true) {
     request++;
     if (!session) return false;
     if (manual) rememberClosed(true);
     session.abort();
     session = shared = null;
-    filter.hidden = legend.hidden = true;
-    if (!signal.aborted && !changing) update(null);
     activeButton?.setAttribute('aria-pressed', 'false');
     return true;
   }
@@ -128,11 +123,14 @@ export function reviewComparison(item, facets, media, stage, signal, update) {
 
   async function open(id, action, atStart = false) {
     const token = ++request;
-    if (session && action === activeButton) return;
+    if (session && action === activeButton) {
+      if (!atStart) close();
+      return;
+    }
     try {
       const other = await api('assets/' + id);
       if (signal.aborted || token !== request) return;
-      close(false, true);
+      close(false);
       rememberClosed(false);
       if (atStart) { media.pause(); media.currentTime = 0; }
       session = new AbortController();
@@ -143,11 +141,11 @@ export function reviewComparison(item, facets, media, stage, signal, update) {
       sides.classList.add('compare-players');
       const strip = el('div', null, 'comparison-strip');
       frame.append(strip);
-      shared = transport(strip, [item, other], facets, session.signal, {sides, side, media, marks});
+      shared = transport(strip, [item, other], facets, session.signal, {sides, side, media, marks, rail});
       const rows = differences(item, other, facets);
       const changed = changeSummary(rows);
-      filter.hidden = legend.hidden = false;
-      update(rows);
+      const panel = diffPanel(rows);
+      rail.append(panel);
       const actions = el('div', null, 'row');
       const status = el('span');
       status.setAttribute('role', 'status');
@@ -178,6 +176,7 @@ export function reviewComparison(item, facets, media, stage, signal, update) {
       strip.append(actions);
       session.signal.addEventListener('abort', () => {
         clearTimeout(timer);
+        panel.remove();
         strip.remove();
         sides.classList.remove('compare-players', 'portrait-pair');
         media.controls = true;

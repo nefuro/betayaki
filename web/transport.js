@@ -16,6 +16,7 @@ export function transport(container, items, facets, signal, review = null) {
   let animation = 0;
   let position = review?.media.currentTime ?? 0;
   let extent = 0;
+  const heads = [];
   const players = items.map((item, i) => {
     const existing = i === 0 && review;
     const side = existing ? review.side : el('section');
@@ -48,13 +49,14 @@ export function transport(container, items, facets, signal, review = null) {
     sound.setAttribute('aria-labelledby', sound.id + ' ' + position.id);
     head.append(title, sound);
     if (review) {
+      heads.push({head, side});
       head.append(review.marks(item, signal));
       signal.addEventListener('abort', () => {
         if (existing) {
           media.removeAttribute('aria-labelledby');
           side.removeAttribute('aria-labelledby');
           head.remove();
-        } else side.remove();
+        } else { head.remove(); side.remove(); }
       }, {once: true});
     }
     side.prepend(head);
@@ -64,6 +66,10 @@ export function transport(container, items, facets, signal, review = null) {
   function arrange() {
     const {width, height} = items[0];
     const portrait = width > 0 && height > 0 ? height > width : players[0].videoHeight > players[0].videoWidth;
+    for (const {head, side} of heads) {
+      if (portrait) side.prepend(head);
+      else review.rail.append(head);
+    }
     sides.classList.toggle('portrait-pair', portrait);
   }
   arrange();

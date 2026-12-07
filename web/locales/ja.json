@@ -296,8 +296,10 @@
   "previousVersion": "前回",
   "comparePrevious": "前のバージョンと比較",
   "noPrevious": "前のバージョンがありません",
-  "diffLegend": "+ 追加 · − 削除 · ↔ 移動",
-  "differencesOnly": "差分のみ",
+  "differences": "差分",
+  "noPanelDifferences": "差分なし",
+  "movedOnly": "移動のみ",
+  "copyDifferences": "差分をコピー",
   "compared": "比較対象",
   "segment": "セグメント"
 }
