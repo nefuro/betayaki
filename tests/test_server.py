@@ -383,6 +383,9 @@ class ServerTest(unittest.TestCase):
 
     def test_comparisons(self):
         route = "/api/comparisons"
+        with closing(db.connect(self.config.ledger_path)) as conn:
+            conn.execute("UPDATE asset SET width=180, height=320 WHERE id=?", (self.clip,))
+            conn.commit()
         headers = {"Content-Type": "application/json"}
         foreign = {**headers, "Origin": "https://example.invalid"}
         decision = dict(a_id=self.clip, b_id=self.long, changed="model", winner="a", note="motion")
@@ -402,6 +405,7 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(rows, self.data(route + f"?asset={self.long}"))
         self.assertEqual(datetime.fromisoformat(rows[0]["created_at"]).tzinfo, timezone.utc)
         self.assertEqual([r["winner"] for r in rows], ["draw", "a"])
+        self.assertEqual([(r["a_width"], r["a_height"]) for r in rows], [(None, None), (180, 320)])
         self.assertEqual({k: rows[1][k] for k in decision}, decision)
         self.assertEqual(self.request(route + f"/{first_id}", "DELETE", headers=headers)[0], 409)
         latest = route + "/" + str(rows[0]["id"])

@@ -1,3 +1,4 @@
+import {positionLabel} from './player-position.js';
 import {t} from './i18n.js';
 import {button, el, number, toast} from './ui.js';
 import {timeline} from './timeline.js';
@@ -28,15 +29,34 @@ export function transport(container, items, facets, signal, review = null) {
       sound.textContent = media.muted ? t('unmute') : t('mute');
     });
     const head = el('div', null, 'row');
-    let label = existing ? t('underReview') : t(i ? 'right' : 'left');
-    if (existing && !item.latest_verdict) label += ' · ' + t('pending');
+    const which = i ? 'b' : 'a';
+    const position = positionLabel(which, 'side');
+    position.id = 'comparison-position-' + which;
+    const title = el(review ? 'small' : 'h2', null, 'player-label');
+    title.id = 'comparison-title-' + which;
+    title.title = item.relpath;
+    title.append(position);
+    if (existing) title.append(' · ' + t('underReview') + (item.latest_verdict ? '' : ' · ' + t('pending')));
+    const slash = item.relpath.lastIndexOf('/');
+    const path = el('span', null, 'player-path');
+    if (slash >= 0) path.append(el('span', item.relpath.slice(0, slash + 1), 'player-folder'));
+    path.append(el('span', item.relpath.slice(slash + 1), 'player-file'));
+    title.append(' ', path);
+    side.setAttribute('aria-labelledby', position.id);
+    media.setAttribute('aria-labelledby', title.id);
+    sound.id = 'comparison-sound-' + which;
+    sound.setAttribute('aria-labelledby', sound.id + ' ' + position.id);
+    head.append(title, sound);
     if (review) {
-      const title = el('small', label, 'player-label');
-      title.append(el('span', item.relpath));
-      title.title = item.relpath;
-      head.append(title, sound, review.marks(item, signal));
-      signal.addEventListener('abort', () => (existing ? head : side).remove(), {once: true});
-    } else head.append(el('h2', label + ' · ' + item.relpath), sound);
+      head.append(review.marks(item, signal));
+      signal.addEventListener('abort', () => {
+        if (existing) {
+          media.removeAttribute('aria-labelledby');
+          side.removeAttribute('aria-labelledby');
+          head.remove();
+        } else side.remove();
+      }, {once: true});
+    }
     side.prepend(head);
     if (!existing) { side.append(media); sides.append(side); }
     return media;
@@ -114,7 +134,7 @@ export function transport(container, items, facets, signal, review = null) {
   if (!review) container.append(sides);
   container.append(controls);
   tracks.forEach((track, i) => {
-    track.element.setAttribute('aria-label', t(i ? 'right' : 'left'));
+    track.element.setAttribute('aria-labelledby', 'comparison-position-' + (i ? 'b' : 'a'));
     container.append(track.element);
   });
   players.forEach(video => video.addEventListener('durationchange', layout, {signal}));

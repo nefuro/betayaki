@@ -70,7 +70,7 @@ Choose **Compare** beside a video from the same source to watch it alongside the
 
 ## Compare
 
-Two equally sized players with one shared transport (play, pause, seek, speed) and one shared timeline; settings shown as a diff table with only the differing rows expanded. `1` left wins, `2` right wins, `0` draw.
+Two equally sized players with one shared transport (play, pause, seek, speed) and one shared timeline; settings shown as a diff table with only the differing rows expanded. `1` chooses the first video (top or left), `2` the second (bottom or right), and `0` records a draw.
 
 ## Statistics
 

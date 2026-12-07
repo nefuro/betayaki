@@ -548,7 +548,7 @@ def list_comparisons(conn, asset_id=None):
     limit = "LIMIT 50" if asset_id is None else ""
     return [dict(row) for row in conn.execute(
         "SELECT c.id,c.a_id,c.b_id,c.changed,c.winner,c.note,strftime('%Y-%m-%dT%H:%M:%SZ',c.created_at) AS created_at, "
-        "a.relpath AS a_path,b.relpath AS b_path FROM comparison c "
+        "a.relpath AS a_path,b.relpath AS b_path,a.width AS a_width,a.height AS a_height FROM comparison c "
         f"JOIN asset a ON a.id=c.a_id JOIN asset b ON b.id=c.b_id {where} "
         f"ORDER BY c.created_at DESC,c.id DESC {limit}", () if asset_id is None else (asset_id,))]
 
