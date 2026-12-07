@@ -3,17 +3,24 @@ import {t} from '../i18n.js';
 import {canUndo, judge, undo} from '../judgments.js';
 import {badge, markOptions, button, el, filters, hash, link, number, reviewLink, shortcuts} from '../ui.js';
 import {savedFilters} from '../saved-filters.js';
+import {filterLabels} from '../filter-names.js';
 
 export async function render(container, params, signal) {
   const saved = params.get('saved');
   params = filters(params);
   const meta = await api('meta', params, {signal});
   if (signal.aborted) return;
+  const marks = await api('reasons', {}, {signal});
+  if (signal.aborted) return;
+  const {group, bar, visibility, drawBar} = savedFilters(meta, saved, marks, signal);
+  container.addEventListener('mounted', drawBar, {once: true});
+  const form = el('form', null, 'filters');
+  form.append(visibility);
   if (Object.values(meta.counts).every(count => count === 0)) {
-    container.append(savedFilters(meta, saved, signal), el('p', t('emptyRoot')), el('p', t('emptyImport')));
+    form.append(group);
+    container.append(form, bar, el('p', t('emptyRoot')), el('p', t('emptyImport')));
     return;
   }
-  const form = el('form', null, 'filters');
   const kinds = el('div', null, 'segmented');
   kinds.setAttribute('role', 'group');
   kinds.setAttribute('aria-label', t('kind'));
@@ -66,7 +73,6 @@ export async function render(container, params, signal) {
     else if (review.value) next.set('reviewed', review.value);
     location.hash = browseHash(next);
   };
-  const marks = await api('reasons', {}, {signal});
   markOptions(select('reason', t('reason'), []), marks, params.get('reason'));
   select('status', t('status'), ['full', 'partial', 'unknown'].map(s => [s, t(s)]));
   const search = el('input');
@@ -88,25 +94,15 @@ export async function render(container, params, signal) {
   const sizing = el('label', t('cellSize'));
   sizing.append(size);
   const count = el('output');
-  form.append(search, savedFilters(meta, saved, signal), sizing, count);
+  form.append(search, group, sizing, count);
   const chips = el('div', null, 'chips filters-active');
-  const labels = {q: 'search', reviewed: 'review', passed: 'review', missing: 'review'};
-  for (const [key, value] of params) {
-    const title = t(Object.hasOwn(labels, key) ? labels[key] : key);
-    let display = value;
-    if (key === 'reason') display = marks.find(r => r.code === value)?.label || value;
-    if (key === 'kind' || key === 'status') display = t(value);
-    if (key === 'missing') display = t('missing');
-    if (key === 'reviewed') display = value === 'yes' ? t('reviewed') : t('pending');
-    if (key === 'passed') display = value === '1' ? t('pass') : t('fail');
-    if (key === 'cohort') display = t(value === 'conditions' ? 'conditionsScope' : 'independent');
-    if (key === 'polarity') display = t(value === '1' ? 'negative_tag' : 'tag');
-    chips.append(link(t('removeFilter', {title, value: display}), change(key, '')));
+  for (const [key, label] of filterLabels(meta.query, marks)) {
+    chips.append(link(label + ' ×', change(key, '')));
   }
   const more = button(t('more'), load);
   const empty = el('p', t('empty'));
   empty.hidden = true;
-  container.append(form, chips, grid, empty, more);
+  container.append(form, bar, chips, grid, empty, more);
   let after, total;
   const observer = new IntersectionObserver(entries => {
     if (entries.some(e => e.isIntersecting)) load();

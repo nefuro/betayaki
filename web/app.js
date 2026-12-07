@@ -53,7 +53,10 @@ async function navigate() {
     console.error(error);
     container.textContent = t('error');
   }
-  if (!signal.aborted) main.replaceChildren(container);
+  if (!signal.aborted) {
+    main.replaceChildren(container);
+    container.dispatchEvent(new Event('mounted'));
+  }
 }
 
 await language((await metadata.catch(() => ({locale: 'en'}))).locale);

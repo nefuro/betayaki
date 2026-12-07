@@ -77,6 +77,22 @@ class ServerTest(unittest.TestCase):
         query = "tag=a%2Bb&cellSize=90&limit=2&kind=still&subject=&q=a+b%2Fc&after=1&id=9&queue=1"
         first = change("POST", {"name": "  First ", "query": query}, expected=201)
         key = "/" + str(first["id"])
+        self.assertEqual(first["on_bar"], 1)
+        self.assertIsNone(first["last_used_at"])
+        self.assertEqual(change("PATCH", {"on_bar": False}, key)["on_bar"], 0)
+        change("POST", {}, key + "/use")
+        self.assertTrue(self.data("/api/filters")[0]["last_used_at"])
+        for missing in ({"query": ""}, {"name": "", "query": ""}):
+            change("POST", dict(missing, auto_name=True), expected=400)
+        for number in (2, 3):
+            extra = change("POST", {"name": "first", "auto_name": True, "query": "", "on_bar": False}, expected=201)
+            self.assertEqual((extra["name"], extra["on_bar"]), (f"first ({number})", 0))
+        long_name = "x" * 60
+        for expected in (long_name, long_name[:56] + " (2)"):
+            extra = change("POST", {"name": long_name, "auto_name": True, "query": ""}, expected=201)
+            self.assertEqual(extra["name"], expected)
+        for extra in self.data("/api/filters")[1:]:
+            change("DELETE", {}, "/" + str(extra["id"]))
         self.assertEqual(first["name"], "First")
         self.assertEqual(first["query"], "kind=still&q=a+b%2Fc&tag=a%2Bb")
         self.assertEqual(self.data("/api/meta?" + query)["query"], first["query"])
@@ -94,7 +110,7 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.request("/api/reasons/still_broken_hands", "DELETE", None, headers)[0], 200)
         self.assertEqual(self.data("/api/assets?" + changed["query"])["items"], [])
         self.assertEqual(self.data("/api/filters")[1], changed)
-        for method, path in (("POST", ""), ("PATCH", key), ("DELETE", key)):
+        for method, path in (("POST", ""), ("POST", key + "/use"), ("PATCH", key), ("DELETE", key)):
             status, _, _ = self.request("/api/filters" + path, method, {},
                                         dict(headers, Origin="https://example.invalid"))
             self.assertEqual(status, 403)
@@ -722,6 +738,13 @@ class ServerTest(unittest.TestCase):
 
 
 class LocaleTest(unittest.TestCase):
+    def test_filter_name_locales(self):
+        web = Path(__file__).resolve().parents[1] / "web"
+        keys = json.loads((web / "filter-name-keys.json").read_text(encoding="utf-8"))
+        for language in ("en", "ja"):
+            locale = json.loads((web / "locales" / f"{language}.json").read_text(encoding="utf-8"))
+            self.assertFalse(set(keys) - locale.keys(), language)
+
     def test_keys(self):
         web = Path(__file__).resolve().parents[1] / "web"
         en, ja = (json.loads((web / "locales" / f"{lang}.json").read_text(encoding="utf-8"))

@@ -215,9 +215,22 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .saved-filters, .saved-entry { display: inline-flex; align-items: center; gap: var(--xs); }
 .saved-filters { position: relative; flex-wrap: wrap; }
 .saved-menu {
-  position: absolute; inset-block-start: 100%; z-index: 3; padding: var(--sm);
+  position: fixed; z-index: 3; padding: var(--sm);
   background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
-  max-height: 50vh; overflow: auto; min-width: max-content;
+  max-height: 70vh; overflow: auto; width: min(34rem, calc(100vw - 8px));
 }
 .saved-entry { display: flex; margin-block: var(--xs); }
 .saved-entry a { max-width: 12em; overflow-wrap: anywhere; margin-inline-end: auto; }
+
+.saved-tools { position: sticky; top: 0; display: flex; gap: var(--xs); padding-block: var(--xs); background: var(--surface); }
+.saved-tools input { flex: 1; }
+.saved-entry a { flex: 1; min-width: 0; }
+.saved-entry label { max-width: 7em; }
+.saved-bar, .saved-strip { display: flex; align-items: center; gap: var(--xs); }
+.saved-bar { position: relative; margin-bottom: var(--sm); }
+.saved-strip { overflow: hidden; flex: 1; }
+.saved-bar a { display: block; flex: none; max-width: 14em; padding: var(--xs) var(--sm); background: var(--surface-2);
+  border-radius: var(--radius); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-decoration: none; }
+.saved-bar [aria-current] { color: var(--accent); box-shadow: inset 0 -2px var(--accent); }
+.saved-overflow { position: absolute; right: 0; top: 100%; z-index: 3; padding: var(--xs); background: var(--surface);
+  max-height: 70vh; overflow: auto; border: 1px solid var(--line); }

@@ -1,5 +1,5 @@
 {
-  "savedFilters": "Saved",
+  "savedFilters": "Saved filters",
   "saveFilter": "Save filter",
   "updateFilter": "Update “{name}”",
   "saveFilterAs": "Save as new",
@@ -258,5 +258,14 @@
   "invalid_active": "Invalid active status.",
   "invalid_fields": "Invalid mark fields.",
   "good": "GOOD",
-  "bad": "BAD"
+  "bad": "BAD",
+  "showOnBar": "Show on bar",
+  "filterBar": "Filter bar",
+  "searchNames": "Search by name",
+  "sortOrder": "Sort order",
+  "manualOrder": "Manual",
+  "nameOrder": "Name",
+  "recentlyUsed": "Recently used",
+  "includeMissing": "Including missing files",
+  "filterPart": "{title} · {value}"
 }
