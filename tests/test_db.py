@@ -21,6 +21,18 @@ class LedgerTests(unittest.TestCase):
     def scalar(self, query):
         return self.conn.execute(query).fetchone()[0]
 
+    def test_filter_bar_migration(self):
+        conn = db.connect(":memory:")
+        self.addCleanup(conn.close)
+        for migration in db._MIGRATIONS[:13]:
+            migration(conn, "en", ())
+        conn.execute("PRAGMA user_version=13")
+        conn.execute("INSERT INTO saved_filter(name,query,position) VALUES ('First','',0)")
+        db.init(conn, "en")
+        self.assertEqual(tuple(conn.execute("SELECT on_bar,last_used_at FROM saved_filter").fetchone()), (1, None))
+        with self.assertRaises(sqlite3.IntegrityError):
+            conn.execute("UPDATE saved_filter SET on_bar=2")
+
     def test_shared_marks_migration(self):
         conn = db.connect(":memory:")
         self.addCleanup(conn.close)
@@ -67,7 +79,7 @@ class LedgerTests(unittest.TestCase):
                 self.assertEqual(tuple(conn.execute("SELECT label, active FROM reason " + where).fetchone()),
                                  ("custom", 0))
                 self.assertEqual(conn.execute("SELECT count(*) FROM reason").fetchone()[0], 13)
-                self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 13)
+                self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 14)
 
     def test_upgrade_backfills_folders_once(self):
         old = db.connect(":memory:")

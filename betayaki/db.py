@@ -317,8 +317,13 @@ def _saved_filters(conn, locale, roots):
     )""")
 
 
+def _filter_bar(conn, locale, roots):
+    conn.execute("ALTER TABLE saved_filter ADD COLUMN on_bar INTEGER NOT NULL DEFAULT 1 CHECK (on_bar IN (0,1))")
+    conn.execute("ALTER TABLE saved_filter ADD COLUMN last_used_at TEXT")
+
+
 _MIGRATIONS = (_initial_schema, _file_size, _scan_files, _rescan_image_metadata, _comparison_ids,
-               _tag_positions, _asset_folders, _shared_marks, _mark_categories, _disabled_categories, _asset_presence, _identity, _saved_filters)
+               _tag_positions, _asset_folders, _shared_marks, _mark_categories, _disabled_categories, _asset_presence, _identity, _saved_filters, _filter_bar)
 
 
 def init(conn, locale, roots=(), mark_categories=None):

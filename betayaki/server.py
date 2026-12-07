@@ -217,6 +217,18 @@ class _Handler(BaseHTTPRequestHandler):
             verdict = db.add_verdict(assets.conn, aid, data["passed"], note, pairs)
         self.respond(201, {"id": verdict})
 
+    def use_filter(self, conn, filter_id):
+        if self.command != "POST":
+            raise _Error(404)
+        self.check_origin()
+        with conn:
+            conn.execute("UPDATE saved_filter SET last_used_at=strftime('%Y-%m-%d %H:%M:%f','now') WHERE id=?",
+                         (filter_id,))
+            row = conn.execute("SELECT last_used_at FROM saved_filter WHERE id=?", (filter_id,)).fetchone()
+        if row is None:
+            raise _Error(404)
+        return self.respond(200, dict(row))
+
     def saved_filter(self, assets, filter_id):
         method = self.command
         if filter_id is None and method in ("GET", "HEAD"):
@@ -225,8 +237,12 @@ class _Handler(BaseHTTPRequestHandler):
             raise _Error(404)
         self.check_origin()
         data = {} if method == "DELETE" else self.json_body()
-        allowed = {"name", "query"} if method == "POST" else {"name", "query", "position"}
-        if data.keys() - allowed or (method == "POST" and data.keys() != allowed):
+        allowed = {"name", "query", "on_bar", "auto_name" if method == "POST" else "position"}
+        if data.keys() - allowed or (method == "POST" and not {"name", "query"} <= data.keys()):
+            raise _Error(400)
+        if "on_bar" in data and (not isinstance(data["on_bar"], int) or data["on_bar"] not in (0, 1)):
+            raise _Error(400)
+        if "auto_name" in data and not isinstance(data["auto_name"], bool):
             raise _Error(400)
         if "name" in data:
             if not isinstance(data["name"], str) or not 1 <= len(data["name"].strip()) <= 60:
@@ -245,8 +261,15 @@ class _Handler(BaseHTTPRequestHandler):
                 conn.execute("BEGIN IMMEDIATE")
                 ids = [row["id"] for row in assets.saved_filters()]
                 if method == "POST":
-                    filter_id = conn.execute("INSERT INTO saved_filter(name,query,position) VALUES (?,?,?)",
-                                             (data["name"], data["query"], len(ids))).lastrowid
+                    name = data["name"]
+                    if data.get("auto_name"):
+                        number = 1
+                        while conn.execute("SELECT 1 FROM saved_filter WHERE name=?", (name,)).fetchone():
+                            number += 1
+                            suffix = f" ({number})"
+                            name = data["name"][:60 - len(suffix)].rstrip() + suffix
+                    filter_id = conn.execute("INSERT INTO saved_filter(name,query,position,on_bar) VALUES (?,?,?,?)",
+                                             (name, data["query"], len(ids), data.get("on_bar", 1))).lastrowid
                 elif filter_id not in ids:
                     raise _Error(404)
                 elif method == "DELETE":
@@ -254,8 +277,8 @@ class _Handler(BaseHTTPRequestHandler):
                     ids.remove(filter_id)
                 else:
                     conn.execute("""UPDATE saved_filter SET name=coalesce(?,name), query=coalesce(?,query),
-                                    updated_at=CURRENT_TIMESTAMP WHERE id=?""",
-                                 (data.get("name"), data.get("query"), filter_id))
+                                    on_bar=coalesce(?,on_bar), updated_at=CURRENT_TIMESTAMP WHERE id=?""",
+                                 (data.get("name"), data.get("query"), data.get("on_bar"), filter_id))
                     if "position" in data:
                         position = data["position"]
                         if type(position) is not int or not 0 <= position < len(ids):
@@ -585,6 +608,9 @@ class _Handler(BaseHTTPRequestHandler):
                     except ValueError:
                         raise _Error(409) from None
                     return self.respond(200, {})
+                use = re.fullmatch(r"/api/filters/([0-9]+)/use", route)
+                if use:
+                    return self.use_filter(assets.conn, int(use[1]))
                 saved = re.fullmatch(r"/api/filters(?:/([0-9]+))?", route)
                 if saved:
                     return self.saved_filter(assets, int(saved[1]) if saved[1] else None)

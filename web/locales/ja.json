@@ -1,5 +1,5 @@
 {
-  "savedFilters": "保存した条件",
+  "savedFilters": "保存済みフィルター",
   "saveFilter": "条件を保存",
   "updateFilter": "上書き保存「{name}」",
   "saveFilterAs": "別名で保存",
@@ -258,5 +258,14 @@
   "invalid_active": "有効状態が無効です。",
   "invalid_fields": "マークの項目が無効です。",
   "good": "GOOD",
-  "bad": "BAD"
+  "bad": "BAD",
+  "showOnBar": "バーに表示",
+  "filterBar": "フィルターバー",
+  "searchNames": "名前で検索",
+  "sortOrder": "並び順",
+  "manualOrder": "手動",
+  "nameOrder": "名前順",
+  "recentlyUsed": "最近使った順",
+  "includeMissing": "欠損ファイルを含む",
+  "filterPart": "{title}・{value}"
 }
