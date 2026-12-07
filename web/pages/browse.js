@@ -68,14 +68,26 @@ export async function render(container, params, signal) {
     folder.value = params.get('folder') || '';
   }
   showFolders(meta.folders);
-  const review = select('reviewed', t('review'), [['yes', t('reviewed')], ['no', t('pending')]]);
+  const review = select('reviewed', t('review'), [['yes', t('reviewed')], ['no', t('pending')], ['reject', t('rejected')]]);
   if (meta.missing || params.has('missing')) review.add(new Option(t('missing') + ' (' + number(meta.missing) + ')', 'missing'));
   if (params.get('missing') === 'only') review.value = 'missing';
+  if (params.get('outcome') === 'reject') review.value = 'reject';
+  const source = select('flag', t('videoSource'), [['flag', t('unfitOnly')], ['noflag', t('hideUnfit')]]);
+  source.value = params.has('flag') ? 'flag' : params.has('noflag') ? 'noflag' : '';
+  source.onchange = () => {
+    const next = new URLSearchParams(params);
+    next.delete('flag');
+    next.delete('noflag');
+    if (source.value) next.set(source.value, 'unfit_video_source');
+    location.hash = browseHash(next);
+  };
   review.onchange = () => {
     const next = new URLSearchParams(params);
     next.delete('reviewed');
+    next.delete('outcome');
     next.delete('missing');
     if (review.value === 'missing') next.set('missing', 'only');
+    else if (review.value === 'reject') next.set('outcome', 'reject');
     else if (review.value) next.set('reviewed', review.value);
     location.hash = browseHash(next);
   };
@@ -122,10 +134,15 @@ export async function render(container, params, signal) {
     count.value = t('matches', {count: number(total)});
     empty.hidden = total !== 0;
   }
-  function mark(cell, asset, passed) {
-    const state = passed == null ? 'pending' : passed ? 'pass' : 'fail';
+  function mark(cell, asset, state = 'pending') {
     cell.dataset.mark = state;
     cell.setAttribute('aria-label', asset.relpath + ' · ' + t(state));
+  }
+  function flagBadge() {
+    const badge = el('span', '⚑', 'source-badge');
+    badge.title = t('unfitSource');
+    badge.setAttribute('aria-label', badge.title);
+    return badge;
   }
   const byCell = new WeakMap();
   function card(asset) {
@@ -164,7 +181,8 @@ export async function render(container, params, signal) {
     if (asset.latest_verdict) caption.append(badge(asset.latest_verdict));
     if (asset.model) caption.append(el('small', asset.model));
     cell.append(caption);
-    mark(cell, asset, asset.latest_verdict?.passed);
+    if (asset.unfit_video_source) cell.append(flagBadge());
+    mark(cell, asset, asset.latest_verdict?.outcome);
     grid.append(cell);
   }
   async function load() {
@@ -196,14 +214,26 @@ export async function render(container, params, signal) {
     if (key === 'u' && canUndo()) { undo(); return true; }
     const asset = byCell.get(cell);
     if (!asset) return false;
-    if (key === '1' || key === '2') {
-      const passed = key === '1';
-      judge(asset.id, params, {passed}, async () => {
+    if (['1','2','3'].includes(key)) {
+      const outcome = {'1':'pass', '2':'fail', '3':'reject'}[key];
+      judge(asset, params, {outcome}, async () => {
         if (signal.aborted) return;
+        if (asset.parent_id && (params.has('flag') || params.has('noflag'))) {
+          window.dispatchEvent(new Event('hashchange'));
+          return;
+        }
+        const parent = [...grid.children].find(node => byCell.get(node)?.id === asset.parent_id);
+        if (parent) {
+          const detail = await api('assets/' + asset.parent_id);
+          if (signal.aborted) return;
+          parent.querySelector('.source-badge')?.remove();
+          if (detail.unfit_video_source) parent.append(flagBadge());
+        }
         cell.querySelector('.caption .badge')?.remove();
-        cell.querySelector('.caption').append(badge({passed}));
-        mark(cell, asset, passed);
-        if (params.has('reason') || params.get('reviewed') === 'no' || (params.has('passed') && params.get('passed') !== String(+passed))) {
+        cell.querySelector('.caption').append(badge({outcome}));
+        mark(cell, asset, outcome);
+        const expected = params.get('outcome') || {'0':'fail', '1':'pass'}[params.get('passed')];
+        if ((expected && outcome !== expected) || params.has('reason') || params.get('reviewed') === 'no') {
           const next = cell.nextElementSibling || cell.previousElementSibling;
           cell.remove();
           next?.focus();
@@ -211,7 +241,7 @@ export async function render(container, params, signal) {
           updateTotal();
           if (!grid.childElementCount && after) load();
         }
-        if (['reviewed','passed','reason','day'].some(key => params.has(key))) {
+        if (['reviewed','passed','outcome','flag','noflag','reason','day'].some(key => params.has(key))) {
           const refreshed = await api('meta', params);
           if (!signal.aborted) showFolders(refreshed.folders);
         }

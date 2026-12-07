@@ -268,5 +268,11 @@
   "nameOrder": "Name",
   "recentlyUsed": "Recently used",
   "includeMissing": "Including missing files",
-  "filterPart": "{title} · {value}"
+  "filterPart": "{title} · {value}",
+  "reject": "Reject",
+  "rejected": "Rejected",
+  "unfitSource": "Unfit as a video source",
+  "videoSource": "Video source",
+  "unfitOnly": "Unfit only",
+  "hideUnfit": "Hide unfit"
 }

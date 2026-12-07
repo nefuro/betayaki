@@ -80,6 +80,13 @@ input[type=range] { width: 6rem; padding: 0; accent-color: var(--accent); }
 .grid > a { background: var(--surface); border-radius: var(--small-radius); display: grid; place-items: center; position: relative; overflow: hidden; }
 .grid img, .stage > *, .strip img { width: 100%; height: 100%; object-fit: contain; }
 .grid a::after { content: ''; position: absolute; inset: 0; pointer-events: none; border-radius: inherit; }
+.floating-undo { position: fixed; z-index: 20; right: var(--gutter); bottom: var(--gutter); background: var(--surface); padding: var(--md); }
+.floating-undo span { position: absolute; bottom: 0; left: 0; width: 100%; height: 2px; background: var(--muted); transform-origin: left; }
+.grid [data-mark=reject] img { opacity: .45; }
+.grid [data-mark=reject]::after { border: var(--mark) solid var(--muted); }
+.grid [data-mark=reject]::before { content: '⊗'; position: absolute; top: 4px; left: 4px; z-index: 1; color: var(--text); background: var(--surface); border-radius: 50%; line-height: 1; }
+.source-badge { position: absolute; bottom: 3px; right: 3px; border-radius: var(--small-radius); font-size: var(--label); background: var(--surface); padding: 1px 3px; }
+.verdict-controls button:nth-child(3) { color: var(--muted); }
 .grid [data-mark=pass]::after { border: var(--mark) solid var(--pass); }
 .grid [data-mark=fail]::after { border: var(--mark) solid var(--fail); background: linear-gradient(to bottom right,transparent 49.4%,var(--fail) 49.6% 50.4%,transparent 50.6%); }
 .grid a:focus-visible { z-index: 1; outline-offset: 0; }
@@ -103,10 +110,10 @@ input[type=range] { width: 6rem; padding: 0; accent-color: var(--accent); }
 .queue-nav { display: flex; align-items: center; justify-content: space-between; }
 .queue-nav output, dd, .path, pre, kbd { font-family: ui-monospace, monospace; }
 .path { margin: var(--md) 0; font-size: var(--label); color: var(--muted); }
-.verdict-controls { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sm); }
+.verdict-controls { display: grid; grid-template-columns: repeat(3,1fr); gap: var(--sm); }
 .verdict-controls button { padding: var(--md); font-weight: 650; }
 .verdict-controls button:first-child { color: var(--pass); }
-.verdict-controls button:last-child { color: var(--fail); }
+.verdict-controls button:nth-child(2) { color: var(--fail); }
 .panel > input { width: 100%; margin: var(--sm) 0; }
 .panel .chips { margin-top: var(--sm); }
 kbd { margin-inline-start: var(--xs); color: var(--muted); font-size: var(--label); }

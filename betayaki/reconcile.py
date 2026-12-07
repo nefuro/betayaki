@@ -39,6 +39,13 @@ def merge(conn, row, dest, method):
                        ("clips", "SELECT asset_id,idx,root,relpath FROM segment JOIN asset ON id=asset_id WHERE clip_id=?")):
         snapshot[key] = [tuple(r) for r in conn.execute(query, (aid,))]
     snapshot["prior_moves"] = [r[0] for r in conn.execute("SELECT id FROM asset_move WHERE survivor_id=?", (aid,))]
+    snapshot["target_parent"] = target["parent_id"]
+    snapshot["manual_flags"] = _rows(conn, "SELECT * FROM asset_flag WHERE asset_id=? AND cause_asset_id=0", (aid,))
+    snapshot["added_flags"] = []
+    for flag in snapshot["manual_flags"]:
+        added = conn.execute("INSERT OR IGNORE INTO asset_flag VALUES (?,?,0,?)", (dest, flag["flag"], flag["created_at"]))
+        if added.rowcount:
+            snapshot["added_flags"].append(flag["flag"])
     snapshot["comparisons"] = []
     snapshot["dropped"] = []
     conn.execute("UPDATE verdict SET asset_id=? WHERE asset_id=?", (dest, aid))
@@ -56,7 +63,13 @@ def merge(conn, row, dest, method):
                  VALUES(?,?,?,?,?,?,?)""", (method, dest, row["root"], row["relpath"], target["root"],
                                            target["relpath"], json.dumps(snapshot)))
     conn.execute("UPDATE asset SET template_id=coalesce(template_id,?) WHERE id=?", (row["template_id"], dest))
+    conn.execute("UPDATE asset SET parent_id=coalesce(parent_id,?) WHERE id=?", (row["parent_id"], dest))
+    conn.execute("""INSERT OR IGNORE INTO asset_flag SELECT CASE asset_id WHEN ? THEN ? ELSE asset_id END,
+        flag, CASE cause_asset_id WHEN ? THEN ? ELSE cause_asset_id END, created_at FROM asset_flag
+        WHERE cause_asset_id<>0 AND (asset_id=? OR cause_asset_id=?)""", (aid, dest, aid, dest, aid, aid))
     delete_asset(conn, row, dest)
+    for child in [dest, *(r[0] for r in snapshot["parents"])]:
+        db.sync_source_flag(conn, child)
 
 
 def _insert(conn, table, row):
@@ -102,6 +115,15 @@ def undo_move(conn, move_id, roots=()):
         conn.executemany("""UPDATE segment SET clip_id=? WHERE asset_id=? AND idx=? AND clip_id=? AND EXISTS
                             (SELECT 1 FROM asset WHERE id=segment.asset_id AND root=? AND relpath=?)""",
                          ((aid, owner, idx, dest, root_name, rel) for owner, idx, root_name, rel in snap["clips"]))
+        if "target_parent" in snap and snap["target_parent"] is None:
+            conn.execute("UPDATE asset SET parent_id=NULL WHERE id=? AND parent_id IS ?", (dest, row["parent_id"]))
+        for flag in snap.get("manual_flags", []):
+            flag["asset_id"] = aid
+            _insert(conn, "asset_flag", flag)
+        for flag in snap.get("added_flags", []):
+            conn.execute("DELETE FROM asset_flag WHERE asset_id=? AND cause_asset_id=0 AND flag=?", (dest, flag))
+        for child in [aid, dest, *(r[0] for r in snap["parents"])]:
+            db.sync_source_flag(conn, child)
         for i, field in snap["comparisons"]:
             conn.execute(f"UPDATE comparison SET {field}=? WHERE id=? AND {field}=?", (aid, i, dest))
         for item in snap["dropped"]:
@@ -142,14 +164,15 @@ def unresolved(conn):
     items = []
     for row in conn.execute("SELECT * FROM asset WHERE missing_since IS NOT NULL AND NOT gone ORDER BY id"):
         options = candidates(conn, row)
-        if options or _reviewed(conn, row["id"]):
+        if options or _has_review_data(conn, row["id"]):
             items.append(dict(id=row["id"], root=row["root"], relpath=row["relpath"], candidates=options))
     return items
 
 
-def _reviewed(conn, aid):
+def _has_review_data(conn, aid):
     return conn.execute("SELECT 1 FROM verdict WHERE asset_id=? UNION ALL SELECT 1 FROM comparison "
-                        "WHERE a_id=? OR b_id=? LIMIT 1", (aid, aid, aid)).fetchone()
+                        "WHERE a_id=? OR b_id=? UNION ALL SELECT 1 FROM asset_flag WHERE asset_id=? LIMIT 1",
+                        (aid, aid, aid, aid)).fetchone()
 
 
 def _match(conn, row, options, roots, report):
@@ -274,7 +297,7 @@ def reconcile(conn, roots, observed, original, report):
             if matches:
                 report.ambiguous += 1
                 report.warnings.append(f"Ambiguous move: {row['root']}/{row['relpath']}")
-            elif blocked or row["gone"] or _reviewed(conn, aid):
+            elif blocked or row["gone"] or _has_review_data(conn, aid):
                 report.missing += 1
             else:
                 delete_asset(conn, row)

@@ -67,6 +67,57 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(status, 200)
         return json.loads(body)
 
+    def test_rejection_source_and_queue(self):
+        source = f"/api/assets/{self.still}"
+        clip = f"/api/assets/{self.clip}"
+        flag = source + "/flags/unfit_video_source"
+        verdict = clip + "/verdict"
+        def write(route, method, data=None):
+            status, _, body = self.request(route, method, data, {"Content-Type": "application/json"})
+            self.assertIn(status, (200, 201), body)
+            return json.loads(body)
+        def ids(query):
+            return [r["id"] for r in self.data("/api/assets?" + query)["items"]]
+        created = write(verdict, "POST", {"outcome": "reject", "note": "sample"})
+        self.assertEqual(created["outcome"], "reject")
+        self.assertEqual(self.request(verdict + "?verdict_id=0", "DELETE", headers={"Content-Type": "application/json"})[0], 409)
+        self.assertEqual(ids("outcome=reject"), [self.clip])
+        self.assertIn(self.clip, ids("reviewed=yes"))
+        self.assertNotIn(self.clip, ids("queue=1"))
+        self.assertEqual(ids("flag=unfit_video_source"), [self.still])
+        self.assertNotIn(self.still, ids("noflag=unfit_video_source"))
+        self.assertTrue(self.data(clip)["flagged_source"])
+        self.assertEqual(self.data(source)["flags"][0]["causes"][0]["id"], self.clip)
+        summary = self.data("/api/agent/summary")
+        entry, = summary["unfit_video_sources"]
+        self.assertEqual(entry["causes"], [dict(root="output", relpath="clip.mp4")])
+        self.assertFalse(entry["manual"])
+        totals = next(r for r in summary["totals"] if r["kind"] == "clip")
+        self.assertEqual((totals["rejected"], totals["pass_rate"]), (1, None))
+        self.assertEqual(self.data(clip)["latest_verdict"]["outcome"], "reject")
+        write(flag, "PUT")
+        undone = write(verdict, "DELETE")
+        self.assertEqual((undone["outcome"], undone["note"]), ("reject", "sample"))
+        self.assertTrue(self.data(source)["flags"][0]["manual"])
+        write(flag, "DELETE")
+        self.assertEqual(self.data(source)["flags"], [])
+        with closing(db.connect(self.config.ledger_path)) as conn:
+            conn.execute("UPDATE asset SET parent_id=? WHERE id=?", (self.still, self.long))
+            conn.commit()
+        long = f"/api/assets/{self.long}/verdict"
+        write(long, "POST", {"outcome": "reject", "reasons": [{"code": "still_low_quality", "segment_idx": 0}]})
+        write(verdict, "POST", {"outcome": "reject"})
+        write(verdict, "POST", {"passed": True})
+        self.assertEqual(self.data(clip)["latest_verdict"]["outcome"], "pass")
+        self.assertEqual([r["id"] for r in self.data(source)["flags"][0]["causes"]], [self.long])
+        undone = write(long, "DELETE")
+        self.assertEqual(undone["reasons"][0]["segment_idx"], 0)
+        self.assertFalse(self.data(source)["unfit_video_source"])
+        for key in ("flag", "noflag"):
+            query = key + "=unfit_video_source&outcome=reject"
+            saved = write("/api/filters", "POST", {"name": key, "query": query})
+            self.assertEqual(saved["query"], query)
+
     def test_saved_filters(self):
         headers = {"Content-Type": "application/json"}
         def change(method, data, key="", expected=200):
@@ -255,7 +306,7 @@ class ServerTest(unittest.TestCase):
 
     def test_statistics_routes(self):
         overview = self.data("/api/stats/overview?kind=still&subject=sample")
-        self.assertEqual(overview["kinds"], [dict(kind="still", assets=1, reviewed=1, passed=1)])
+        self.assertEqual(overview["kinds"], [dict(kind="still", assets=1, reviewed=1, passed=1, rejected=0, rate=1)])
         conditions = self.data("/api/stats/conditions?sort=-rate&limit=1")
         self.assertEqual(conditions[0]["condition_key"], "set")
         tags = self.data("/api/stats/ingredients?dimension=tag&all=1")

@@ -123,7 +123,7 @@ export async function render(container, params, signal) {
   let dimension = params.get('dimension') || 'tag';
   if (tab === 'ingredients') {
     const [marks, rawKeys] = await Promise.all([api('reasons', {}, {signal}), api('stats/raw-keys', scope, {signal})]);
-    markOptions(select('outcome', [['', t('rate')]]), marks, params.get('outcome'));
+    markOptions(select('outcome', [['', t('rate')], ['reject', t('reject')]]), marks, params.get('outcome'));
     const choices = scope.kind === 'longform' ? [...dimensions.filter(d => d !== 'negative_tag'), 'template'] : [...dimensions];
     if (scope.kind !== 'still') choices.push('source_tag', 'source_model', 'source_lora');
     const field = select('dimension', [...choices.map(d => [d,t(d)]), ...meta.facets.map(f => ['facet:'+f,f])]);
@@ -210,12 +210,10 @@ export async function render(container, params, signal) {
   }
   const undecided = r => r.undecided ? t('undecided') : '—';
   if (tab === 'overview') {
-    const kinds = data.kinds.map(r => ({...r, rate:r.reviewed ? r.passed/r.reviewed : null}));
-    table('overview', ['kind','assets','reviewed','passed','rate'], kinds,
+    table('overview', ['kind','assets','reviewed','passed','rejected','rate'], data.kinds,
       r => browse({cohort:'independent',kind:r.kind}), {kind:r=>t(r.kind),rate:r=>rate(r.rate)});
     if (data.folders.length) {
-      const rows = data.folders.map(r => ({...r, rate:r.reviewed ? r.passed/r.reviewed : null}));
-      table('folder', ['folder','kind','assets','reviewed','passed','rate','without_rate'], rows,
+      table('folder', ['folder','kind','assets','reviewed','passed','rejected','rate','without_rate'], data.folders,
         r => browse({cohort:'independent',kind:r.kind,folder:r.folder}), {kind:r=>t(r.kind),rate:r=>rate(r.rate),
           without_rate:r=>rate(r.without_rate,null,r.without_passed,r.without_reviewed)},
         {rate:'withValue',without_rate:'withoutValue'});
@@ -223,7 +221,7 @@ export async function render(container, params, signal) {
     container.append(el('h2',t('dailyReviews')),reviewDays(data.days,browse,query.offset_minutes),
       el('h2',t('reason')),markBars(data,browse));
   } else if (tab === 'conditions') {
-    table(tab,['prompt','model','reviewed','passed','rate','undecided'],data,
+    table(tab,['prompt','model','reviewed','passed','rejected','rate','undecided'],data,
       r=>browse({cohort:'independent',missing:'include',condition:r.condition_key}),
       {prompt:r=>{
         const cell = el('span', r.prompt || '—');

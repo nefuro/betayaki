@@ -3,17 +3,55 @@ import {reviewLink, toast} from './ui.js';
 import {t} from './i18n.js';
 
 let last;
+let draft;
+let notice;
 let saving = false;
+
+export function takeDraft(id) {
+  if (draft?.id !== id) return;
+  const result = draft;
+  draft = null;
+  return result;
+}
+
+export function dismissUndo() {
+  notice?.remove();
+  notice = null;
+  last = null;
+}
+
+function showUndo(filename, outcome) {
+  notice?.remove();
+  const button = document.createElement('button');
+  notice = button;
+  button.className = 'floating-undo';
+  button.textContent = t(outcome) + ' · ' + filename + ' · ' + t('undo') + ' (U)';
+  button.onclick = () => undo();
+  const bar = document.createElement('span');
+  button.append(bar);
+  document.body.append(button);
+  const countdown = bar.animate([{transform:'scaleX(1)'}, {transform:'scaleX(0)'}], 8000);
+  countdown.onfinish = () => {
+    if (notice !== button) return;
+    dismissUndo();
+  };
+  function pause() {
+    if (button.matches(':hover, :focus')) countdown.pause();
+    else countdown.play();
+  }
+  for (const event of ['mouseenter','mouseleave','focus','blur']) button.addEventListener(event, pause);
+}
 export function canUndo() { return Boolean(last); }
 
-export async function judge(id, params, data, done) {
+export async function judge(asset, params, data, done) {
   if (saving) return;
   saving = true;
   try {
-    await mutate('assets/' + id + '/verdict', 'POST', data);
-    last = {id, params: new URLSearchParams(params)};
+    const id = asset.id;
+    const saved = await mutate('assets/' + id + '/verdict', 'POST', data);
+    last = {id, verdictId:saved.id, params: new URLSearchParams(params)};
     refreshMeta();
-    toast(data.passed ? t('passedToast') : t('failedToast'), () => undo());
+    showUndo(asset.relpath.split('/').pop(), data.outcome);
     await done();
   } catch (error) {
     toast(t(error.reason === 'mark_unavailable' ? 'mark_unavailable' : 'error'));
@@ -23,12 +61,14 @@ export async function judge(id, params, data, done) {
 }
 
 export async function undo(fallback) {
-  const target = last || fallback;
+  const target = fallback || last;
   if (!target || saving) return;
   saving = true;
   try {
-    await mutate('assets/' + target.id + '/verdict', 'DELETE');
-    last = null;
+    const query = target.verdictId ? '?verdict_id=' + target.verdictId : '';
+    const removed = await mutate('assets/' + target.id + '/verdict' + query, 'DELETE');
+    draft = {...removed, id:target.id};
+    dismissUndo();
     refreshMeta();
     toast(t('undone'));
     const url = reviewLink(target.params, target.id);

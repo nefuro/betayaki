@@ -17,7 +17,7 @@ export function hash(page, params) {
 }
 export function badge(verdict) {
   const node = verdict == null ? el('span', t('pending'), 'badge') :
-    verdict.passed ? el('span', t('pass'), 'badge pass') : el('span', t('fail'), 'badge fail');
+    el('span', t(verdict.outcome), 'badge ' + verdict.outcome);
   for (const r of verdict?.reasons || []) {
     const label = r.label + (r.segment_idx == null ? '' : ' · ' + t('segmentNumber', {idx:number(r.segment_idx)}));
     node.append(' ', el('small', label, 'mark ' + r.polarity));

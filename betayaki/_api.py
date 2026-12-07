@@ -7,12 +7,12 @@ from .stats import raw_path, utc_offset
 
 
 _COLUMNS = (("kind", "a.kind"), ("subject", "a.subject"), ("root", "a.root"),
-            ("folder", "a.folder"), ("passed", "v.passed"), ("status", "a.record_status"),
+            ("folder", "a.folder"), ("outcome", "v.outcome"), ("status", "a.record_status"),
             ("parent", "a.parent_id"), ("condition", "a.condition_key"),
             ("template", "a.template_id"), ("asset", "a.id"))
 _RECIPE = ("model", "steps", "cfg", "sampler", "scheduler", "size", "seed", "method", "preset")
 _FILTER_KEYS = {key for key, _ in _COLUMNS} | set(_RECIPE) | {
-    "missing", "day", "offset_minutes", "lora", "source_tag", "source_model", "source_lora",
+    "flag", "noflag", "passed", "missing", "day", "offset_minutes", "lora", "source_tag", "source_model", "source_lora",
     "raw_key", "raw_value", "reviewed", "tag", "polarity", "cohort", "template_name", "facet",
     "value", "reason", "changed", "pair", "q",
 }
@@ -43,13 +43,15 @@ class Assets:
 
     def select(self, where="1", params=(), order="DESC", limit=500):
         rows = self.rows(f"""
-            SELECT a.*, r.model, v.id AS verdict_id, v.passed, v.note, strftime('%Y-%m-%dT%H:%M:%SZ',v.created_at) AS created_at
+            SELECT a.*, r.model, v.id AS verdict_id, v.passed, v.outcome, v.note,
+                   EXISTS (SELECT 1 FROM asset_flag WHERE asset_id=a.id AND flag='unfit_video_source') AS unfit_video_source,
+                   strftime('%Y-%m-%dT%H:%M:%SZ',v.created_at) AS created_at
             {_SOURCE}
             WHERE {where} ORDER BY a.id {order} LIMIT ?
         """, *params, limit)
         for row in rows:
             verdict_id = row.pop("verdict_id")
-            verdict = {k: row.pop(k) for k in ("passed", "note", "created_at")}
+            verdict = {k: row.pop(k) for k in ("passed", "outcome", "note", "created_at")}
             row["latest_verdict"] = dict(verdict, id=verdict_id) if verdict_id else None
             row["media_url"] = f"{self.base}/media/{row['id']}"
             row["thumbnail_url"] = f"{self.base}/thumb/{row['id']}"
@@ -68,6 +70,8 @@ class Assets:
         return rows[0] if rows else None
 
     def filters(self, query):
+        if query.get("queue") == "1":
+            query = dict(query, reviewed="no")
         query = {k: v for k, v in query.items() if k in _FILTER_KEYS and v}
         terms = ["1"]
         if query.get("missing") != "include":
@@ -76,6 +80,14 @@ class Assets:
         for key, column in _COLUMNS:
             if key in query:
                 terms.append(column + "=?")
+                values.append(query[key])
+        if "passed" in query:
+            terms.append("v.outcome=?")
+            values.append({"1": "pass", "0": "fail"}[query["passed"]])
+        for key in ("flag", "noflag"):
+            if key in query:
+                terms.append(("NOT " if key == "noflag" else "") +
+                             "EXISTS (SELECT 1 FROM asset_flag WHERE asset_id=a.id AND flag=?)")
                 values.append(query[key])
         if "day" in query:
             offset = utc_offset(query.get("offset_minutes", 0))
@@ -194,7 +206,12 @@ class Assets:
         if item["kind"] == "longform" and item["parent_id"] is not None:
             item["siblings"] = self.select("a.kind='longform' AND a.parent_id=? AND a.id<>?",
                                            (item["parent_id"], aid), limit=-1)
-        item["verdicts"] = self.rows("SELECT id,asset_id,passed,note,strftime('%Y-%m-%dT%H:%M:%SZ',created_at) AS created_at "
+        item["flags"] = [dict(flag=r["flag"], manual=bool(r["manual"]), causes=self.select(
+            "a.id IN (SELECT cause_asset_id FROM asset_flag WHERE asset_id=? AND flag=?)", (aid, r["flag"]), limit=-1))
+            for r in self.rows("SELECT flag,max(cause_asset_id=0) AS manual FROM asset_flag WHERE asset_id=? GROUP BY flag", aid)]
+        item["flagged_source"] = bool(self.rows("SELECT 1 FROM asset_flag WHERE cause_asset_id=? AND asset_id=? "
+                                               "AND flag='unfit_video_source'", aid, item["parent_id"]))
+        item["verdicts"] = self.rows("SELECT id,asset_id,passed,outcome,note,strftime('%Y-%m-%dT%H:%M:%SZ',created_at) AS created_at "
                                      "FROM verdict WHERE asset_id=? "
                                      "ORDER BY created_at DESC,id DESC", aid)
         for v in item["verdicts"]:
