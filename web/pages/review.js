@@ -1,3 +1,4 @@
+import * as prefs from '../prefs.js';
 import {reviewComparison} from '../review-comparison.js';
 import {reviewDivider} from '../divider.js';
 import {markGroups} from '../mark-groups.js';
@@ -109,9 +110,8 @@ function resizableSource(link, img, asset, signal) {
   handle.className = 'source-handle';
   handle.setAttribute('aria-label', t('resizeSource'));
   box.append(link, handle);
-  const initialHeight = 264;
-  let preferred = initialHeight;
-  try { preferred = Number(localStorage.getItem('reviewSourceHeight')) || initialHeight; } catch {}
+  let preferred = prefs.get('reviewSourceHeight');
+  prefs.subscribe('reviewSourceHeight', value => { preferred = value; measure(); }, signal);
   let ratio, height, max;
   function measure() {
     ratio = asset.width / asset.height || img.naturalWidth / img.naturalHeight || 1;
@@ -141,11 +141,10 @@ function resizableSource(link, img, asset, signal) {
     measure();
   };
   handle.onpointerup = () => {
-    try { localStorage.setItem('reviewSourceHeight', preferred); } catch {}
+    prefs.set('reviewSourceHeight', preferred);
   };
   handle.ondblclick = () => {
-    preferred = initialHeight;
-    try { localStorage.removeItem('reviewSourceHeight'); } catch {}
+    prefs.reset('reviewSourceHeight');
     measure();
   };
   return box;

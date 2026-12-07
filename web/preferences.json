@@ -1,0 +1,89 @@
+{
+  "compareArrangement": {
+    "group": "comparisonGroup",
+    "type": "choice",
+    "default": "auto-landscape",
+    "label": "prefCompareArrangement",
+    "description": "prefCompareArrangementHint",
+    "values": [
+      "auto-landscape",
+      "auto-portrait",
+      "stacked",
+      "side-by-side"
+    ]
+  },
+  "reviewComparePrevious": {
+    "group": "comparisonGroup",
+    "type": "boolean",
+    "default": true,
+    "label": "prefReviewComparePrevious",
+    "description": "prefReviewComparePreviousHint"
+  },
+  "reviewShowGood": {
+    "group": "comparisonGroup",
+    "type": "boolean",
+    "default": false,
+    "label": "prefReviewShowGood",
+    "description": "prefReviewShowGoodHint"
+  },
+  "reviewPanelWidth": {
+    "group": "layoutGroup",
+    "type": "number",
+    "default": null,
+    "label": "prefReviewPanelWidth",
+    "description": "prefReviewPanelWidthHint",
+    "min": 1
+  },
+  "filterPanelWidth": {
+    "group": "layoutGroup",
+    "type": "number",
+    "default": 220,
+    "label": "prefFilterPanelWidth",
+    "description": "prefFilterPanelWidthHint",
+    "min": 1
+  },
+  "reviewSourceHeight": {
+    "group": "layoutGroup",
+    "type": "number",
+    "default": 264,
+    "label": "prefReviewSourceHeight",
+    "description": "prefReviewSourceHeightHint",
+    "min": 1
+  },
+  "diffPanelWidth": {
+    "group": "layoutGroup",
+    "type": "number",
+    "default": null,
+    "label": "prefDiffPanelWidth",
+    "description": "prefDiffPanelWidthHint",
+    "min": 1
+  },
+  "diffPanelHeight": {
+    "group": "layoutGroup",
+    "type": "number",
+    "default": null,
+    "label": "prefDiffPanelHeight",
+    "description": "prefDiffPanelHeightHint",
+    "min": 1
+  },
+  "filterBar": {
+    "group": "layoutGroup",
+    "type": "choice",
+    "default": "shown",
+    "label": "prefFilterBar",
+    "description": "prefFilterBarHint",
+    "values": [
+      "shown",
+      "hidden"
+    ]
+  },
+  "cellSize": {
+    "group": "browse",
+    "type": "number",
+    "default": 144,
+    "label": "prefCellSize",
+    "description": "prefCellSizeHint",
+    "min": 72,
+    "max": 280
+  }
+}

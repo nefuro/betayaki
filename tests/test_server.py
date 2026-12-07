@@ -861,6 +861,17 @@ class ServerTest(unittest.TestCase):
 
 
 class LocaleTest(unittest.TestCase):
+    def test_preference_labels(self):
+        web = Path(__file__).resolve().parents[1] / "web"
+        table = json.loads((web / "preferences.json").read_text(encoding="utf-8"))
+        keys = {row[field] for row in table.values() for field in ("label", "description", "group")}
+        for mode in table["compareArrangement"]["values"]:
+            keys.update((mode, mode + "Hint"))
+        for lang in ("en", "ja"):
+            locale = json.loads((web / "locales" / f"{lang}.json").read_text(encoding="utf-8"))
+            self.assertFalse(keys - locale.keys(), lang)
+            self.assertTrue(all(locale[key].strip() for key in keys))
+
     def test_filter_name_locales(self):
         web = Path(__file__).resolve().parents[1] / "web"
         keys = json.loads((web / "filter-name-keys.json").read_text(encoding="utf-8"))

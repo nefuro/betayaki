@@ -27,3 +27,19 @@ export function savedComparison(winner) {
   message.append(positionLabel(winner, 'wins'));
   return message;
 }
+
+// Each candidate is the space left for both videos after its own panel and controls.
+export function comparisonArrangement(mode, ratios, areas, previous = null) {
+  if (mode === 'auto-landscape') return ratios[0] < 1 ? 'side-by-side' : 'stacked';
+  if (mode !== 'auto-portrait') return mode;
+  function score(width, height) {
+    // Equal displayed area, with each video's original aspect ratio.
+    return Math.min(...ratios.map(r => Math.min(width * width / r, height * height * r)));
+  }
+  const stack = areas.stacked, pair = areas['side-by-side'];
+  const a = score(stack.width, Math.max(0, stack.height - stack.gap) / 2);
+  const b = score(Math.max(0, pair.width - pair.gap) / 2, pair.height);
+  if (previous === 'side-by-side' && a <= b * 1.05) return previous;
+  if (previous === 'stacked' && b <= a * 1.05) return previous;
+  return b > a ? 'side-by-side' : 'stacked';
+}
