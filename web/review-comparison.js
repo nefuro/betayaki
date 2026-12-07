@@ -1,0 +1,138 @@
+import {segmentName} from './timeline.js';
+import {api, mutate} from './api.js';
+import {differences, changeSummary} from './comparison-diff.js';
+import {t} from './i18n.js';
+import {transport} from './transport.js';
+import {badge, button, compareMarks, el, hash, link, number, reviewLink, toast} from './ui.js';
+
+export function reviewComparison(item, facets, media, stage, signal) {
+  const frame = el('div', null, 'review-frame');
+  const sides = el('div', null, 'review-players');
+  const side = el('section');
+  stage.prepend(frame);
+  side.append(media);
+  sides.append(side);
+  frame.append(sides);
+  let request = 0;
+  let session;
+  let activeButton;
+  let shared;
+
+  const showGood = el('input');
+  showGood.type = 'checkbox';
+  try { showGood.checked = localStorage.getItem('reviewShowGood') === 'true'; } catch {}
+  showGood.onchange = () => {
+    try { localStorage.setItem('reviewShowGood', String(showGood.checked)); } catch {}
+  };
+
+  function marks(asset, lifetime) {
+    const summary = el('span', null, 'sibling-marks');
+    const verdict = asset.latest_verdict;
+    if (!verdict) return summary;
+    const sorted = [...verdict.reasons].sort(compareMarks);
+    let expanded = false;
+    function draw() {
+      const visible = sorted.filter(mark => showGood.checked || mark.polarity === 'bad');
+      summary.replaceChildren(badge({outcome: verdict.outcome}));
+      for (const mark of expanded ? visible : visible.slice(0, 6)) {
+        const chip = el('span', mark.label, 'mark ' + mark.polarity);
+        if (mark.segment_idx != null) chip.append(' ', el('small', segmentName(mark.segment_idx)));
+        summary.append(chip);
+      }
+      if (!expanded && visible.length > 6) {
+        summary.append(button('+' + number(visible.length - 6), () => { expanded = true; draw(); }));
+      }
+    }
+    showGood.addEventListener('change', draw, {signal: lifetime});
+    draw();
+    return summary;
+  }
+
+  function appendSiblings(panel) {
+    const heading = el('div', null, 'row');
+    const label = el('label');
+    label.append(showGood, t('includeGood'));
+    heading.append(el('h3', t('sameSource')), label);
+    panel.append(heading);
+    for (const other of item.siblings) {
+      const row = el('p', null, 'sibling-row');
+      const description = el('span');
+      description.append(link(other.relpath, reviewLink({}, other.id)), ' ', marks(other, signal));
+      const action = button(t('compare'), () => open(other.id, action));
+      action.setAttribute('aria-label', t('compare') + ' · ' + other.relpath);
+      action.setAttribute('aria-pressed', 'false');
+      row.append(description, action);
+      panel.append(row);
+    }
+  }
+
+  function close() {
+    request++;
+    if (!session) return false;
+    session.abort();
+    session = shared = null;
+    activeButton.setAttribute('aria-pressed', 'false');
+    return true;
+  }
+  signal.addEventListener('abort', close, {once: true});
+
+  async function open(id, action) {
+    const token = ++request;
+    if (session && action === activeButton) return;
+    try {
+      const other = await api('assets/' + id);
+      if (signal.aborted || token !== request) return;
+      close();
+      session = new AbortController();
+      activeButton = action;
+      action.setAttribute('aria-pressed', 'true');
+      const muted = media.muted;
+      media.controls = false;
+      sides.classList.add('compare-players');
+      const strip = el('div', null, 'comparison-strip');
+      frame.append(strip);
+      shared = transport(strip, [item, other], facets, session.signal, {sides, side, media, marks});
+      const changed = changeSummary(differences(item, other, facets));
+      const actions = el('div', null, 'row');
+      const status = el('span');
+      status.setAttribute('role', 'status');
+      let timer;
+      async function record(winner, undoId) {
+        if (actions.inert) return;
+        actions.inert = true;
+        clearTimeout(timer);
+        try {
+          if (undoId) {
+            await mutate('comparisons/' + undoId, 'DELETE');
+            status.replaceChildren(t('undone'));
+          } else {
+            const result = await mutate('comparisons', 'POST', {a_id: item.id, b_id: id, changed, winner, note: ''});
+            status.replaceChildren(t('saved') + ' ', button(t('undo'), () => record(null, result.id)));
+          }
+          if (strip.isConnected) timer = setTimeout(() => status.replaceChildren(), 8000);
+        } catch { if (strip.isConnected) toast(t('error')); }
+        finally { actions.inert = false; }
+      }
+      for (const [label, winner] of [['betterLeft', 'a'], ['betterRight', 'b'], ['draw', 'draw']]) {
+        actions.append(button(t(label), () => record(winner)));
+      }
+      actions.append(link(t('fullComparison'), hash('compare', {a: item.id, b: id})),
+        button(t('closeComparison'), close), status);
+      strip.append(actions);
+      session.signal.addEventListener('abort', () => {
+        clearTimeout(timer);
+        strip.remove();
+        sides.classList.remove('compare-players');
+        media.controls = true;
+        media.muted = muted;
+      }, {once: true});
+    } catch { if (!signal.aborted && token === request) toast(t('error')); }
+  }
+
+  function toggle() {
+    if (shared) shared();
+    else if (media.paused) media.play().catch(() => toast(t('error')));
+    else media.pause();
+  }
+  return {appendSiblings, close, toggle};
+}

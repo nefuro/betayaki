@@ -1,3 +1,4 @@
+import {reviewComparison} from '../review-comparison.js';
 import {reviewDivider} from '../divider.js';
 import {markGroups} from '../mark-groups.js';
 import {longVideo, videoLinks} from '../long-video.js';
@@ -102,11 +103,12 @@ function prompt(title, text, tags) {
   return section;
 }
 
-function strip(panel, title, items) {
+function strip(panel, title, items, sourceId) {
   if (!items.length) return;
   const list = el('div', null, 'strip');
   for (const asset of new Map(items.map(asset => [asset.id, asset])).values()) {
     const a = link('', reviewLink({}, asset.id));
+    if (asset.id === sourceId) a.className = 'source-thumb';
     const img = el('img');
     img.loading = 'lazy';
     img.src = asset.thumbnail_url;
@@ -191,7 +193,8 @@ export async function render(container, params, signal) {
   }
   media.src = item.media_url;
   stage.append(media);
-  const long = item.kind === 'longform' ? longVideo(item, meta, media, stage, signal) : null;
+  const comparison = item.kind === 'longform' ? reviewComparison(item, meta.facets, media, stage, signal) : null;
+  const long = comparison ? longVideo(item, meta, media, stage, signal, comparison.toggle) : null;
   if (long && requestedSegment != null) {
     media.addEventListener('loadedmetadata', () => long.seekSegment(Number(requestedSegment)), {once: true, signal});
   }
@@ -370,9 +373,9 @@ export async function render(container, params, signal) {
     related.append(link(t('unfitSource') + ' · ' + item.parent.relpath, reviewLink(new URLSearchParams(), item.parent.id)));
   }
   const sources = long ? [item.parent].filter(Boolean) : [item.parent, ...item.segments.map(s => s.clip)].filter(Boolean);
-  strip(related, t('source'), sources);
+  strip(related, t('source'), sources, item.parent?.id);
   strip(related, t('children'), item.children);
-  videoLinks(related, item);
+  videoLinks(related, item, comparison);
   if (related.childElementCount) sections.related = related;
 
   sections.history = verdictHistory(item);
@@ -393,6 +396,7 @@ export async function render(container, params, signal) {
   if (item.kind === 'longform' && item.segments.length) panel.append(saveTemplate(item.id));
   container.append(stage, reviewDivider(container, signal), panel);
   shortcuts(signal, key => {
+    if (key === 'Escape' && !document.querySelector(':popover-open') && comparison?.close()) return true;
     if (long && key === ' ') long.toggle();
     else if (long && key === ',') long.step(-1);
     else if (long && key === '.') long.step(1);

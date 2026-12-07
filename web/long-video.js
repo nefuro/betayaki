@@ -1,8 +1,8 @@
 import {t} from './i18n.js';
-import {button, el, hash, link, number, reviewLink, toast} from './ui.js';
+import {button, el, link, number, reviewLink} from './ui.js';
 import {facetKeys, segmentName, timeline} from './timeline.js';
 
-export function longVideo(item, meta, media, stage, signal) {
+export function longVideo(item, meta, media, stage, signal, toggle) {
   const info = el('section', null, 'review-segment');
   function show(span) {
     const s = span?.segment;
@@ -32,7 +32,6 @@ export function longVideo(item, meta, media, stage, signal) {
   for (const event of ['timeupdate', 'seeked', 'seeking']) media.addEventListener(event, update, {signal});
   update();
   const step = dir => track.step(media.currentTime, dir);
-  const toggle = () => media.paused ? media.play().catch(() => toast(t('error'))) : media.pause();
   const tools = el('div', null, 'row');
   tools.append(button(t('playPause'), toggle, t('spaceKey')), button(t('prevSegment'), () => step(-1), ','),
     button(t('nextSegment'), () => step(1), '.'));
@@ -41,7 +40,7 @@ export function longVideo(item, meta, media, stage, signal) {
   return {info, seekSegment: track.seekSegment, index: () => track.at(media.currentTime)?.segment.idx ?? null, step, toggle};
 }
 
-export function videoLinks(panel, item) {
+export function videoLinks(panel, item, comparison) {
   if (item.kind === 'longform') {
     if (!item.parent) panel.append(el('h3', t('source')), el('p', t('unknown')));
     if (item.segments.length) {
@@ -54,15 +53,7 @@ export function videoLinks(panel, item) {
       }
       panel.append(clips);
     }
-    if (item.siblings?.length) {
-      panel.append(el('h3', t('sameSource')));
-      for (const other of item.siblings) {
-        const row = el('p', null, 'row');
-        row.append(link(other.relpath, reviewLink({}, other.id)),
-          link(t('compare'), hash('compare', {a: item.id, b: other.id})));
-        panel.append(row);
-      }
-    }
+    if (item.siblings?.length) comparison.appendSiblings(panel);
   }
   if (item.kind === 'clip' && item.longforms.length) {
     panel.append(el('h3', t('usedIn')));

@@ -428,6 +428,10 @@ class ServerTest(unittest.TestCase):
         detail = self.data(route)
         self.assertEqual([{k: r[k] for k in ("code", "segment_idx")} for r in detail["verdicts"][0]["reasons"]], reasons)
         self.assertEqual([a["id"] for a in detail["siblings"]], [sibling])
+        self.assertIsNone(detail["siblings"][0]["latest_verdict"])
+        latest = self.data(f"/api/assets/{sibling}")["siblings"][0]["latest_verdict"]
+        self.assertEqual(latest["outcome"], "fail")
+        self.assertCountEqual(latest["reasons"], detail["verdicts"][0]["reasons"])
         self.assertEqual(self.data(f"/api/assets/{self.clip}")["longforms"][0]["segment_indices"], [2, 7])
 
     def test_host_allowlist(self):

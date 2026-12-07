@@ -122,7 +122,9 @@ export function reviewLink(params, id) {
 export function shortcuts(signal, handle) {
   document.addEventListener('keydown', e => {
     if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.isComposing || e.repeat) return;
-    if (e.target.closest('input, textarea, select, [contenteditable=true]')) {
+    const transportKey = e.target.closest('.comparison-strip .transport') &&
+      (e.key.length === 1 || e.key === 'Escape');
+    if (!transportKey && e.target.closest('input, textarea, select, [contenteditable=true]')) {
       if (e.key === 'Escape') e.target.blur();
       return;
     }

@@ -1,35 +1,12 @@
 import {api, metadata, mutate} from '../api.js';
 import {t} from '../i18n.js';
 import {button, el, hash, link, shortcuts, toast, localTime} from '../ui.js';
-import {segmentName, facetKeys} from '../timeline.js';
+import {differences, changeSummary} from '../comparison-diff.js';
 import {transport} from '../transport.js';
 
 function display(value) {
   if (value == null || value === '') return t('unknown');
   return typeof value === 'object' ? JSON.stringify(value) : String(value);
-}
-
-function differences(a, b, facets) {
-  const rows = [];
-  const add = (label, left, right) => rows.push({label, left, right, differs: JSON.stringify(left ?? null) !== JSON.stringify(right ?? null)});
-  for (const key of ['model', 'steps', 'cfg', 'sampler', 'scheduler', 'seed', 'size', 'loras', 'tool',
-    'tool_sha256', 'method', 'preset', 'prompt', 'negative']) {
-    add(key === 'prompt' ? t('sharedPrompt') : t(key), a.recipe?.[key], b.recipe?.[key]);
-  }
-  const maps = [a, b].map(item => new Map(item.segments.map(s => [s.idx, s])));
-  const indices = [...new Set([...maps[0].keys(), ...maps[1].keys()])].sort((x, y) => x - y);
-  for (const idx of indices) {
-    const [x, y] = maps.map(map => map.get(idx));
-    const prefix = segmentName(idx) + ' · ';
-    if (!x || !y) add(segmentName(idx), x && t('present'), y && t('present'));
-    for (const key of ['start_s', 'end_s', 'seed', 'prompt']) {
-      add(prefix + t(key), x?.[key], y?.[key]);
-    }
-    for (const key of facetKeys({facets: {...x?.facets, ...y?.facets}}, facets)) {
-      add(prefix + key, x?.facets[key], y?.facets[key]);
-    }
-  }
-  return rows;
 }
 
 function diffTable(container, rows) {
@@ -91,8 +68,7 @@ export async function render(container, params, signal) {
   container.append(el('h2', t('settingsDiff')));
   diffTable(container, rows);
   const changed = el('input');
-  const labels = rows.filter(row => row.differs).map(row => row.label);
-  changed.value = labels.slice(0, 3).join(', ') + (labels.length > 3 ? '…' : '');
+  changed.value = changeSummary(rows);
   const note = el('input');
   const fields = el('div', null, 'row');
   for (const [title, field] of [[t('whatChanged'), changed], [t('note'), note]]) {
