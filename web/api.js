@@ -6,7 +6,8 @@ export async function api(path, params = {}, options = {}) {
   const response = await fetch(url, options);
   if (!response.ok) {
     const error = new Error(String(response.status));
-    error.reason = (await response.json().catch(() => ({}))).error;
+    error.status = response.status;
+    error.reason = (await response.json().catch(() => null))?.error;
     throw error;
   }
   return response.json();

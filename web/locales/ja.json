@@ -1,4 +1,12 @@
 {
+  "rootNameRequired": "フォルダ名を入力してください。",
+  "rootSubjectRequired": "固定の被写体名を入力してください。",
+  "rootSaving": "保存中…",
+  "rootSaveConflict": "インポート中か、フォルダ名がすでに使用されています。",
+  "rootPickerBusy": "フォルダ選択ダイアログがすでに開いています。",
+  "rootPickerUnavailable": "フォルダ選択ダイアログを利用できません。パスを直接入力してください。",
+  "rootRequestFailed": "フォルダ操作に失敗しました（HTTP {status}）。",
+  "rootUnexpected": "フォルダ操作に失敗しました。サーバーとの接続を確認して再試行してください。",
   "libraryFolders": "ライブラリのフォルダ",
   "browseFolder": "参照…",
   "addFolder": "フォルダを追加",

@@ -355,6 +355,8 @@ body:has(.compare-players.portrait-pair) .position-label > :last-child { display
 .root-form input[type="text"] { min-width: 0; flex: 1; }
 .root-form input[type="number"] { width: 5rem; }
 .root-form button { justify-self: start; }
+.root-save { display: flex; align-items: center; gap: .65rem; color: var(--muted); }
+.root-save [role="alert"] { color: var(--fail); }
 .folder-chooser { max-width: min(42rem, 90vw); color: inherit; background: var(--surface); }
 .folder-chooser nav, .folder-entries { display: flex; gap: .35rem; flex-wrap: wrap; margin-block: .75rem; }
 .folder-entries { display: grid; max-height: 50vh; overflow: auto; }

@@ -11,6 +11,7 @@ import tempfile
 import threading
 import uuid
 import time
+import traceback
 from . import backup, hashing, library, reconcile
 from dataclasses import asdict, replace
 from .importers.base import scan
@@ -125,6 +126,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Security-Policy", policy)
         for key, value in (extra or {}).items():
             self.send_header(key, value)
+        self._response_started = True
         self.end_headers()
 
     def respond(self, status, payload):
@@ -609,6 +611,18 @@ class _Handler(BaseHTTPRequestHandler):
                 raise _Error(400 if route == "/api/agent/summary" else 404)
 
     def dispatch(self):
+        self._response_started = False
+        try:
+            self._dispatch()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass
+        except Exception:
+            self.log_message("%s", traceback.format_exc())
+            self.close_connection = True
+            if not self._response_started:
+                self.respond(500, {"error": "internal"})
+
+    def _dispatch(self):
         config = self.server.config
         base = config.server.base_path.rstrip("/")
         route, _, query = self.path.partition("?")
@@ -790,14 +804,14 @@ class _Handler(BaseHTTPRequestHandler):
                     raise
         except _Error as exc:
             status = exc.status
-        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
-            return
         except (ValueError, KeyError, TypeError, OverflowError, RecursionError):
+            if self._response_started:
+                raise
             status = 400
-        except (OSError, RuntimeError):
+        except (FileNotFoundError, PermissionError):
+            if self._response_started:
+                raise
             status = 404
-        except sqlite3.Error:
-            status = 500
         message = HTTPStatus(status).phrase
         self.respond(status, {"error": message} if api else message)
 
