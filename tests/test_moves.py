@@ -70,6 +70,11 @@ class MoveTests(unittest.TestCase):
                 self.assertEqual((report.merged, report.moved), (int(imported), int(not imported)))
                 dest, tid = self.conn.execute("SELECT id,template_id FROM asset WHERE relpath=?", (target.name,)).fetchone()
                 self.assertEqual(tid, template)
+                keys = self.conn.execute("SELECT name_key,path_key,generation_time,file_mtime FROM asset WHERE id=?",
+                                         (dest,)).fetchone()
+                self.assertTrue(keys["name_key"].endswith("target"))
+                self.assertTrue(keys["path_key"].startswith(target.parent.name + "\0"))
+                self.assertEqual(keys["generation_time"], keys["file_mtime"])
                 causes = self.conn.execute("SELECT cause_asset_id FROM asset_flag WHERE asset_id=? ORDER BY cause_asset_id", (dest,))
                 self.assertEqual([r[0] for r in causes], [0, peer])
                 if imported:
@@ -166,6 +171,17 @@ class MoveTests(unittest.TestCase):
         (self.a / "source").unlink()
         self.assertEqual(self.scan().missing, 1)
         self.assertEqual(reconcile.unresolved(self.conn)[0]["id"], ids["source"])
+
+    def test_reimport_refreshes_file_order(self):
+        path = self.a / "frame2"
+        path.write_bytes(b"small")
+        self.scan()
+        aid = self.conn.execute("SELECT id FROM asset").fetchone()[0]
+        path.write_bytes(b"larger placeholder")
+        self.scan()
+        row = self.conn.execute("SELECT file_size,file_mtime,generation_time FROM asset WHERE id=?", (aid,)).fetchone()
+        stat = path.stat()
+        self.assertEqual(tuple(row), (stat.st_size, stat.st_mtime, stat.st_mtime))
 
     def test_fingerprint_after_copy(self):
         source = self.a / "source"

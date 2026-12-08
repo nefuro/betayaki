@@ -1,3 +1,4 @@
+import {arrow, defaultDirection, keys, writeOrder} from '../browse-order.js';
 import * as prefs from '../prefs.js';
 import {api} from '../api.js';
 import {t} from '../i18n.js';
@@ -96,6 +97,24 @@ export async function render(container, params, signal) {
   };
   markOptions(select('reason', t('reason'), []), marks, params.get('reason'));
   select('status', t('status'), ['full', 'partial', 'unknown'].map(s => [s, t(s)]));
+  const sortKey = params.get('sort') || 'added';
+  const direction = params.get('dir') || defaultDirection(sortKey);
+  function sortBy(key, dir) {
+    prefs.set('browseOrder', key + '-' + dir);
+    const next = new URLSearchParams(params);
+    writeOrder(next, key, dir);
+    location.hash = browseHash(next);
+  }
+  const sortLabel = el('label', t('browseSort'));
+  const sort = el('select');
+  for (const key of keys) sort.add(new Option(t(`sort_${key}`), key));
+  sort.value = sortKey;
+  sort.onchange = () => sortBy(sort.value, defaultDirection(sort.value));
+  sortLabel.append(sort);
+  const flip = button(arrow(direction), () => sortBy(sortKey, direction === 'asc' ? 'desc' : 'asc'));
+  flip.title = t(direction === 'asc' ? 'ascending' : 'descending');
+  flip.setAttribute('aria-label', flip.title);
+  form.append(sortLabel, flip);
   const search = el('input');
   search.type = 'search';
   search.placeholder = t('search');
@@ -224,7 +243,7 @@ export async function render(container, params, signal) {
       const outcome = {'1':'pass', '2':'fail', '3':'reject'}[key];
       const save = reject_source => judge(asset, params, {outcome, reject_source}, async () => {
         if (signal.aborted) return;
-        if (reject_source || asset.parent_id && (params.has('flag') || params.has('noflag'))) {
+        if (sortKey === 'reviewed' || reject_source || asset.parent_id && (params.has('flag') || params.has('noflag'))) {
           window.dispatchEvent(new Event('hashchange'));
           return;
         }

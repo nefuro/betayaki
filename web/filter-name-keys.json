@@ -46,5 +46,13 @@
   "changed",
   "pair",
   "method",
-  "preset"
+  "preset",
+  "sort_added",
+  "sort_modified",
+  "sort_generated",
+  "sort_name",
+  "sort_path",
+  "sort_reviewed",
+  "sort_duration",
+  "sort_size"
 ]

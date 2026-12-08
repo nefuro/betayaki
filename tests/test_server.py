@@ -541,12 +541,27 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.data(f"/api/assets?parent={self.still}")["items"][0]["id"], self.clip)
         first = self.data("/api/assets?reviewed=no&limit=1")
         self.assertEqual(first["total"], 2)
-        self.assertEqual(first["next"], self.long)
+        self.assertEqual(first["items"][0]["id"], self.long)
         second = self.data(f"/api/assets?reviewed=no&limit=1&after={first['next']}")
         self.assertNotIn("total", second)
         self.assertIsNone(second["next"])
         self.assertEqual(second["items"][0]["id"], self.clip)
         self.assertNotIn("q=", self.logs.getvalue())
+
+    def test_browse_order_validation_and_saved_query(self):
+        first = self.data("/api/assets?sort=name&limit=1")
+        for query, error in (("sort=other", "invalidSort"), ("dir=", "invalidSort"),
+                             ("sort=name&dir=desc&after=" + first["next"], "invalidSortCursor"),
+                             ("sort=path&after=" + first["next"], "invalidSortCursor")):
+            status, _, body = self.request("/api/assets?" + query)
+            self.assertEqual((status, json.loads(body)["error"]), (400, error))
+        for query, expected in (("kind=still&sort=name", "dir=asc&kind=still&sort=name"),
+                                ("sort=added&dir=desc&kind=still", "kind=still"), ("kind=still", "kind=still")):
+            self.assertEqual(self.data("/api/meta?" + query)["query"], expected)
+            status, _, _ = self.request("/api/filters", "POST", dict(name=query, query=query),
+                                        {"Content-Type": "application/json"})
+            self.assertEqual(status, 201)
+            self.assertEqual(self.data("/api/meta")["filters"][-1]["query"], expected)
 
     def test_comparisons(self):
         route = "/api/comparisons"
