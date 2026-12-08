@@ -1,4 +1,5 @@
 """SQLite ledger. Mutating helpers participate in an existing transaction."""
+from datetime import datetime, timezone
 import re
 from collections import Counter
 import json
@@ -100,6 +101,34 @@ _REASONS = {
 }
 
 
+def _generation_time(created_at, mtime):
+    if isinstance(created_at, str):
+        try:
+            stamp = datetime.fromisoformat(created_at)
+            if stamp.tzinfo is None:
+                stamp = stamp.replace(tzinfo=timezone.utc)
+            return (stamp - datetime(1970, 1, 1, tzinfo=timezone.utc)).total_seconds()
+        except (ValueError, OverflowError):
+            pass
+    return mtime
+
+
+def _natural_key(path):
+    def digits(match):
+        number = match[0].lstrip("0") or "0"
+        return f"{len(number):08d}{number}"
+    return re.sub(r"[0-9]+", digits, path.casefold())
+
+
+def _path_keys(root, relpath, name_only):
+    *folders, name = relpath.split("/")
+    if name_only:
+        return _natural_key(name)
+    # Separate directory components, with the directory itself before any subfolder.
+    directory = "\0".join(map(_natural_key, [root, *folders]))
+    return directory + "\0\0" + _natural_key(name)
+
+
 def connect(path, *, readonly=False):
     if readonly:
         conn = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True)
@@ -108,6 +137,8 @@ def connect(path, *, readonly=False):
     conn.create_function("casefold", 1, lambda s: (s or "").strip().casefold(), deterministic=True)
     conn.create_function("shared_tags", 1, lambda prompt: json.dumps(
         [tag for tag, _, _ in prompt_tags(prompt, None)]), deterministic=True)
+    conn.create_function("path_key", 3, _path_keys, deterministic=True)
+    conn.create_function("generation_time", 2, _generation_time, deterministic=True)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     if not readonly:
@@ -362,8 +393,31 @@ def _library_roots(conn, locale, roots):
         updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
 
 
+def _browse_sort(conn, locale, roots):
+    for column, kind in (("name_key", "TEXT"), ("path_key", "TEXT"), ("generation_time", "REAL"), ("review_time", "TEXT")):
+        conn.execute(f"ALTER TABLE asset ADD COLUMN {column} {kind}")
+    generation = """generation_time(CASE WHEN source='sidecar' THEN
+        (SELECT json_extract(raw,'$.created_at') FROM recipe WHERE id=recipe_id) END, file_mtime)"""
+    paths = "name_key=path_key(root,relpath,1), path_key=path_key(root,relpath,0)"
+    review = "(SELECT max(created_at) FROM verdict WHERE asset_id=asset.id)"
+    conn.execute(f"UPDATE asset SET {paths}, generation_time={generation}, review_time={review}")
+    for name, event, assignments in (
+        ("insert", "INSERT", f"{paths}, generation_time={generation}, review_time={review}"),
+        ("path", "UPDATE OF root,relpath", paths),
+        ("generation", "UPDATE OF source,recipe_id,file_mtime", f"generation_time={generation}"),
+    ):
+        conn.execute(f"""CREATE TRIGGER asset_sort_{name} AFTER {event} ON asset BEGIN
+            UPDATE asset SET {assignments} WHERE id=NEW.id; END""")
+    for event, ids in (("INSERT", "NEW.asset_id"), ("DELETE", "OLD.asset_id"),
+                       ("UPDATE OF asset_id,created_at", "OLD.asset_id, NEW.asset_id")):
+        conn.execute(f"""CREATE TRIGGER review_sort_{event.split()[0]} AFTER {event} ON verdict BEGIN
+            UPDATE asset SET review_time={review} WHERE id IN ({ids}); END""")
+    for column in ("name_key", "path_key", "generation_time", "review_time", "duration_s", "file_size", "file_mtime"):
+        conn.execute(f"CREATE INDEX asset_sort_{column} ON asset({column}, id)")
+
+
 _MIGRATIONS = (_initial_schema, _file_size, _scan_files, _rescan_image_metadata, _comparison_ids,
-               _tag_positions, _asset_folders, _shared_marks, _mark_categories, _disabled_categories, _asset_presence, _identity, _saved_filters, _filter_bar, _outcomes, _linked_rejections, _library_roots)
+               _tag_positions, _asset_folders, _shared_marks, _mark_categories, _disabled_categories, _asset_presence, _identity, _saved_filters, _filter_bar, _outcomes, _linked_rejections, _library_roots, _browse_sort)
 
 
 def init(conn, locale, roots=(), mark_categories=None):
@@ -440,10 +494,11 @@ def set_recipe(conn, asset_id, **fields) -> int:
             placeholders = ", ".join("?" for _ in values)
             recipe_id = conn.execute(f"INSERT INTO recipe ({names}) VALUES ({placeholders})",
                                      values).lastrowid
-            conn.execute("UPDATE asset SET recipe_id=? WHERE id=?", (recipe_id, asset_id))
         else:
             assignments = ", ".join(f"{key}=?" for key in _RECIPE_FIELDS)
             conn.execute(f"UPDATE recipe SET {assignments} WHERE id=?", (*values, recipe_id))
+        # Relinking also refreshes generation_time when the existing recipe changed.
+        conn.execute("UPDATE asset SET recipe_id=? WHERE id=?", (recipe_id, asset_id))
         return recipe_id
 
 

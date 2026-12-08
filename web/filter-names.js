@@ -1,3 +1,4 @@
+import {orderLabel} from './browse-order.js';
 import {t} from './i18n.js';
 export {default as FILTER_NAME_KEYS} from './filter-name-keys.json' with {type: 'json'};
 
@@ -30,7 +31,10 @@ export function filterLabels(query, marks) {
 }
 
 export function filterName(query, marks, limit = 60) {
-  const description = filterLabels(query, marks).map(([,label]) => label).join(' · ') || t('all');
+  const parts = filterLabels(query, marks).map(([,label]) => label);
+  const params = new URLSearchParams(query);
+  if (params.has('sort')) parts.unshift(orderLabel(params.get('sort'), params.get('dir')));
+  const description = parts.join(' · ') || t('all');
   const chars = Array.from(description);
   return chars.length <= limit ? description : chars.slice(0, limit - 1).join('').replace(/[ ·]+$/, '') + '…';
 }

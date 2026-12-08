@@ -1,3 +1,4 @@
+import {orderLabel} from '../browse-order.js';
 import {libraryFolders} from '../library-folders.js';
 import {definitions, get, reset, set, subscribe} from '../prefs.js';
 import {t} from '../i18n.js';
@@ -43,6 +44,10 @@ export function render(container, params, signal) {
           return radio;
         });
         draw = value => radios.forEach(radio => radio.checked = radio.value === value);
+      } else if (key === 'browseOrder') {
+        const current = el('output');
+        controls.append(current);
+        draw = value => { current.value = orderLabel(...value.split('-')); };
       } else if (key === 'cellSize') {
         const slider = el('input');
         slider.type = 'range';

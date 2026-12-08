@@ -1,5 +1,5 @@
 """Read models for the local JSON API."""
-from datetime import datetime, timezone
+import base64
 import json
 from urllib.parse import urlencode
 from . import db
@@ -15,35 +15,45 @@ _RECIPE = ("model", "steps", "cfg", "sampler", "scheduler", "size", "seed", "met
 _FILTER_KEYS = {key for key, _ in _COLUMNS} | set(_RECIPE) | {
     "flag", "noflag", "passed", "missing", "day", "offset_minutes", "lora", "source_tag", "source_model", "source_lora",
     "raw_key", "raw_value", "reviewed", "tag", "polarity", "cohort", "template_name", "facet",
-    "value", "reason", "changed", "pair", "q",
+    "value", "reason", "changed", "pair", "q", "sort", "dir",
 }
 _VIEW_KEYS = {"after", "limit", "queue", "id", "saved", "level", "segment", "cellSize"}
+
+
+_SORT_COLUMNS = {"added": "id", "modified": "file_mtime", "generated": "generation_time",
+                 "name": "name_key", "path": "path_key", "reviewed": "review_time",
+                 "duration": "duration_s", "size": "file_size"}
+
+
+class BrowseOrderError(ValueError):
+    pass
+
+
+def _order(query):
+    key = query.get("sort", "added")
+    direction = query.get("dir", "asc" if key in ("name", "path") else "desc")
+    if key not in _SORT_COLUMNS or direction not in ("asc", "desc"):
+        raise BrowseOrderError("invalidSort")
+    return key, direction
 
 
 def canonical_query(params, *, strict=False):
     unknown = params.keys() - _FILTER_KEYS - _VIEW_KEYS
     if strict and unknown:
         raise ValueError("Unknown filter key: " + sorted(unknown)[0])
+    key, direction = _order(params)
+    params = dict(params, sort=key, dir=direction)
+    if (key, direction) == ("added", "desc"):
+        del params["sort"], params["dir"]
     return urlencode(sorted((k, v) for k, v in params.items() if k in _FILTER_KEYS and v))
 
 
-_SOURCE = """
-    FROM asset a LEFT JOIN recipe r ON a.recipe_id=r.id
+_JOINS = """
+    LEFT JOIN recipe r ON a.recipe_id=r.id
     LEFT JOIN verdict v ON v.id=(SELECT id FROM verdict WHERE asset_id=a.id
                                   ORDER BY created_at DESC,id DESC LIMIT 1)
 """
-
-
-def _generation_time(created_at, mtime):
-    if isinstance(created_at, str):
-        try:
-            stamp = datetime.fromisoformat(created_at)
-            if stamp.tzinfo is None:
-                stamp = stamp.replace(tzinfo=timezone.utc)
-            return (stamp - datetime(1970, 1, 1, tzinfo=timezone.utc)).total_seconds()
-        except (ValueError, OverflowError):
-            pass
-    return mtime
+_SOURCE = "FROM asset a " + _JOINS
 
 
 def _generation_order(asset):
@@ -66,13 +76,21 @@ class Assets:
     def rows(self, sql, *params):
         return [dict(row) for row in self.conn.execute(sql, params)]
 
-    def select(self, where="1", params=(), order="DESC", limit=500):
+    def select(self, where="1", params=(), order="DESC", limit=500, *, column=None):
+        source = _SOURCE
+        ordering = f"a.id {order}"
+        if column == "id":
+            source = f"FROM asset a NOT INDEXED {_JOINS}"  # Walk the integer primary key.
+        elif column:
+            # Walk the order index even when the query also filters on an indexed column.
+            source = f"FROM asset a INDEXED BY asset_sort_{column} {_JOINS}"
+            ordering = f"a.{column} {order}, a.id {order}"
         rows = self.rows(f"""
             SELECT a.*, r.model, v.id AS verdict_id, v.passed, v.outcome, v.note,
                    EXISTS (SELECT 1 FROM asset_flag WHERE asset_id=a.id AND flag='unfit_video_source') AS unfit_video_source,
                    strftime('%Y-%m-%dT%H:%M:%SZ',v.created_at) AS created_at
-            {_SOURCE}
-            WHERE {where} ORDER BY a.id {order} LIMIT ?
+            {source}
+            WHERE {where} ORDER BY {ordering} LIMIT ?
         """, *params, limit)
         for row in rows:
             row["folder_unconfigured"] = self.root_names is not None and row["root"] not in self.root_names
@@ -192,19 +210,63 @@ class Assets:
             values.extend([query["q"].casefold()] * 2)
         return " AND ".join(terms), values
 
+    def _ordered(self, where, params, column, direction, limit, anchor=None, reverse=False):
+        # Each phase walks the same (column, id) index, including the NULL tail.
+        ascending = (direction == "asc") != reverse
+        op, order = (">", "ASC") if ascending else ("<", "DESC")
+        field = "a." + column
+        if column == "id":
+            if anchor:
+                where += f" AND a.id {op} ?"
+                params = (*params, anchor[1])
+            return self.select(where, params, order, limit, column=column)
+        rows = []
+        for nulls in ((True, False) if reverse else (False, True)):
+            bound = field + (" IS NULL" if nulls else " IS NOT NULL")
+            args = list(params)
+            if anchor:
+                value, aid = anchor
+                if (value is None) == nulls:
+                    if nulls:
+                        bound += f" AND a.id {op} ?"
+                        args.append(aid)
+                    else:
+                        bound += f" AND ({field}, a.id) {op} (?, ?)"
+                        args.extend(anchor)
+                elif nulls == reverse:
+                    # The anchor is already beyond this entire phase.
+                    continue
+            rows.extend(self.select(where + " AND " + bound, args, order, limit - len(rows), column=column))
+            if len(rows) == limit:
+                break
+        return rows
+
     def page(self, query):
+        key, direction = _order(query)
+        column = _SORT_COLUMNS[key]
         limit = min(int(query.get("limit", 60)), 500)
         if limit < 1:
             raise ValueError
         where, params = self.filters(query)
         result = {}
+        anchor = None
         if "after" in query:
-            where += " AND a.id<?"
-            params.append(int(query["after"]))
+            try:
+                sort, direct, value, aid = json.loads(base64.urlsafe_b64decode(query["after"]))
+                if (sort, direct) != (key, direction) or type(aid) is not int or isinstance(value, (dict, list)):
+                    raise ValueError
+            except (ValueError, TypeError) as exc:
+                raise BrowseOrderError("invalidSortCursor") from exc
+            anchor = (value, aid)
         else:
             result["total"] = self.conn.execute(f"SELECT count(*) {_SOURCE} WHERE {where}", params).fetchone()[0]
-        rows = self.select(where, params, limit=limit + 1)
-        return {**result, "items": rows[:limit], "next": rows[limit-1]["id"] if len(rows) > limit else None}
+        rows = self._ordered(where, params, column, direction, limit + 1, anchor)
+        cursor = None
+        if len(rows) > limit:
+            last = rows[limit - 1]
+            payload = json.dumps([key, direction, last[column], last["id"]]).encode()
+            cursor = base64.urlsafe_b64encode(payload).decode()
+        return {**result, "items": rows[:limit], "next": cursor}
 
     def detail(self, item, query):
         aid = item["id"]
@@ -235,11 +297,6 @@ class Assets:
             present, args = self.present()
             siblings = self.select("a.kind=? AND a.parent_id=? AND a.id<>? AND " + present,
                                    (item["kind"], item["parent_id"], aid, *args), limit=-1)
-            created = dict(self.conn.execute("""SELECT a.id,json_extract(r.raw,'$.created_at') FROM asset a
-                JOIN recipe r ON r.id=a.recipe_id WHERE a.source='sidecar' AND a.parent_id=? AND a.kind=?""",
-                (item["parent_id"], item["kind"])))
-            for video in [item, *siblings]:
-                video["generation_time"] = _generation_time(created.get(video["id"]), video["file_mtime"])
             siblings.sort(key=_generation_order, reverse=True)
             item["siblings"] = siblings
             current = _generation_order(item)
@@ -259,13 +316,24 @@ class Assets:
             v["reasons"] = self.rows("SELECT code,label,polarity,category,segment_idx FROM verdict_reason "
                                      "JOIN reason ON code=reason_code WHERE verdict_id=?", v["id"])
         where, params = self.filters(query)
-        queue = self.conn.execute(f"SELECT count(*), count(*) FILTER (WHERE a.id>=?), "
-                                  f"count(*) FILTER (WHERE a.id=?) {_SOURCE} WHERE {where}",
-                                  (aid, aid, *params)).fetchone()
-        item["total"], rank, member = queue
-        item["position"] = rank if member else None
-        for key, bound, order in (("previous", "a.id>?", "ASC"), ("next", "a.id<?", "DESC")):
-            rows = self.select(where + " AND " + bound, (*params, aid), order=order, limit=1)
+        sort, direction = _order(query)
+        column = _SORT_COLUMNS[sort]
+        field = "a." + column
+        value = item[column]
+        op = "<" if direction == "asc" else ">"
+        if value is None:
+            before = f"({field} IS NOT NULL OR a.id {op} ?)"
+            args = [aid]
+        else:
+            before = f"({field}, a.id) {op} (?, ?)"
+            args = [value, aid]
+        total, preceding, member = self.conn.execute(
+            f"SELECT count(*), count(*) FILTER (WHERE {before}), count(*) FILTER (WHERE a.id=?) "
+            f"{_SOURCE} WHERE {where}", (*args, aid, *params)).fetchone()
+        item["total"] = total
+        item["position"] = preceding + 1 if member else None
+        for key in ("previous", "next"):
+            rows = self._ordered(where, params, column, direction, 1, (value, aid), reverse=key == "previous")
             item[key] = rows[0]["id"] if rows else None
             if key == "next":
                 item["next_media"] = {k: rows[0][k] for k in ("kind", "media_url")} if rows else None

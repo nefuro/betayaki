@@ -85,5 +85,30 @@
     "description": "prefCellSizeHint",
     "min": 72,
     "max": 280
+  },
+  "browseOrder": {
+    "group": "browse",
+    "type": "choice",
+    "default": "added-desc",
+    "label": "browseSort",
+    "description": "browseOrderHint",
+    "values": [
+      "added-asc",
+      "added-desc",
+      "modified-asc",
+      "modified-desc",
+      "generated-asc",
+      "generated-desc",
+      "name-asc",
+      "name-desc",
+      "path-asc",
+      "path-desc",
+      "reviewed-asc",
+      "reviewed-desc",
+      "duration-asc",
+      "duration-desc",
+      "size-asc",
+      "size-desc"
+    ]
   }
 }

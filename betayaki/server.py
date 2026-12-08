@@ -22,7 +22,7 @@ from pathlib import Path, PureWindowsPath
 from urllib.parse import parse_qsl, unquote
 
 from . import db, export, paths
-from ._api import Assets, canonical_query
+from ._api import Assets, BrowseOrderError, canonical_query
 from . import _stats_api
 
 _THUMB_SLOTS = threading.BoundedSemaphore(4)
@@ -792,6 +792,8 @@ class _Handler(BaseHTTPRequestHandler):
             status = exc.status
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             return
+        except BrowseOrderError as exc:
+            return self.respond(400, {"error": str(exc)})
         except (ValueError, KeyError, TypeError, OverflowError, RecursionError):
             status = 400
         except (OSError, RuntimeError):

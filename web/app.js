@@ -1,3 +1,4 @@
+import {normalizeOrder} from './browse-order.js';
 import {dismissUndo} from './judgments.js';
 import {backupTime} from './pages/unresolved.js';
 import {api, metadata, mutate, refreshMeta} from './api.js';
@@ -25,6 +26,11 @@ async function navigate() {
   if (!['review','still','browse'].includes(name)) dismissUndo();
   document.title = t(name === 'reasons' ? 'editReasons' : 'brand');
   const params = new URLSearchParams(search);
+  if (['browse', 'review', 'still'].includes(name)) {
+    const original = params.toString();
+    normalizeOrder(params, name === 'browse');
+    if (original !== params.toString()) history.replaceState(null, '', hash(name, params));
+  }
   const browse = name === 'compare' ? new URLSearchParams() : filters(params);
   if (name === 'statistics') {
     for (const key of [...browse.keys()]) if (!['subject', 'kind', 'folder'].includes(key)) browse.delete(key);
