@@ -4,6 +4,7 @@ import http.client
 import json
 import os
 import re
+import sys
 import tempfile
 import time
 import threading
@@ -67,6 +68,29 @@ class ServerTest(unittest.TestCase):
         status, _, body = self.request(route)
         self.assertEqual(status, 200)
         return json.loads(body)
+
+    def test_unexpected_route_failure_logged(self):
+        from betayaki.__main__ import main
+
+        log = self.config.ledger_path.with_name("requests.log")
+        config_path = log.with_name("config.toml")
+
+        def start(settings):
+            self.server = self.enterContext(create_server(settings, port=0))
+            self.start_server_thread()
+
+        with patch.object(sys, "argv", ["betayaki", "serve", "--config", str(config_path), "--log", str(log)]), \
+                patch("betayaki.server.serve", start):
+            main()
+        with patch("betayaki.server.Assets.meta", side_effect=RuntimeError("route failure")):
+            status, headers, body = self.request("/api/meta")
+        self.assertEqual(status, 500)
+        self.assertEqual(headers["Content-Type"], "application/json")
+        self.assertEqual(json.loads(body), {"error": "internal"})
+        lines = log.read_text(encoding="utf-8")
+        self.assertIn("Traceback (most recent call last)", lines)
+        self.assertIn("RuntimeError: route failure", lines)
+        self.assertIn("GET /local/api/meta 500", lines)
 
     def test_library_folder_lifecycle(self):
         from test_importers import chunk, graph, png
