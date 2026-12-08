@@ -54,8 +54,14 @@ async function choose(start, accept) {
   async function load(path) {
     try { await open(path); } catch (e) { toast(t(e.reason || 'error')); }
   }
-  try { await open(start); } catch { await open(''); }
-  dialog.showModal();
+  try {
+    try { await open(start); }
+    catch (error) {
+      if (!start || error.reason !== 'rootPathInvalid') throw error;
+      await open('');
+    }
+    dialog.showModal();
+  } catch (error) { dialog.remove(); throw error; }
 }
 
 // Browsers normalize standalone dot segments before sending a URL.
@@ -65,6 +71,23 @@ function rootRoute(name) {
 
 function editor(parent, root, native, done) {
   const form = el('form', null, 'root-form');
+  form.noValidate = true;
+  const status = el('span');
+  function report(message, error = false) {
+    status.setAttribute('role', error ? 'alert' : 'status');
+    status.textContent = message;
+  }
+  function failure(error, browsing = false) {
+    const reasons = ['rootNameInvalid', 'rootPathInvalid', 'rootOverlap', 'rootDepthInvalid',
+      'rootSubjectInvalid', 'rootInvalid', 'rootLocalOnly', 'rootManagementOff'];
+    let key = 'rootRequestFailed';
+    if (error?.status === 409) key = browsing ? 'rootPickerBusy' : 'rootSaveConflict';
+    else if (reasons.includes(error?.reason)) key = error.reason;
+    else if (browsing && error?.status === 503) key = 'rootPickerUnavailable';
+    else if (!error?.status) key = 'rootUnexpected';
+    if (!error?.status || error.status >= 500) console.error(error);
+    report(t(key, {status: error?.status}), true);
+  }
   parent.replaceChildren(form);
   const path = field(form, 'rootPath', 'text', root?.path || '');
   function selected(value) {
@@ -72,9 +95,13 @@ function editor(parent, root, native, done) {
     path.value = value;
     path.dispatchEvent(new Event('input', {bubbles: true}));
   }
-  form.append(action('browseFolder', async () => {
-    if (native) selected((await mutate('fs/pick', 'POST', {path: path.value})).path);
-    else await choose(path.value, selected);
+  form.append(button(t('browseFolder'), async () => {
+    report('');
+    try {
+      if (native) selected((await mutate('fs/pick', 'POST', {path: path.value})).path);
+      else await choose(path.value, selected);
+    } catch (error) { failure(error, true); }
+    finally { if (native) path.focus(); }
   }));
   const name = field(form, 'rootName', 'text', root?.name || '');
   name.required = path.required = true;
@@ -103,6 +130,7 @@ function editor(parent, root, native, done) {
   let timer, revision = 0;
   function preview() {
     subject.disabled = !fixed.checked;
+    if (fixed.checked && !depth.validity.valid) depth.value = root?.subject_depth ?? 1;
     depth.disabled = fixed.checked;
     clearTimeout(timer);
     const current = ++revision;
@@ -117,18 +145,42 @@ function editor(parent, root, native, done) {
       } catch (e) { if (revision === current) output.textContent = t(e.reason || 'error'); }
     }, 250);
   }
-  form.oninput = preview;
-  preview();
   const save = el('button', t('save'));
-  form.append(output, save, action('cancelDelete', () => parent.replaceChildren()));
+  const controls = el('div', null, 'root-save');
+  controls.append(save, status);
+  form.append(output, controls, action('cancelDelete', () => parent.replaceChildren()));
+  function invalidField() {
+    if (!path.value.trim()) return [path, t('rootPathInvalid')];
+    if (!name.value.trim()) return [name, t('rootNameRequired')];
+    if (!/^[A-Za-z0-9_.-]{1,40}$/.test(name.value)) return [name, t('rootNameInvalid')];
+    if (fixed.checked && !subject.value.trim()) return [subject, t('rootSubjectRequired')];
+    for (const [input, label] of [[depth, 'subjectDepth'], [folder, 'folderDepth']]) {
+      if (!input.disabled && !input.validity.valid) return [input, t(label) + ' — ' + t('rootDepthInvalid')];
+    }
+  }
+  report('');
+  form.oninput = () => {
+    if (!save.disabled) report('');
+    preview();
+  };
+  preview();
   form.onsubmit = async e => {
     e.preventDefault();
-    save.disabled = true;
+    if (save.disabled) return;
     try {
+      const invalid = invalidField();
+      if (invalid) {
+        report(invalid[1], true);
+        invalid[0].focus();
+        return;
+      }
+      save.disabled = true;
+      report(t('rootSaving'));
+      const savedName = name.value;
       await mutate(root ? rootRoute(root.name) : 'roots', root ? 'PATCH' : 'POST',
-        {...payload(), name: name.value});
-      await done(name.value);
-    } catch (error) { toast(t(error.reason || 'error')); }
+        {...payload(), name: savedName});
+      await done(savedName);
+    } catch (error) { failure(error); }
     finally { save.disabled = false; }
   };
   path.focus();
