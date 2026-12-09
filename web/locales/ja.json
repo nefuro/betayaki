@@ -392,6 +392,6 @@
   "auto-portraitHint": "表示領域に合わせ、動画が大きく見える配置を選びます。",
   "stackedHint": "動画を上下に配置します。",
   "side-by-sideHint": "動画を左右に配置します。",
-  "showUnchangedDiffFields": "??????????",
-  "showUnchangedDiffFieldsHint": "???????????????????"
+  "showUnchangedDiffFields": "変更のない項目も表示",
+  "showUnchangedDiffFieldsHint": "差分パネルに変更のない項目も含めます。"
 }

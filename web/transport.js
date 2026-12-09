@@ -20,10 +20,11 @@ export function transport(container, items, facets, signal, rows, review = null)
   const area = review?.rail.parentElement ?? el('div', null, 'player-area');
   const rail = review?.rail ?? el('div', null, 'player-rail');
   const headings = el('div', null, 'comparison-headings');
-  const panel = diffPanel(rows);
+  const panel = diffPanel(rows, signal);
   rail.append(panel);
   if (!review) { area.append(sides, rail); container.append(area); }
   area.before(headings);
+  const sounds = [];
   const players = items.map((item, i) => {
     const existing = i === 0 && review;
     const side = existing ? review.side : el('section');
@@ -34,8 +35,9 @@ export function transport(container, items, facets, signal, rows, review = null)
     media.playsInline = true;
     const sound = button(media.muted ? t('unmute') : t('mute'), () => {
       media.muted = !media.muted;
-      sound.textContent = media.muted ? t('unmute') : t('mute');
+      syncSound(i);
     });
+    sounds[i] = sound;
     const head = el('div', null, 'row');
     const which = i ? 'b' : 'a';
     const position = positionLabel(which, 'side');
@@ -69,6 +71,10 @@ export function transport(container, items, facets, signal, rows, review = null)
     if (!existing) { side.append(media); sides.append(side); }
     return media;
   });
+  function syncSound(index) {
+    sounds[index].textContent = players[index].muted ? t('unmute') : t('mute');
+  }
+
   comparisonLayout(area, sides, panel, items, players, signal);
   signal.addEventListener('abort', () => {
     headings.remove();
@@ -119,8 +125,7 @@ export function transport(container, items, facets, signal, rows, review = null)
     video.play().catch(error => {
       if (error.name === 'NotAllowedError' && !video.muted && review) {
         video.muted = true;
-        const sound = document.querySelector('#comparison-sound-' + (players.indexOf(video) ? 'b' : 'a'));
-        if (sound) sound.textContent = t('unmute');
+        syncSound(players.indexOf(video));
         video.play().catch(retry => { if (playing && retry.name !== 'AbortError') { pause(); toast(t('error')); } });
         return;
       }

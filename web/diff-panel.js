@@ -6,44 +6,145 @@ import {segmentName} from './timeline.js';
 import {alignTags} from './comparison-diff.js';
 import {button, el, toast} from './ui.js';
 
-export function diffPanel(rows) {
-  const root=el('div',null,'diff-panel'), content=el('section',null,'diff-content');
-  const title=t('differences')+' ('+rows.filter(r=>r.differs).length+')';
-  const toggle=button(title,()=>{const open=root.classList.toggle('expanded'); toggle.setAttribute('aria-expanded',String(open));});
-  toggle.className='diff-toggle'; toggle.setAttribute('aria-expanded','false');
-  const unchanged=el('input'); unchanged.type='checkbox'; unchanged.checked=prefs.get('showUnchangedDiffFields');
-  const label=el('label'); label.append(unchanged,' ',t('showUnchangedDiffFields'));
-  const heading=el('div',null,'diff-heading');
-  const copy=button(t('copyDifferences'),async()=>{
-    try { await navigator.clipboard.writeText([title,t('underReview')+' / '+t('compared'),...copyLines].join('\n')); toast(t('copied')); }
-    catch { toast(t('copyFailed')); }
-  });
-  heading.append(el('strong',title),label,copy); content.setAttribute('aria-label',title);
-  const sides=el('div',null,'diff-sides');
-  const left=el('strong'),right=el('strong');
-  left.append(positionLabel('a','side'),' ',t('underReview')); right.append(positionLabel('b','side'),' ',t('compared')); sides.append(left,right);
-  const body=el('div',null,'diff-grid'); let copyLines=[];
-  function render(){
-    body.replaceChildren(); copyLines=[]; let section,segment;
-    for(const row of rows){
-      if(!row.differs&&!unchanged.checked) continue;
-      if(row.section!==section){section=row.section; const h=el('h3',t(section==='prompt'?'sharedPrompt':section),'diff-span'); body.append(h); if(row.differs)copyLines.push(h.textContent);}
-      if(row.segment&&row.segment.idx!==segment){const {idx,start_s,end_s}=row.segment;segment=idx;body.append(el('h4',segmentName(idx)+' ? '+(start_s??'?')+'?'+(end_s??'?')+' s','diff-span'));}
-      const field=el('div',null,'diff-field'); body.append(field); field.append(el('strong',row.field??row.label));
-      if(row.tags){
-        const aligned=alignTags(row.left,row.right);
-        for(const [l,r] of aligned){for(const [cell,side] of [[l,0],[r,1]]){const mark=cell?.mark;const prefix=mark==='del'?'? ':mark==='add'?'+ ':mark==='move'?'? ':'';const text=cell?prefix+cell.text:'';const cls=mark==='del'?'diff-del':mark==='add'?'diff-add':mark==='move'?'diff-move':'';field.append(el('div',text,'diff-cell '+(side?'right':'left')+' '+cls));} }
-        if(row.differs) for(const side of row.tags) {const changed=side.filter(x=>x.mark); if(changed.length)copyLines.push(changed.map(x=>x.text).join(', '));}
-      } else {
-        const l=row.left??'?',r=row.right??'?';field.append(el('div',(row.differs?'? ':'')+l,'diff-cell left '+(row.differs?'diff-del':'')),el('div',(row.differs?'+ ':'')+r,'diff-cell right '+(row.differs?'diff-add':'')));
-        if(row.differs){copyLines.push(row.label+': '+(row.left??''));copyLines.push(row.label+': '+(row.right??''));}
+function rowDiffers(row) {
+  if (row.tags) return row.tags.some(side => side.some(tag => tag.mark));
+  return row.differs;
+}
+
+function sectionName(section) {
+  return t(section === 'prompt' ? 'sharedPrompt' : section);
+}
+
+function segmentHeading(segment) {
+  const start = segment.start_s ?? '…';
+  const end = segment.end_s ?? '…';
+  return segmentName(segment.idx) + ' · ' + start + '–' + end + ' s';
+}
+
+function copyText(rows, title) {
+  const lines = [title, '− ' + t('underReview') + ' · + ' + t('compared')];
+  let section, segment;
+  for (const row of rows) {
+    if (!rowDiffers(row)) continue;
+    if (row.section !== section) {
+      section = row.section;
+      lines.push(sectionName(section));
+    }
+    if (row.segment && row.segment.idx !== segment) {
+      segment = row.segment.idx;
+      lines.push(segmentHeading(row.segment));
+    }
+    const isPrompt = Boolean(row.tags);
+    if (!['prompt', 'negative'].includes(row.section) || row.section === 'segment') {
+      lines.push(row.field ?? row.label);
+    }
+    if (isPrompt) {
+      const removed = row.tags[0].filter(tag => tag.mark === 'del').map(tag => tag.text);
+      const added = row.tags[1].filter(tag => tag.mark === 'add').map(tag => tag.text);
+      const moved = row.tags[1].filter(tag => tag.mark === 'move').map(tag => tag.text);
+      if (removed.length || added.length) {
+        lines.push('− ' + removed.join(', '));
+        lines.push('+ ' + added.join(', '));
+      } else if (moved.length) {
+        lines.push('↔ ' + t('movedOnly') + ' · ' + moved.join(', '));
+      }
+    } else {
+      lines.push('− ' + (row.left ?? ''));
+      lines.push('+ ' + (row.right ?? ''));
+      if (row.numeric && row.left != null && row.right != null) {
+        lines.push(row.left + ' ↔ ' + row.right);
       }
     }
-    if(!body.children.length)body.append(el('p',t('noPanelDifferences'),'diff-span'));
   }
-  unchanged.onchange=()=>{prefs.set('showUnchangedDiffFields',unchanged.checked);render();};
-  prefs.subscribe('showUnchangedDiffFields',value=>{unchanged.checked=value;render();}); render();
-  content.append(heading,sides,body); root.append(toggle,content); return root;
+  return lines.join('\n');
+}
+
+export function diffPanel(rows, signal) {
+  const root = el('div', null, 'diff-panel');
+  const content = el('section', null, 'diff-content');
+  const differing = rows.filter(rowDiffers);
+  const title = t('differences') + ' (' + differing.length + ')';
+  const toggle = button(title, () => {
+    const open = root.classList.toggle('expanded');
+    toggle.setAttribute('aria-expanded', String(open));
+  });
+  toggle.className = 'diff-toggle';
+  toggle.setAttribute('aria-expanded', 'false');
+
+  const unchanged = el('input');
+  unchanged.type = 'checkbox';
+  unchanged.checked = prefs.get('showUnchangedDiffFields');
+  const unchangedLabel = el('label');
+  unchangedLabel.append(unchanged, ' ', t('showUnchangedDiffFields'));
+
+  const heading = el('div', null, 'diff-heading');
+  const copy = button(t('copyDifferences'), async () => {
+    try {
+      await navigator.clipboard.writeText(copyText(rows, title));
+      toast(t('copied'));
+    } catch {
+      toast(t('copyFailed'));
+    }
+  });
+  heading.append(el('strong', title), unchangedLabel, copy);
+  content.setAttribute('aria-label', title);
+
+  const sides = el('div', null, 'diff-sides');
+  const left = el('strong');
+  left.append(positionLabel('a', 'side'), ' ', t('underReview'));
+  const right = el('strong');
+  right.append(positionLabel('b', 'side'), ' ', t('compared'));
+  sides.append(left, right);
+
+  const body = el('div', null, 'diff-grid');
+  function render() {
+    body.replaceChildren();
+    let section, segment;
+    for (const row of rows) {
+      if (!rowDiffers(row) && !unchanged.checked) continue;
+      if (row.section !== section) {
+        section = row.section;
+        body.append(el('h3', sectionName(section), 'diff-span'));
+      }
+      if (row.segment && row.segment.idx !== segment) {
+        segment = row.segment.idx;
+        body.append(el('h4', segmentHeading(row.segment), 'diff-span'));
+      }
+
+      const field = el('div', null, 'diff-field');
+      body.append(field);
+      const showField = !['prompt', 'negative'].includes(row.section) || row.section === 'segment';
+      if (showField) field.append(el('strong', row.field ?? row.label));
+      if (row.tags) {
+        for (const [leftCell, rightCell] of alignTags(row.left, row.right)) {
+          for (const [cell, side] of [[leftCell, 'left'], [rightCell, 'right']]) {
+            const mark = cell?.mark ?? '';
+            const prefix = mark === 'del' ? '− ' : mark === 'add' ? '+ ' : mark === 'move' ? '↔ ' : '';
+            const className = mark ? 'diff-' + mark : '';
+            field.append(el('div', cell ? prefix + cell.text : '', 'diff-cell ' + side + ' ' + className));
+          }
+        }
+      } else {
+        const leftText = row.left ?? '—';
+        const rightText = row.right ?? '—';
+        field.append(
+          el('div', (row.differs ? '− ' : '') + leftText, 'diff-cell left ' + (row.differs ? 'diff-del' : '')),
+          el('div', (row.differs ? '+ ' : '') + rightText, 'diff-cell right ' + (row.differs ? 'diff-add' : '')),
+        );
+      }
+    }
+    if (!body.children.length) body.append(el('p', t('noPanelDifferences'), 'diff-span'));
+  }
+
+  unchanged.onchange = () => prefs.set('showUnchangedDiffFields', unchanged.checked);
+  prefs.subscribe('showUnchangedDiffFields', value => {
+    unchanged.checked = value;
+    render();
+  }, signal);
+  render();
+  content.append(heading, sides, body);
+  root.append(toggle, content);
+  return root;
 }
 
 export function comparisonLayout(area, sides, panel, items, players, signal) {

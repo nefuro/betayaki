@@ -9,25 +9,24 @@ export function promptTags(text) {
   return [...new Set(clean.split(/[,\n]|\bBREAK\b/).map(tag => tag.trim().replace(/\s+/g, ' ')).filter(Boolean))];
 }
 
-export function tagDiff(left, right) {
-  const tags = [left, right].map(promptTags);
-  return tags.map((side, i) => {
-    const positions = new Map(tags[1-i].map((tag, index) => [tag, index]));
-    return side.map((text, index) => ({
-      text, mark: !positions.has(text) ? (i ? 'add' : 'del') : positions.get(text) !== index ? 'move' : ''
-    }));
-  });
-}
-
 // Sparse LCS reconstruction shared by wordDiff and prompt tag alignment.
 function lcs(a, b) {
   const positions = new Map();
-  b.forEach((token, i) => { if (!positions.has(token)) positions.set(token, []); positions.get(token).push(i); });
+  b.forEach((token, i) => {
+    if (!positions.has(token)) positions.set(token, []);
+    positions.get(token).push(i);
+  });
   const ends = [];
   a.forEach((token, i) => {
-    for (const j of (positions.get(token) || []).slice().reverse()) {
+    const matches = positions.get(token) || [];
+    for (let n = matches.length - 1; n >= 0; n--) {
+      const j = matches[n];
       let low = 0, high = ends.length;
-      while (low < high) { const mid = (low + high) >>> 1; if (ends[mid].j < j) low = mid + 1; else high = mid; }
+      while (low < high) {
+        const mid = (low + high) >>> 1;
+        if (ends[mid].j < j) low = mid + 1;
+        else high = mid;
+      }
       ends[low] = {i, j, previous: ends[low - 1]};
     }
   });
@@ -37,21 +36,39 @@ function lcs(a, b) {
 }
 
 export function alignTags(left, right) {
-  const a = promptTags(left), b = promptTags(right), common = lcs(a, b);
-  const rows = []; let ai = 0, bi = 0;
-  function cell(text, mark) { return {text, mark}; }
+  const a = promptTags(left);
+  const b = promptTags(right);
+  const common = lcs(a, b);
+  const commonTags = new Set(a.filter(tag => b.includes(tag)));
+  const inSequence = new Set(common.map(([i]) => a[i]));
+  const moved = new Set([...commonTags].filter(tag => !inSequence.has(tag)));
+  const rows = [];
+  let ai = 0, bi = 0;
+
+  function cell(text, mark) {
+    return {text, mark};
+  }
   function gap(aEnd, bEnd) {
-    const removed = a.slice(ai, aEnd), added = b.slice(bi, bEnd);
-    const commonSet = new Set(a);
-    const moved = new Set(b.filter(tag => commonSet.has(tag)));
+    const removed = a.slice(ai, aEnd);
+    const added = b.slice(bi, bEnd);
     const count = Math.max(removed.length, added.length);
-    for (let n=0; n<count; n++) {
-      const l = removed[n], r = added[n];
-      rows.push([l == null ? null : cell(l, moved.has(l) ? 'move' : 'del'), r == null ? null : cell(r, moved.has(r) ? 'move' : 'add')]);
+    for (let n = 0; n < count; n++) {
+      const leftTag = removed[n];
+      const rightTag = added[n];
+      rows.push([
+        leftTag == null ? null : cell(leftTag, commonTags.has(leftTag) && moved.has(leftTag) ? 'move' : 'del'),
+        rightTag == null ? null : cell(rightTag, commonTags.has(rightTag) && moved.has(rightTag) ? 'move' : 'add'),
+      ]);
     }
   }
-  for (const [i,j] of common) { gap(i,j); rows.push([cell(a[i], ''), cell(b[j], '')]); ai=i+1; bi=j+1; }
-  gap(a.length,b.length);
+
+  for (const [i, j] of common) {
+    gap(i, j);
+    rows.push([cell(a[i], ''), cell(b[j], '')]);
+    ai = i + 1;
+    bi = j + 1;
+  }
+  gap(a.length, b.length);
   return rows;
 }
 
@@ -61,7 +78,10 @@ export function wordDiff(left, right) {
   const words = sides.map(tokens => tokens.filter(token => token.trim()));
   const [a, b] = words;
   const common = [new Set(), new Set()];
-  for (const [i,j] of lcs(a,b)) { common[0].add(i); common[1].add(j); }
+  for (const [i, j] of lcs(a, b)) {
+    common[0].add(i);
+    common[1].add(j);
+  }
   return sides.map((tokens, side) => {
     let index = 0;
     return tokens.map(text => ({text, mark: !text.trim() || common[side].has(index++) ? '' : side ? 'add' : 'del'}));
