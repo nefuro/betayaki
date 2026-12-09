@@ -14,7 +14,7 @@ def delete_asset(conn, row, survivor=None):
     conn.execute("UPDATE asset SET parent_id=? WHERE parent_id=?", (survivor, aid))
     conn.execute("UPDATE segment SET clip_id=? WHERE clip_id=?", (survivor, aid))
     conn.execute("DELETE FROM comparison WHERE a_id=? OR b_id=?", (aid, aid))
-    for table in ("verdict", "segment", "metric", "tag"):
+    for table in ("verdict", "segment", "metric", "tag", "asset_attribute"):
         conn.execute(f"DELETE FROM {table} WHERE asset_id=?", (aid,))
     conn.execute("DELETE FROM scan_file WHERE root=? AND relpath=?", (row["root"], row["relpath"]))
     conn.execute("DELETE FROM asset WHERE id=?", (aid,))
@@ -41,6 +41,15 @@ def merge(conn, row, dest, method):
     snapshot["prior_moves"] = [r[0] for r in conn.execute("SELECT id FROM asset_move WHERE survivor_id=?", (aid,))]
     snapshot["target_parent"] = target["parent_id"]
     snapshot["manual_flags"] = _rows(conn, "SELECT * FROM asset_flag WHERE asset_id=? AND cause_asset_id=0", (aid,))
+    snapshot["attributes"] = _rows(conn, "SELECT * FROM asset_attribute WHERE asset_id=?", (aid,))
+    snapshot["asset_attribute"] = snapshot["attributes"]
+    snapshot["added_attributes"] = []
+    for attribute in snapshot["attributes"]:
+        present = conn.execute("SELECT 1 FROM asset_attribute WHERE asset_id=? AND name=?", (dest, attribute["name"])).fetchone()
+        if not present:
+            conn.execute("INSERT INTO asset_attribute(asset_id,name,created_at) VALUES (?,?,?)",
+                         (dest, attribute["name"], attribute["created_at"]))
+            snapshot["added_attributes"].append(attribute["name"])
     snapshot["added_flags"] = []
     for flag in snapshot["manual_flags"]:
         added = conn.execute("INSERT OR IGNORE INTO asset_flag VALUES (?,?,0,?)", (dest, flag["flag"], flag["created_at"]))
@@ -99,7 +108,7 @@ def undo_move(conn, move_id, roots=()):
         aid = _insert(conn, "asset", row)
         conn.executemany("UPDATE asset_move SET survivor_id=? WHERE id=? AND survivor_id IS NULL",
                          ((aid, i) for i in snap["prior_moves"]))
-        for table in ("segment", "segment_facet", "tag", "metric"):
+        for table in ("segment", "segment_facet", "tag", "metric", "asset_attribute"):
             for item in snap[table]:
                 item["asset_id"] = aid
                 if item.get("clip_id") == old:
@@ -122,6 +131,8 @@ def undo_move(conn, move_id, roots=()):
             _insert(conn, "asset_flag", flag)
         for flag in snap.get("added_flags", []):
             conn.execute("DELETE FROM asset_flag WHERE asset_id=? AND cause_asset_id=0 AND flag=?", (dest, flag))
+        for name in snap.get("added_attributes", []):
+            conn.execute("DELETE FROM asset_attribute WHERE asset_id=? AND name=?", (dest, name))
         for child in [aid, dest, *(r[0] for r in snap["parents"])]:
             db.sync_source_flag(conn, child)
         for i, field in snap["comparisons"]:
