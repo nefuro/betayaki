@@ -3,6 +3,7 @@ import base64
 import json
 from urllib.parse import urlencode
 from . import db
+from .attributes import source_still
 from .paths import folder_sort_key
 from .stats import raw_path, utc_offset
 
@@ -147,11 +148,7 @@ class Assets:
             values.append(query["lora"])
         if "attribute" in query:
             terms.append("EXISTS (SELECT 1 FROM asset_attribute aa WHERE aa.name=? AND aa.asset_id IN "
-                         "(WITH RECURSIVE ancestry(id,parent_id,kind,depth) AS ("
-                         "SELECT id,parent_id,kind,0 FROM asset WHERE id=a.id UNION ALL "
-                         "SELECT p.id,p.parent_id,p.kind,ancestry.depth+1 FROM asset p "
-                         "JOIN ancestry ON p.id=ancestry.parent_id WHERE ancestry.depth<4) "
-                         "SELECT id FROM ancestry WHERE kind='still'))")
+                         "(a.id,a.parent_id,(SELECT parent_id FROM asset WHERE id=a.parent_id)))")
             values.append(query["attribute"])
         if "source_tag" in query:
             terms.append("EXISTS (SELECT 1 FROM tag WHERE asset_id=a.parent_id AND negative=0 AND tag=?)")
@@ -282,11 +279,7 @@ class Assets:
             "SELECT name FROM asset_attribute WHERE asset_id=? ORDER BY name COLLATE NOCASE,name", (aid,))]
         item["attribute_source"] = None
         if item["kind"] != "still":
-            source = self.conn.execute("""WITH RECURSIVE ancestry(id,parent_id,kind,root,relpath,depth) AS (
-                SELECT id,parent_id,kind,root,relpath,0 FROM asset WHERE id=?
-                UNION ALL SELECT a.id,a.parent_id,a.kind,a.root,a.relpath,ancestry.depth+1 FROM asset a
-                    JOIN ancestry ON a.id=ancestry.parent_id WHERE ancestry.depth<4
-            ) SELECT id,root,relpath FROM ancestry WHERE kind='still' ORDER BY depth LIMIT 1""", (aid,)).fetchone()
+            source = source_still(self.conn, aid)
             if source:
                 item["attribute_source"] = {"id": source["id"], "relpath": source["relpath"]}
                 item["attributes"] = [row[0] for row in self.conn.execute(

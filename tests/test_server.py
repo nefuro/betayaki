@@ -1015,6 +1015,16 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(status, 400)
         self.assertEqual(json.loads(body)["error"], "attributesRequireStill")
 
+    def test_invalid_attribute_names_return_translatable_error(self):
+        headers = {"Content-Type": "application/json"}
+        for suffix in ("%20", "x" * 41, "a%2Cb"):
+            for method in ("PUT", "DELETE"):
+                with self.subTest(suffix=suffix, method=method):
+                    status, _, body = self.request(
+                        f"/api/assets/{self.still}/attributes/{suffix}", method, {}, headers)
+                    self.assertEqual(status, 400)
+                    self.assertEqual(json.loads(body)["error"], "invalidAttribute")
+
 
 class LocaleTest(unittest.TestCase):
     def test_preference_labels(self):

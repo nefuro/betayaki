@@ -42,7 +42,6 @@ def merge(conn, row, dest, method):
     snapshot["target_parent"] = target["parent_id"]
     snapshot["manual_flags"] = _rows(conn, "SELECT * FROM asset_flag WHERE asset_id=? AND cause_asset_id=0", (aid,))
     snapshot["attributes"] = _rows(conn, "SELECT * FROM asset_attribute WHERE asset_id=?", (aid,))
-    snapshot["asset_attribute"] = snapshot["attributes"]
     snapshot["added_attributes"] = []
     for attribute in snapshot["attributes"]:
         present = conn.execute("SELECT 1 FROM asset_attribute WHERE asset_id=? AND name=?", (dest, attribute["name"])).fetchone()
@@ -108,7 +107,7 @@ def undo_move(conn, move_id, roots=()):
         aid = _insert(conn, "asset", row)
         conn.executemany("UPDATE asset_move SET survivor_id=? WHERE id=? AND survivor_id IS NULL",
                          ((aid, i) for i in snap["prior_moves"]))
-        for table in ("segment", "segment_facet", "tag", "metric", "asset_attribute"):
+        for table in ("segment", "segment_facet", "tag", "metric"):
             for item in snap[table]:
                 item["asset_id"] = aid
                 if item.get("clip_id") == old:
@@ -117,6 +116,9 @@ def undo_move(conn, move_id, roots=()):
                                                               (item["clip_id"],)).fetchone():
                     item["clip_id"] = None
                 _insert(conn, table, item)
+        for item in snap.get("attributes", []):
+            item["asset_id"] = aid
+            _insert(conn, "asset_attribute", item)
         conn.executemany("UPDATE verdict SET asset_id=? WHERE id=? AND asset_id=?",
                          ((aid, i, dest) for i, in snap["verdicts"]))
         conn.executemany("UPDATE asset SET parent_id=? WHERE id=? AND root=? AND relpath=? AND parent_id=?",

@@ -752,7 +752,7 @@ class _Handler(BaseHTTPRequestHandler):
                     return self.respond(200, rows)
                 if read and route == "/api/assets":
                     return self.respond(200, assets.page(params))
-                attribute = re.fullmatch(r"/api/assets/([0-9]+)/attributes/(.+)", route)
+                attribute = re.fullmatch(r"/api/assets/([0-9]+)/attributes/(.*)", route)
                 if attribute and self.command in ("PUT", "DELETE"):
                     self.check_origin()
                     aid = int(attribute[1])
@@ -761,7 +761,10 @@ class _Handler(BaseHTTPRequestHandler):
                         raise _Error(404)
                     if item["kind"] != "still":
                         return self.respond(400, {"error": "attributesRequireStill"})
-                    name = db.normalize_attribute(attribute[2])
+                    try:
+                        name = db.normalize_attribute(attribute[2])
+                    except ValueError:
+                        return self.respond(400, {"error": "invalidAttribute"})
                     with conn:
                         conn.execute("BEGIN IMMEDIATE")
                         if self.command == "PUT":

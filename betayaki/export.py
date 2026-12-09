@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from itertools import islice
 
 from . import stats
+from .attributes import source_still
 from .library import effective_roots
 
 
@@ -46,11 +47,7 @@ def _record(conn, row):
     asset["missing"] = row["missing_since"] is not None
     source_id = row["id"]
     if asset["kind"] != "still":
-        source = conn.execute("""WITH RECURSIVE ancestry(id,parent_id,kind,depth) AS (
-            SELECT id,parent_id,kind,0 FROM asset WHERE id=?
-            UNION ALL SELECT p.id,p.parent_id,p.kind,ancestry.depth+1 FROM asset p
-                JOIN ancestry ON p.id=ancestry.parent_id WHERE ancestry.depth<4
-        ) SELECT id FROM ancestry WHERE kind='still' ORDER BY depth LIMIT 1""", (row["id"],)).fetchone()
+        source = source_still(conn, row["id"])
         source_id = source["id"] if source else None
     asset["attributes"] = [r[0] for r in conn.execute(
         "SELECT name FROM asset_attribute WHERE asset_id=? ORDER BY name COLLATE NOCASE,name", (source_id,))] if source_id else []
