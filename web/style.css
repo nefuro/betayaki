@@ -323,7 +323,28 @@ body:has(.compare-players.portrait-pair) .position-label > :last-child { display
 .diff-content { display: block; overflow: auto; overflow-wrap: anywhere; background: var(--surface); padding: var(--sm); }
 .diff-heading { display: flex; flex-wrap: wrap; gap: var(--xs); align-items: center; }
 .diff-content :is(h3,h4) { font-size: inherit; margin: var(--sm) 0 var(--xs); }
-.diff-field { margin-block: var(--xs); font-size: var(--label); }
+.diff-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  margin-block: var(--xs);
+  font-size: var(--label);
+}
+.diff-field > strong, .diff-span { grid-column: 1 / -1; }
+.diff-sides {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  background: var(--surface);
+}
+.diff-cell {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  font-family: ui-monospace, monospace;
+}
+.diff-move { color: var(--diff-move); background: var(--surface-2); }
 .diff-field > :not(strong) { font-family: ui-monospace, monospace; white-space: pre-wrap; }
 .diff-note { color: var(--muted); }
 .diff-toggle { display: none; }

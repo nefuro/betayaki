@@ -26,6 +26,13 @@
     "label": "prefReviewShowGood",
     "description": "prefReviewShowGoodHint"
   },
+  "showUnchangedDiffFields": {
+    "group": "comparisonGroup",
+    "type": "boolean",
+    "default": false,
+    "label": "showUnchangedDiffFields",
+    "description": "showUnchangedDiffFieldsHint"
+  },
   "reviewPanelWidth": {
     "group": "layoutGroup",
     "type": "number",

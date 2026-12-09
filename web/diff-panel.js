@@ -1,77 +1,148 @@
 import * as prefs from './prefs.js';
 import {panelDivider} from './divider.js';
-import {comparisonArrangement} from './player-position.js';
+import {comparisonArrangement, positionLabel} from './player-position.js';
 import {t} from './i18n.js';
 import {segmentName} from './timeline.js';
+import {alignTags} from './comparison-diff.js';
 import {button, el, toast} from './ui.js';
 
-function valueLines(row) {
-  if (row.tags) {
-    const edits = row.tags.map(side => side.filter(tag => ['del', 'add'].includes(tag.mark)));
-    if (edits.some(side => side.length)) {
-      return edits.map(side => side.map(tag => tag.text).join(', '));
-    }
-    const moved = row.tags[1].filter(tag => tag.mark === 'move');
-    return moved.length ? ['↔ ' + t('movedOnly') + ' · ' + moved.map(tag => tag.text).join(', ')] : [];
-  }
-  return row.differs ? [row.left ?? '', row.right ?? ''] : [];
+function rowDiffers(row) {
+  if (row.tags) return row.tags.some(side => side.some(tag => tag.mark));
+  return row.differs;
 }
 
-export function diffPanel(rows) {
-  const root = el('div', null, 'diff-panel');
-  const content = el('section', null, 'diff-content');
-  const body = el('div');
-  const lines = [];
-  function line(parent, tag, text, cls) {
-    parent.append(el(tag, text, cls));
-    lines.push(text);
-  }
+function sectionName(section) {
+  return t(section === 'prompt' ? 'sharedPrompt' : section);
+}
 
-  let section, segment, count = 0;
+function segmentHeading(segment) {
+  const start = segment.start_s ?? '…';
+  const end = segment.end_s ?? '…';
+  return segmentName(segment.idx) + ' · ' + start + '–' + end + ' s';
+}
+
+function copyText(rows, title) {
+  const lines = [title, '− ' + t('underReview') + ' · + ' + t('compared')];
+  let section, segment;
   for (const row of rows) {
-    const values = valueLines(row);
-    if (!values.length) continue;
-    count++;
+    if (!rowDiffers(row)) continue;
     if (row.section !== section) {
       section = row.section;
-      line(body, 'h3', t(section === 'prompt' ? 'sharedPrompt' : section));
+      lines.push(sectionName(section));
     }
     if (row.segment && row.segment.idx !== segment) {
-      const {idx, start_s, end_s} = row.segment;
-      segment = idx;
-      line(body, 'h4', segmentName(idx) + ' · ' + (start_s ?? '…') + '–' + (end_s ?? '…') + ' s');
+      segment = row.segment.idx;
+      lines.push(segmentHeading(row.segment));
     }
-    const field = el('div', null, 'diff-field');
-    body.append(field);
-    if (section !== 'prompt' && section !== 'negative') line(field, 'strong', row.field ?? row.label);
-    if (values.length === 1) line(field, 'div', values[0], 'diff-note');
-    else {
-      line(field, 'div', '− ' + (values[0] || '—'), 'diff-del');
-      line(field, 'div', '+ ' + (values[1] || '—'), 'diff-add');
-      if (row.numeric && values.every(value => value !== '')) {
-        line(field, 'small', values.join(' → '), 'diff-note');
+    const isPrompt = Boolean(row.tags);
+    if (!['prompt', 'negative'].includes(row.section) || row.section === 'segment') {
+      lines.push(row.field ?? row.label);
+    }
+    if (isPrompt) {
+      const removed = row.tags[0].filter(tag => tag.mark === 'del').map(tag => tag.text);
+      const added = row.tags[1].filter(tag => tag.mark === 'add').map(tag => tag.text);
+      const moved = row.tags[1].filter(tag => tag.mark === 'move').map(tag => tag.text);
+      if (removed.length || added.length) {
+        lines.push('− ' + removed.join(', '));
+        lines.push('+ ' + added.join(', '));
+      } else if (moved.length) {
+        lines.push('↔ ' + t('movedOnly') + ' · ' + moved.join(', '));
+      }
+    } else {
+      lines.push('− ' + (row.left ?? ''));
+      lines.push('+ ' + (row.right ?? ''));
+      if (row.numeric && row.left != null && row.right != null) {
+        lines.push(row.left + ' → ' + row.right);
       }
     }
   }
-  if (!count) line(body, 'p', t('noPanelDifferences'));
-  const title = t('differences') + ' (' + count + ')';
-  const legend = '− ' + t('underReview') + ' · + ' + t('compared');
-  const heading = el('div', null, 'diff-heading');
+  return lines.join('\n');
+}
+
+export function diffPanel(rows, signal) {
+  const root = el('div', null, 'diff-panel');
+  const content = el('section', null, 'diff-content');
+  const differing = rows.filter(rowDiffers);
+  const title = t('differences') + ' (' + differing.length + ')';
   const toggle = button(title, () => {
     const open = root.classList.toggle('expanded');
     toggle.setAttribute('aria-expanded', String(open));
   });
   toggle.className = 'diff-toggle';
   toggle.setAttribute('aria-expanded', 'false');
+
+  const unchanged = el('input');
+  unchanged.type = 'checkbox';
+  unchanged.checked = prefs.get('showUnchangedDiffFields');
+  const unchangedLabel = el('label');
+  unchangedLabel.append(unchanged, ' ', t('showUnchangedDiffFields'));
+
+  const heading = el('div', null, 'diff-heading');
   const copy = button(t('copyDifferences'), async () => {
     try {
-      await navigator.clipboard.writeText([title, legend, ...lines].join('\n'));
+      await navigator.clipboard.writeText(copyText(rows, title));
       toast(t('copied'));
-    } catch { toast(t('copyFailed')); }
+    } catch {
+      toast(t('copyFailed'));
+    }
   });
-  heading.append(el('strong', title), el('small', legend), copy);
+  heading.append(el('strong', title), unchangedLabel, copy);
   content.setAttribute('aria-label', title);
-  content.append(heading, body);
+
+  const sides = el('div', null, 'diff-sides');
+  const left = el('strong');
+  left.append(positionLabel('a', 'side'), ' ', t('underReview'));
+  const right = el('strong');
+  right.append(positionLabel('b', 'side'), ' ', t('compared'));
+  sides.append(left, right);
+
+  const body = el('div', null, 'diff-grid');
+  function render() {
+    body.replaceChildren();
+    let section, segment;
+    for (const row of rows) {
+      if (!rowDiffers(row) && !unchanged.checked) continue;
+      if (row.section !== section) {
+        section = row.section;
+        body.append(el('h3', sectionName(section), 'diff-span'));
+      }
+      if (row.segment && row.segment.idx !== segment) {
+        segment = row.segment.idx;
+        body.append(el('h4', segmentHeading(row.segment), 'diff-span'));
+      }
+
+      const field = el('div', null, 'diff-field');
+      body.append(field);
+      const showField = !['prompt', 'negative'].includes(row.section) || row.section === 'segment';
+      if (showField) field.append(el('strong', row.field ?? row.label));
+      if (row.tags) {
+        for (const [leftCell, rightCell] of alignTags(row.left, row.right)) {
+          for (const [cell, side] of [[leftCell, 'left'], [rightCell, 'right']]) {
+            const mark = cell?.mark ?? '';
+            const prefix = mark === 'del' ? '− ' : mark === 'add' ? '+ ' : mark === 'move' ? '↔ ' : '';
+            const className = mark ? 'diff-' + mark : '';
+            field.append(el('div', cell ? prefix + cell.text : '', 'diff-cell ' + side + ' ' + className));
+          }
+        }
+      } else {
+        const leftText = row.left ?? '—';
+        const rightText = row.right ?? '—';
+        field.append(
+          el('div', (row.differs ? '− ' : '') + leftText, 'diff-cell left ' + (row.differs ? 'diff-del' : '')),
+          el('div', (row.differs ? '+ ' : '') + rightText, 'diff-cell right ' + (row.differs ? 'diff-add' : '')),
+        );
+      }
+    }
+    if (!body.children.length) body.append(el('p', t('noPanelDifferences'), 'diff-span'));
+  }
+
+  unchanged.onchange = () => prefs.set('showUnchangedDiffFields', unchanged.checked);
+  prefs.subscribe('showUnchangedDiffFields', value => {
+    unchanged.checked = value;
+    render();
+  }, signal);
+  render();
+  content.append(heading, sides, body);
   root.append(toggle, content);
   return root;
 }
@@ -122,7 +193,7 @@ export function comparisonLayout(area, sides, panel, items, players, signal) {
     const horizontal = axis === 'x';
     const extent = () => horizontal ? area.clientWidth : area.clientHeight;
     const divider = panelDivider(area, signal, {
-      axis, side: horizontal ? 'left' : 'bottom', min: 120,
+      axis, side: horizontal ? 'left' : 'bottom', min: 260,
       storageKey: horizontal ? 'diffPanelWidth' : 'diffPanelHeight',
       property: horizontal ? '--diff-width' : '--diff-height',
       initial: () => extent() * 0.4, maximum: () => extent() * 0.6 - gap,

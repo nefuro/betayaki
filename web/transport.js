@@ -1,7 +1,7 @@
 import {comparisonLayout, diffPanel} from './diff-panel.js';
 import {positionLabel} from './player-position.js';
 import {t} from './i18n.js';
-import {button, el, number, toast} from './ui.js';
+import {button, el, icon, number, toast} from './ui.js';
 import {timeline} from './timeline.js';
 
 export function transport(container, items, facets, signal, rows, review = null) {
@@ -20,22 +20,24 @@ export function transport(container, items, facets, signal, rows, review = null)
   const area = review?.rail.parentElement ?? el('div', null, 'player-area');
   const rail = review?.rail ?? el('div', null, 'player-rail');
   const headings = el('div', null, 'comparison-headings');
-  const panel = diffPanel(rows);
+  const panel = diffPanel(rows, signal);
   rail.append(panel);
   if (!review) { area.append(sides, rail); container.append(area); }
   area.before(headings);
+  const sounds = [];
   const players = items.map((item, i) => {
     const existing = i === 0 && review;
     const side = existing ? review.side : el('section');
     const media = existing ? review.media : el('video');
     if (!existing) media.src = item.media_url;
     media.preload = 'auto';
-    media.muted = true;
+    media.muted = !(review && i === 0);
     media.playsInline = true;
-    const sound = button(t('unmute'), () => {
+    const sound = button(media.muted ? t('unmute') : t('mute'), () => {
       media.muted = !media.muted;
-      sound.textContent = media.muted ? t('unmute') : t('mute');
+      syncSound(i);
     });
+    sounds[i] = sound;
     const head = el('div', null, 'row');
     const which = i ? 'b' : 'a';
     const position = positionLabel(which, 'side');
@@ -69,6 +71,10 @@ export function transport(container, items, facets, signal, rows, review = null)
     if (!existing) { side.append(media); sides.append(side); }
     return media;
   });
+  function syncSound(index) {
+    sounds[index].textContent = players[index].muted ? t('unmute') : t('mute');
+  }
+
   comparisonLayout(area, sides, panel, items, players, signal);
   signal.addEventListener('abort', () => {
     headings.remove();
@@ -93,7 +99,7 @@ export function transport(container, items, facets, signal, rows, review = null)
     playing = false;
     cancelAnimationFrame(animation);
     players.forEach(video => video.pause());
-    play.textContent = t('play');
+    play.replaceChildren(icon('play'), ' ', t('play'));
   }
   function move(time) {
     position = Math.min(extent, Math.max(0, time));
@@ -117,6 +123,12 @@ export function transport(container, items, facets, signal, rows, review = null)
   }
   function start(video) {
     video.play().catch(error => {
+      if (error.name === 'NotAllowedError' && !video.muted && review) {
+        video.muted = true;
+        syncSound(players.indexOf(video));
+        video.play().catch(retry => { if (playing && retry.name !== 'AbortError') { pause(); toast(t('error')); } });
+        return;
+      }
       if (playing && error.name !== 'AbortError') { pause(); toast(t('error')); }
     });
   }
@@ -125,11 +137,12 @@ export function transport(container, items, facets, signal, rows, review = null)
     if (!extent) return;
     if (position >= extent) move(0);
     playing = true;
-    play.textContent = t('pause');
+    play.replaceChildren(icon('pause'), ' ', t('pause'));
     players.forEach((video, i) => { if (position < duration(i)) start(video); });
     animation = requestAnimationFrame(tick);
   }
   const play = button(t('play'), toggle);
+  play.replaceChildren(icon('play'), ' ', t('play'));
   const speed = el('select');
   speed.setAttribute('aria-label', t('speed'));
   const rate = players[0].playbackRate;

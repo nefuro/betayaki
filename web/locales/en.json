@@ -391,5 +391,7 @@
   "auto-landscapeHint": "Portrait videos side by side, landscape and square videos stacked.",
   "auto-portraitHint": "Use the arrangement that shows the videos larger as the space changes.",
   "stackedHint": "Place one video above the other.",
-  "side-by-sideHint": "Place the videos next to each other."
+  "side-by-sideHint": "Place the videos next to each other.",
+  "showUnchangedDiffFields": "Show unchanged fields",
+  "showUnchangedDiffFieldsHint": "Include unchanged fields in the differences panel."
 }
