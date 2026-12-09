@@ -122,6 +122,7 @@ input[type=range] { width: 6rem; padding: 0; accent-color: var(--accent); }
 @media (prefers-color-scheme: light) {
   .verdict-controls button:first-child[aria-pressed=true], .verdict-controls button:nth-child(2)[aria-pressed=true] { color: #fff; }
 }
+.verdict-controls button[aria-pressed=true] kbd { color: inherit; }
 .panel > input { width: 100%; margin: var(--sm) 0; }
 .panel .chips { margin-top: var(--sm); }
 kbd { margin-inline-start: var(--xs); color: var(--muted); font-size: var(--label); }
