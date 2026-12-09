@@ -270,6 +270,20 @@ class Assets:
 
     def detail(self, item, query):
         aid = item["id"]
+        item["attributes"] = [row[0] for row in self.conn.execute(
+            "SELECT name FROM asset_attribute WHERE asset_id=? ORDER BY name COLLATE NOCASE,name", (aid,))]
+        item["attribute_source"] = None
+        if item["kind"] != "still":
+            source = self.conn.execute("""WITH RECURSIVE ancestry(id,parent_id,kind,root,relpath,depth) AS (
+                SELECT id,parent_id,kind,root,relpath,0 FROM asset WHERE id=?
+                UNION ALL SELECT a.id,a.parent_id,a.kind,a.root,a.relpath,ancestry.depth+1 FROM asset a
+                    JOIN ancestry ON a.id=ancestry.parent_id WHERE ancestry.depth<4
+            ) SELECT id,root,relpath FROM ancestry WHERE kind='still' ORDER BY depth LIMIT 1""", (aid,)).fetchone()
+            if source:
+                item["attribute_source"] = {"id": source["id"], "relpath": source["relpath"]}
+                item["attributes"] = [row[0] for row in self.conn.execute(
+                    "SELECT name FROM asset_attribute WHERE asset_id=? ORDER BY name COLLATE NOCASE,name",
+                    (source["id"],))]
         recipes = self.rows("SELECT * FROM recipe WHERE id=?", item["recipe_id"])
         item["recipe"] = recipes[0] if recipes else None
         for recipe in recipes:

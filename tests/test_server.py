@@ -270,7 +270,6 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.data(source)["flags"], [])
         with closing(db.connect(self.config.ledger_path)) as conn:
             conn.execute("UPDATE asset SET parent_id=? WHERE id=?", (self.still, self.long))
-            conn.commit()
         long = f"/api/assets/{self.long}/verdict"
         write(long, "POST", {"outcome": "reject", "reasons": [{"code": "still_low_quality", "segment_idx": 0}]})
         write(verdict, "POST", {"outcome": "reject"})
@@ -976,6 +975,40 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(history[0]["reasons"][0]["code"], "still_broken_hands")
         self.assertEqual(self.request(route, "DELETE", headers=headers)[0], 200)
         self.assertEqual(self.data(f"/api/assets/{self.still}")["latest_verdict"]["passed"], 1)
+
+
+    def test_attribute_routes_and_details(self):
+        route = f"/api/assets/{self.still}/attributes/Soft%20Light"
+        self.assertEqual(self.request(route, "PUT", {}, {"Content-Type": "application/json"})[0], 200)
+        self.assertEqual(self.request(f"/api/assets/{self.still}/attributes/soft%20light", "PUT", {},
+                                      {"Content-Type": "application/json"})[0], 200)
+        status, _, body = self.request(f"/api/assets/{self.still}/attributes/%E5%B1%9E%E6%80%A7", "PUT", {},
+                                       {"Content-Type": "application/json"})
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["attributes"], ["Soft Light", "属性"])
+        listing = self.data("/api/attributes")
+        self.assertEqual(listing, [{"name": "Soft Light", "count": 1}, {"name": "属性", "count": 1}])
+        detail = self.data(f"/api/assets/{self.still}")
+        self.assertEqual(detail["attributes"], ["Soft Light", "属性"])
+        self.assertIsNone(detail["attribute_source"])
+        clip = self.data(f"/api/assets/{self.clip}")
+        self.assertEqual(clip["attributes"], detail["attributes"])
+        self.assertEqual(clip["attribute_source"], {"id": self.still, "relpath": "sample.png"})
+        with closing(db.connect(self.config.ledger_path)) as conn:
+            conn.execute("UPDATE asset SET parent_id=? WHERE id=?", (self.still, self.long))
+            conn.commit()
+        longform = self.data(f"/api/assets/{self.long}")
+        self.assertEqual(longform["attributes"], detail["attributes"])
+        self.assertEqual(longform["attribute_source"]["id"], self.still)
+        self.assertEqual(self.request(f"/api/assets/{self.still}/attributes/Soft%20Light", "DELETE", {},
+                                      {"Content-Type": "application/json"})[0], 200)
+        self.assertEqual(self.data(f"/api/assets/{self.still}")["attributes"], ["属性"])
+
+    def test_attributes_refuse_video(self):
+        status, _, body = self.request(f"/api/assets/{self.clip}/attributes/nope", "PUT", {},
+                                       {"Content-Type": "application/json"})
+        self.assertEqual(status, 400)
+        self.assertEqual(json.loads(body)["error"], "attributesRequireStill")
 
 
 class LocaleTest(unittest.TestCase):
