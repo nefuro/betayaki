@@ -6,6 +6,12 @@ export function el(tag, text, className) {
   if (className) node.className = className;
   return node;
 }
+export function icon(name) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg','svg');
+  svg.setAttribute('aria-hidden','true'); svg.setAttribute('fill','currentColor'); svg.setAttribute('width','1em'); svg.setAttribute('height','1em'); svg.setAttribute('viewBox','0 0 16 16');
+  const path = document.createElementNS(svg.namespaceURI,'path');
+  path.setAttribute('d', name === 'pause' ? 'M3 2h4v12H3zM9 2h4v12H9z' : 'M4 2v12l10-6z'); svg.append(path); return svg;
+}
 export function link(label, href) {
   const a = el('a', label);
   a.href = href;

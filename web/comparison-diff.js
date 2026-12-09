@@ -19,36 +19,49 @@ export function tagDiff(left, right) {
   });
 }
 
+// Sparse LCS reconstruction shared by wordDiff and prompt tag alignment.
+function lcs(a, b) {
+  const positions = new Map();
+  b.forEach((token, i) => { if (!positions.has(token)) positions.set(token, []); positions.get(token).push(i); });
+  const ends = [];
+  a.forEach((token, i) => {
+    for (const j of (positions.get(token) || []).slice().reverse()) {
+      let low = 0, high = ends.length;
+      while (low < high) { const mid = (low + high) >>> 1; if (ends[mid].j < j) low = mid + 1; else high = mid; }
+      ends[low] = {i, j, previous: ends[low - 1]};
+    }
+  });
+  const pairs = [];
+  for (let node = ends.at(-1); node; node = node.previous) pairs.push([node.i, node.j]);
+  return pairs.reverse();
+}
+
+export function alignTags(left, right) {
+  const a = promptTags(left), b = promptTags(right), common = lcs(a, b);
+  const rows = []; let ai = 0, bi = 0;
+  function cell(text, mark) { return {text, mark}; }
+  function gap(aEnd, bEnd) {
+    const removed = a.slice(ai, aEnd), added = b.slice(bi, bEnd);
+    const commonSet = new Set(a);
+    const moved = new Set(b.filter(tag => commonSet.has(tag)));
+    const count = Math.max(removed.length, added.length);
+    for (let n=0; n<count; n++) {
+      const l = removed[n], r = added[n];
+      rows.push([l == null ? null : cell(l, moved.has(l) ? 'move' : 'del'), r == null ? null : cell(r, moved.has(r) ? 'move' : 'add')]);
+    }
+  }
+  for (const [i,j] of common) { gap(i,j); rows.push([cell(a[i], ''), cell(b[j], '')]); ai=i+1; bi=j+1; }
+  gap(a.length,b.length);
+  return rows;
+}
+
 // Find a longest common sequence of words; retain whitespace from each original.
 export function wordDiff(left, right) {
   const sides = [left, right].map(text => (text || '').match(/\s+|\S+/g) || []);
   const words = sides.map(tokens => tokens.filter(token => token.trim()));
   const [a, b] = words;
   const common = [new Set(), new Set()];
-  // Sparse longest-common-subsequence reconstruction, matching duplicate words in order.
-  const positions = new Map();
-  b.forEach((word, i) => {
-    if (!positions.has(word)) positions.set(word, []);
-    positions.get(word).push(i);
-  });
-  const ends = [];
-  a.forEach((word, i) => {
-    const matches = positions.get(word) || [];
-    for (let n = matches.length - 1; n >= 0; n--) {
-      const j = matches[n];
-      let low = 0, high = ends.length;
-      while (low < high) {
-        const mid = (low + high) >>> 1;
-        if (ends[mid].j < j) low = mid + 1;
-        else high = mid;
-      }
-      ends[low] = {i, j, previous: ends[low - 1]};
-    }
-  });
-  for (let node = ends.at(-1); node; node = node.previous) {
-    common[0].add(node.i);
-    common[1].add(node.j);
-  }
+  for (const [i,j] of lcs(a,b)) { common[0].add(i); common[1].add(j); }
   return sides.map((tokens, side) => {
     let index = 0;
     return tokens.map(text => ({text, mark: !text.trim() || common[side].has(index++) ? '' : side ? 'add' : 'del'}));
