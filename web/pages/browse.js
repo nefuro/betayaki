@@ -15,6 +15,8 @@ export async function render(container, params, signal) {
   if (signal.aborted) return;
   const marks = await api('reasons', {}, {signal});
   if (signal.aborted) return;
+  const attributes = await api('attributes', {}, {signal});
+  if (signal.aborted) return;
   const {group, panel, visibility} = savedFilters(meta, saved, marks, signal);
   container.className = 'browse-layout';
   const content = el('div', null, 'browse-content');
@@ -64,6 +66,7 @@ export async function render(container, params, signal) {
   }
   if (meta.roots.length > 1) select('root', t('root'), meta.roots.map(r => [r,r]));
   select('subject', t('subject'), meta.subjects.filter(Boolean).map(s => [s, s]));
+  select('attribute', t('attribute'), attributes.map(row => [row.name, `${row.name} (${number(row.count)})`]));
   const folder = select('folder', t('folder'), []);
   function showFolders(rows) {
     folder.parentElement.hidden = rows.length < 2;

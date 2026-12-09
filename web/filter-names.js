@@ -4,7 +4,7 @@ export {default as FILTER_NAME_KEYS} from './filter-name-keys.json' with {type: 
 
 const order = ('kind subject folder root reviewed passed outcome flag noflag reason missing status tag polarity model lora steps cfg ' +
   'sampler scheduler size seed method preset asset day offset_minutes source_tag source_model source_lora ' +
-  'raw_key raw_value cohort template_name template facet value changed pair condition parent q').split(' ');
+  'raw_key raw_value cohort template_name template facet value changed pair condition parent attribute q').split(' ');
 
 export function filterLabels(query, marks) {
   const params = new URLSearchParams(query);
