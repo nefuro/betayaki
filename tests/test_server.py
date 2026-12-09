@@ -270,6 +270,7 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.data(source)["flags"], [])
         with closing(db.connect(self.config.ledger_path)) as conn:
             conn.execute("UPDATE asset SET parent_id=? WHERE id=?", (self.still, self.long))
+            conn.commit()
         long = f"/api/assets/{self.long}/verdict"
         write(long, "POST", {"outcome": "reject", "reasons": [{"code": "still_low_quality", "segment_idx": 0}]})
         write(verdict, "POST", {"outcome": "reject"})
