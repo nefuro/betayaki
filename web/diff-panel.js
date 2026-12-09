@@ -92,7 +92,7 @@ export function comparisonLayout(area, sides, panel, items, players, signal) {
     const horizontal = axis === 'x';
     const extent = () => horizontal ? area.clientWidth : area.clientHeight;
     const divider = panelDivider(area, signal, {
-      axis, side: horizontal ? 'left' : 'bottom', min: 120,
+      axis, side: horizontal ? 'left' : 'bottom', min: 260,
       storageKey: horizontal ? 'diffPanelWidth' : 'diffPanelHeight',
       property: horizontal ? '--diff-width' : '--diff-height',
       initial: () => extent() * 0.4, maximum: () => extent() * 0.6 - gap,

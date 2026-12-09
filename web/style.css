@@ -318,7 +318,7 @@ body:has(.compare-players.portrait-pair) .position-label > :last-child { display
 .player-area .panel-divider[aria-orientation=horizontal] { grid-row: 2; grid-column: 1; align-items: center; cursor: row-resize; }
 .panel-divider[aria-orientation=horizontal]::after { width: 100%; height: 1px; }
 .player-area .panel-divider[hidden] { display: none; }
-.diff-panel { order: 1; }
+.diff-panel { order: 1; min-width: 260px; }
 .diff-panel, .diff-content { min-height: 0; flex: 1; display: flex; flex-direction: column; }
 .diff-content { display: block; overflow: auto; overflow-wrap: anywhere; background: var(--surface); padding: var(--sm); }
 .diff-heading { display: flex; flex-wrap: wrap; gap: var(--xs); align-items: center; }
