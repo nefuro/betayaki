@@ -15,9 +15,8 @@ export function icon(name) {
   svg.setAttribute('viewBox', '0 0 16 16');
   svg.style.verticalAlign = '-0.125em';
   const path = document.createElementNS(svg.namespaceURI, 'path');
-  path.setAttribute('d', name === 'pause'
-    ? 'M3 2h4v12H3zM9 2h4v12H9z'
-    : 'M4 2v12l10-6z');
+  path.setAttribute('d', name === 'check' ? 'M2 8l4 4L14 3l-1.4-1.2L6 9.5 3.3 6.7z' : name === 'pause'
+    ? 'M3 2h4v12H3zM9 2h4v12H9z' : 'M4 2v12l10-6z');
   svg.append(path);
   return svg;
 }

@@ -9,7 +9,7 @@ import {api, mutate, refreshMeta} from '../api.js';
 import {attributeSection, focusAttributeInput} from '../attributes.js';
 import {t} from '../i18n.js';
 import {canUndo, judge, rejectChoices, takeDraft, undo} from '../judgments.js';
-import {badge, compareMarks, button, el, filters, hash, link, number, reviewLink, shortcuts, toast, localTime} from '../ui.js';
+import {badge, compareMarks, button, el, filters, hash, icon, link, number, reviewLink, shortcuts, toast, localTime} from '../ui.js';
 
 export const INFO_COLUMN_WIDTHS = [420, 540, 640];
 
@@ -270,6 +270,14 @@ export async function render(container, params, signal) {
   const chosen = (previous?.reasons || []).map(r => ({code:r.code, segment_idx:r.segment_idx}));
   const inputs = {};
   const toggles = new Map();
+  const outcomeButtons = {pass:null, fail:null, reject:null};
+  function setOutcome(outcome) {
+    for (const [name, control] of Object.entries(outcomeButtons)) {
+      control.setAttribute('aria-pressed', String(name === outcome));
+      control.querySelector('svg')?.remove();
+      if (name === outcome) control.prepend(icon('check'), ' ');
+    }
+  }
   function save(outcome, reject_source = false) {
     const data = {outcome, reject_source, note: note.value, reasons: chosen};
     judge(item, params, data, () => {
@@ -282,6 +290,8 @@ export async function render(container, params, signal) {
   const pass = button(t('pass'), () => save('pass'), '1');
   const fail = button(t('fail'), () => save('fail'), '2');
   const reject = button(t('reject'), () => rejectChoices(item, reject, signal, both => save('reject', both)), '3');
+  Object.assign(outcomeButtons, {pass, fail, reject});
+  setOutcome(item.latest_verdict?.outcome);
   controls.append(pass, fail, reject);
   const redraw = [];
   const categories = [...meta.categories];

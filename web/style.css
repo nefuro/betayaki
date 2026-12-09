@@ -116,6 +116,12 @@ input[type=range] { width: 6rem; padding: 0; accent-color: var(--accent); }
 .verdict-controls button { padding: var(--md); font-weight: 650; }
 .verdict-controls button:first-child { color: var(--pass); }
 .verdict-controls button:nth-child(2) { color: var(--fail); }
+.verdict-controls button[aria-pressed=true] { color: var(--bg); background: var(--muted); border-color: var(--muted); }
+.verdict-controls button:first-child[aria-pressed=true] { color: #101214; background: var(--pass); border-color: var(--pass); }
+.verdict-controls button:nth-child(2)[aria-pressed=true] { color: #101214; background: var(--fail); border-color: var(--fail); }
+@media (prefers-color-scheme: light) {
+  .verdict-controls button:first-child[aria-pressed=true], .verdict-controls button:nth-child(2)[aria-pressed=true] { color: #fff; }
+}
 .panel > input { width: 100%; margin: var(--sm) 0; }
 .panel .chips { margin-top: var(--sm); }
 kbd { margin-inline-start: var(--xs); color: var(--muted); font-size: var(--label); }
