@@ -75,6 +75,10 @@ One still, clip or long video.
 | record_status | `full`, `partial` or `unknown`: how much of the settings could be recovered |
 | file_mtime, imported_at | |
 
+### asset_attribute
+
+Free-form attributes describe what a still shows. Names are trimmed, internal whitespace is collapsed, and names are unique without regard to letter case; the first spelling is kept. Only stills store rows. Clips and long videos derive their attributes by following `parent_id` to a source still, so edits apply immediately to every related video. The `name` index supports attribute counts and Browse filtering.
+
 ### recipe
 
 | Column | Meaning |
@@ -202,8 +206,8 @@ Importers placed in the user's `importers/` folder are loaded after the built-in
 
 ## Interface
 
-1. **Browse**: thumbnail grid filtered by kind, subject, review state and record status.
-2. **Review**: one asset at a time with its settings beside it. `1` pass, `2` fail, letter keys toggle reasons, `Enter` confirms and advances, arrow keys move, `u` undoes the last verdict.
+1. **Browse**: thumbnail grid filtered by kind, subject, review state, record status and attribute.
+2. **Review**: one asset at a time with its settings beside it. Stills have editable attributes; videos show inherited attributes and link to their source still. `F2` focuses the attribute input. `1` pass, `2` fail, letter keys toggle reasons, `Enter` confirms and advances, arrow keys move, `u` undoes the last verdict.
 3. **Long video**: player with the timeline beside it. The current segment is highlighted; clicking a segment seeks. Links to the source still and to each clip.
 4. **Compare**: two videos side by side with synchronised playback, their settings diffed, and a verdict.
 5. **Statistics**: the tables above; each row links to the assets behind it.

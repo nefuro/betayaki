@@ -91,6 +91,21 @@ class MoveTests(unittest.TestCase):
                 self.scan()
                 self.assertEqual(snapshot, list(self.conn.iterdump()))
 
+    def test_attributes_follow_move_and_undo(self):
+        source = db.upsert_asset(self.conn, "a", "source.png", kind="still", subject="", source="test")
+        dest = db.upsert_asset(self.conn, "b", "target.png", kind="still", subject="", source="test")
+        self.conn.execute("INSERT INTO asset_attribute(asset_id,name) VALUES (?,?)", (source, "Soft light"))
+        row = self.conn.execute("SELECT * FROM asset WHERE id=?", (source,)).fetchone()
+        reconcile.merge(self.conn, row, dest, "manual")
+        self.assertEqual([r[0] for r in self.conn.execute(
+            "SELECT name FROM asset_attribute WHERE asset_id=?", (dest,))], ["Soft light"])
+        move = self.conn.execute("SELECT id FROM asset_move").fetchone()[0]
+        restored = reconcile.undo_move(self.conn, move)
+        self.assertEqual([r[0] for r in self.conn.execute(
+            "SELECT name FROM asset_attribute WHERE asset_id=?", (restored,))], ["Soft light"])
+        self.assertEqual(self.conn.execute("SELECT count(*) FROM asset_attribute WHERE asset_id=?", (dest,)).fetchone()[0],
+                         0)
+
     def test_moving_rejection_to_reviewed_video(self):
         for name in ("source", "video", "copy"):
             (self.a / name).write_bytes(name.encode())

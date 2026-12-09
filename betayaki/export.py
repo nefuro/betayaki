@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from itertools import islice
 
 from . import stats
+from .attributes import source_still
 from .library import effective_roots
 
 
@@ -44,6 +45,12 @@ def _source(scope):
 def _record(conn, row):
     asset = {k: row[k] for k in ("root", "relpath", "kind", "subject", "folder")}
     asset["missing"] = row["missing_since"] is not None
+    source_id = row["id"]
+    if asset["kind"] != "still":
+        source = source_still(conn, row["id"])
+        source_id = source["id"] if source else None
+    asset["attributes"] = [r[0] for r in conn.execute(
+        "SELECT name FROM asset_attribute WHERE asset_id=? ORDER BY name COLLATE NOCASE,name", (source_id,))] if source_id else []
     verdict = dict(outcome=row["outcome"], passed=bool(row["passed"]), note=row["note"], created_at=row["created_at"])
     if row["caused_by_asset_id"] is not None:
         verdict["caused_by"] = dict(conn.execute("SELECT root,relpath FROM asset WHERE id=?",

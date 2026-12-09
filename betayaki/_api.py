@@ -3,6 +3,7 @@ import base64
 import json
 from urllib.parse import urlencode
 from . import db
+from .attributes import source_still
 from .paths import folder_sort_key
 from .stats import raw_path, utc_offset
 
@@ -13,7 +14,7 @@ _COLUMNS = (("kind", "a.kind"), ("subject", "a.subject"), ("root", "a.root"),
             ("template", "a.template_id"), ("asset", "a.id"))
 _RECIPE = ("model", "steps", "cfg", "sampler", "scheduler", "size", "seed", "method", "preset")
 _FILTER_KEYS = {key for key, _ in _COLUMNS} | set(_RECIPE) | {
-    "flag", "noflag", "passed", "missing", "day", "offset_minutes", "lora", "source_tag", "source_model", "source_lora",
+    "flag", "noflag", "passed", "missing", "day", "offset_minutes", "lora", "source_tag", "source_model", "source_lora", "attribute",
     "raw_key", "raw_value", "reviewed", "tag", "polarity", "cohort", "template_name", "facet",
     "value", "reason", "changed", "pair", "q", "sort", "dir",
 }
@@ -145,6 +146,10 @@ class Assets:
         if "lora" in query:
             terms.append("EXISTS (SELECT 1 FROM json_each(r.loras) WHERE json_extract(value,'$.name')=?)")
             values.append(query["lora"])
+        if "attribute" in query:
+            terms.append("EXISTS (SELECT 1 FROM asset_attribute aa WHERE aa.name=? AND aa.asset_id IN "
+                         "(a.id,a.parent_id,(SELECT parent_id FROM asset WHERE id=a.parent_id)))")
+            values.append(query["attribute"])
         if "source_tag" in query:
             terms.append("EXISTS (SELECT 1 FROM tag WHERE asset_id=a.parent_id AND negative=0 AND tag=?)")
             values.append(query["source_tag"])
@@ -270,6 +275,16 @@ class Assets:
 
     def detail(self, item, query):
         aid = item["id"]
+        item["attributes"] = [row[0] for row in self.conn.execute(
+            "SELECT name FROM asset_attribute WHERE asset_id=? ORDER BY name COLLATE NOCASE,name", (aid,))]
+        item["attribute_source"] = None
+        if item["kind"] != "still":
+            source = source_still(self.conn, aid)
+            if source:
+                item["attribute_source"] = {"id": source["id"], "relpath": source["relpath"]}
+                item["attributes"] = [row[0] for row in self.conn.execute(
+                    "SELECT name FROM asset_attribute WHERE asset_id=? ORDER BY name COLLATE NOCASE,name",
+                    (source["id"],))]
         recipes = self.rows("SELECT * FROM recipe WHERE id=?", item["recipe_id"])
         item["recipe"] = recipes[0] if recipes else None
         for recipe in recipes:

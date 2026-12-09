@@ -11,6 +11,16 @@ from .paths import folder_of
 from .importers.prompt import prompt_tags
 
 
+def normalize_attribute(text):
+    """Return a validated, whitespace-normalized attribute name."""
+    if not isinstance(text, str):
+        raise ValueError("invalidAttribute")
+    name = " ".join(text.split())
+    if not 1 <= len(name) <= 40 or "," in name:
+        raise ValueError("invalidAttribute")
+    return name
+
+
 _SCHEMA = """
 CREATE TABLE template (
     id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, segments TEXT
@@ -416,8 +426,20 @@ def _browse_sort(conn, locale, roots):
         conn.execute(f"CREATE INDEX asset_sort_{column} ON asset({column}, id)")
 
 
+def _asset_attribute(conn, locale, roots):
+    conn.execute("""CREATE TABLE asset_attribute (
+        asset_id INTEGER NOT NULL REFERENCES asset ON DELETE CASCADE,
+        name TEXT NOT NULL COLLATE NOCASE,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY(asset_id,name))""")
+    conn.execute("CREATE INDEX asset_attribute_name ON asset_attribute(name)")
+    conn.execute("""CREATE TRIGGER asset_attribute_stills_only BEFORE INSERT ON asset_attribute
+        WHEN (SELECT kind FROM asset WHERE id=NEW.asset_id) <> 'still'
+        BEGIN SELECT RAISE(ABORT,'attributes require a still'); END""")
+
+
 _MIGRATIONS = (_initial_schema, _file_size, _scan_files, _rescan_image_metadata, _comparison_ids,
-               _tag_positions, _asset_folders, _shared_marks, _mark_categories, _disabled_categories, _asset_presence, _identity, _saved_filters, _filter_bar, _outcomes, _linked_rejections, _library_roots, _browse_sort)
+               _tag_positions, _asset_folders, _shared_marks, _mark_categories, _disabled_categories, _asset_presence, _identity, _saved_filters, _filter_bar, _outcomes, _linked_rejections, _library_roots, _browse_sort, _asset_attribute)
 
 
 def init(conn, locale, roots=(), mark_categories=None):

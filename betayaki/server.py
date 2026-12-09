@@ -745,8 +745,36 @@ class _Handler(BaseHTTPRequestHandler):
                 if read and route == "/api/meta":
                     return self.respond(200, dict(assets.meta(config, params), can_manage_roots=not self.management_denial(), newest_backup=backup.newest_backup(config),
                                                   unresolved=len(reconcile.unresolved(conn))))
+                if read and route == "/api/attributes":
+                    rows = assets.rows("""SELECT aa.name,count(DISTINCT aa.asset_id) AS count
+                        FROM asset_attribute aa JOIN asset a ON a.id=aa.asset_id
+                        WHERE a.kind='still' GROUP BY aa.name ORDER BY count DESC,aa.name COLLATE NOCASE,aa.name""")
+                    return self.respond(200, rows)
                 if read and route == "/api/assets":
                     return self.respond(200, assets.page(params))
+                attribute = re.fullmatch(r"/api/assets/([0-9]+)/attributes/(.*)", route)
+                if attribute and self.command in ("PUT", "DELETE"):
+                    self.check_origin()
+                    aid = int(attribute[1])
+                    item = assets.one(aid)
+                    if not item:
+                        raise _Error(404)
+                    if item["kind"] != "still":
+                        return self.respond(400, {"error": "attributesRequireStill"})
+                    try:
+                        name = db.normalize_attribute(attribute[2])
+                    except ValueError:
+                        return self.respond(400, {"error": "invalidAttribute"})
+                    with conn:
+                        conn.execute("BEGIN IMMEDIATE")
+                        if self.command == "PUT":
+                            existing = conn.execute("SELECT name FROM asset_attribute WHERE name=? LIMIT 1", (name,)).fetchone()
+                            stored = existing[0] if existing else name
+                            conn.execute("INSERT OR IGNORE INTO asset_attribute(asset_id,name) VALUES (?,?)", (aid, stored))
+                        else:
+                            conn.execute("DELETE FROM asset_attribute WHERE asset_id=? AND name=?", (aid, name))
+                    return self.respond(200, {"attributes": [r[0] for r in conn.execute(
+                        "SELECT name FROM asset_attribute WHERE asset_id=? ORDER BY name COLLATE NOCASE,name", (aid,))]})
                 match = re.fullmatch(r"/(api/assets|media|thumb)/([0-9]+)(/verdict|/flags/unfit_video_source)?", route)
                 if not match:
                     raise _Error(404)

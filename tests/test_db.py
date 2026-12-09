@@ -87,7 +87,24 @@ class LedgerTests(unittest.TestCase):
                 self.assertEqual(tuple(conn.execute("SELECT label, active FROM reason " + where).fetchone()),
                                  ("custom", 0))
                 self.assertEqual(conn.execute("SELECT count(*) FROM reason").fetchone()[0], 13)
-                self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 18)
+                self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 19)
+
+    def test_attribute_normalization(self):
+        self.assertEqual(db.normalize_attribute("  soft\t  light  "), "soft light")
+        for value in ("", "  ", "a,b", "x" * 41, None):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                db.normalize_attribute(value)
+
+    def test_attribute_migration_preserves_existing_assets(self):
+        conn = db.connect(":memory:")
+        self.addCleanup(conn.close)
+        for migration in db._MIGRATIONS[:-1]:
+            migration(conn, "en", ())
+        conn.execute(f"PRAGMA user_version={len(db._MIGRATIONS) - 1}")
+        aid = db.upsert_asset(conn, "outputs", "kept.png", kind="still", subject="", source="test")
+        db.init(conn, "en")
+        self.assertEqual(conn.execute("SELECT relpath FROM asset WHERE id=?", (aid,)).fetchone()[0], "kept.png")
+        self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], len(db._MIGRATIONS))
 
     def test_upgrade_backfills_folders_once(self):
         old = db.connect(":memory:")

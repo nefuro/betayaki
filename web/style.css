@@ -382,3 +382,6 @@ body:has(.compare-players.portrait-pair) .position-label > :last-child { display
 .folder-chooser nav, .folder-entries { display: flex; gap: .35rem; flex-wrap: wrap; margin-block: .75rem; }
 .folder-entries { display: grid; max-height: 50vh; overflow: auto; }
 .folder-entries button { text-align: start; }
+.review-attributes .attribute-chip { display: inline-flex; align-items: center; gap: var(--xs); margin: 0 var(--xs) var(--xs) 0; padding: var(--xs); border: 1px solid var(--line); border-radius: 3px; }
+.review-attributes input { width: 100%; margin-top: var(--sm); }
+.review-attributes [role="alert"] { color: var(--fail); }

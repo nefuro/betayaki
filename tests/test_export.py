@@ -59,7 +59,11 @@ class ExportTest(unittest.TestCase):
         self.assertEqual(export.summary(self.conn, self.config, export.Scope(folder="second"))["unfit_video_sources"], [])
 
     def test_records_and_summary(self):
+        still_id = self.conn.execute("SELECT id FROM asset WHERE relpath='one.png'").fetchone()[0]
+        self.conn.execute("INSERT INTO asset_attribute(asset_id,name) VALUES (?,?)", (still_id, "Soft light"))
         video, still = map(json.loads, export.json_lines(self.conn, export.Scope()))
+        self.assertEqual(still["asset"]["attributes"], ["Soft light"])
+        self.assertEqual(video["asset"]["attributes"], ["Soft light"])
         self.assertEqual(still["history_count"], 2)
         self.assertEqual(still["recipe"]["loras"], [{"name": "sample", "weight": 1}])
         self.assertNotIn("raw", still["recipe"])

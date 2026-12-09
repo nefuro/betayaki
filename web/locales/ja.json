@@ -393,5 +393,12 @@
   "stackedHint": "動画を上下に配置します。",
   "side-by-sideHint": "動画を左右に配置します。",
   "showUnchangedDiffFields": "変更のない項目も表示",
-  "showUnchangedDiffFieldsHint": "差分パネルに変更のない項目も含めます。"
+  "showUnchangedDiffFieldsHint": "差分パネルに変更のない項目も含めます。",
+  "attribute": "属性",
+  "attributesFromSource": "元画像の属性",
+  "attributeSource": "元画像：",
+  "noAttributeSource": "台帳に元画像がありません。",
+  "addAttribute": "属性を入力して Enter",
+  "removeAttribute": "{name}を削除",
+  "invalidAttribute": "属性は1〜40文字で、カンマは使えません。"
 }
