@@ -13,7 +13,7 @@ _COLUMNS = (("kind", "a.kind"), ("subject", "a.subject"), ("root", "a.root"),
             ("template", "a.template_id"), ("asset", "a.id"))
 _RECIPE = ("model", "steps", "cfg", "sampler", "scheduler", "size", "seed", "method", "preset")
 _FILTER_KEYS = {key for key, _ in _COLUMNS} | set(_RECIPE) | {
-    "flag", "noflag", "passed", "missing", "day", "offset_minutes", "lora", "source_tag", "source_model", "source_lora",
+    "flag", "noflag", "passed", "missing", "day", "offset_minutes", "lora", "source_tag", "source_model", "source_lora", "attribute",
     "raw_key", "raw_value", "reviewed", "tag", "polarity", "cohort", "template_name", "facet",
     "value", "reason", "changed", "pair", "q", "sort", "dir",
 }
@@ -145,6 +145,14 @@ class Assets:
         if "lora" in query:
             terms.append("EXISTS (SELECT 1 FROM json_each(r.loras) WHERE json_extract(value,'$.name')=?)")
             values.append(query["lora"])
+        if "attribute" in query:
+            terms.append("EXISTS (SELECT 1 FROM asset_attribute aa WHERE aa.name=? AND aa.asset_id IN "
+                         "(WITH RECURSIVE ancestry(id,parent_id,kind,depth) AS ("
+                         "SELECT id,parent_id,kind,0 FROM asset WHERE id=a.id UNION ALL "
+                         "SELECT p.id,p.parent_id,p.kind,ancestry.depth+1 FROM asset p "
+                         "JOIN ancestry ON p.id=ancestry.parent_id WHERE ancestry.depth<4) "
+                         "SELECT id FROM ancestry WHERE kind='still'))")
+            values.append(query["attribute"])
         if "source_tag" in query:
             terms.append("EXISTS (SELECT 1 FROM tag WHERE asset_id=a.parent_id AND negative=0 AND tag=?)")
             values.append(query["source_tag"])

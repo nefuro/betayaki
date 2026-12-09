@@ -1001,6 +1001,10 @@ class ServerTest(unittest.TestCase):
         longform = self.data(f"/api/assets/{self.long}")
         self.assertEqual(longform["attributes"], detail["attributes"])
         self.assertEqual(longform["attribute_source"]["id"], self.still)
+        matches = self.data("/api/assets?attribute=Soft%20Light")
+        self.assertEqual({row["id"] for row in matches["items"]}, {self.still, self.clip, self.long})
+        self.assertEqual([row["id"] for row in self.data("/api/assets?attribute=Soft%20Light&kind=still")["items"]],
+                         [self.still])
         self.assertEqual(self.request(f"/api/assets/{self.still}/attributes/Soft%20Light", "DELETE", {},
                                       {"Content-Type": "application/json"})[0], 200)
         self.assertEqual(self.data(f"/api/assets/{self.still}")["attributes"], ["属性"])
