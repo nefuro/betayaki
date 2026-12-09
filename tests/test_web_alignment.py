@@ -27,6 +27,11 @@ class AlignmentTests(unittest.TestCase):
             [{"text": "end", "mark": ""}, {"text": "end", "mark": ""}],
         ])
 
+    def test_tag_diff_marks_removed_added_and_moved_tags(self):
+        rows = self.run_node("""import {tagDiff} from './web/comparison-diff.js'; console.log(JSON.stringify(tagDiff('a, b', 'b, c')));""")
+        self.assertEqual([tag["mark"] for tag in rows[0]], ["del", "move"])
+        self.assertEqual([tag["mark"] for tag in rows[1]], ["move", "add"])
+
     def test_moved_tags_are_marked_on_both_sides(self):
         rows = self.run_node("""import {alignTags} from './web/comparison-diff.js'; console.log(JSON.stringify(alignTags('a, b, c','b, a, c')));""")
         marks = [cell["mark"] for row in rows for cell in row if cell]

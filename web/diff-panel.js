@@ -52,7 +52,7 @@ function copyText(rows, title) {
       lines.push('− ' + (row.left ?? ''));
       lines.push('+ ' + (row.right ?? ''));
       if (row.numeric && row.left != null && row.right != null) {
-        lines.push(row.left + ' ↔ ' + row.right);
+        lines.push(row.left + ' → ' + row.right);
       }
     }
   }

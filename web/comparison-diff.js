@@ -9,6 +9,16 @@ export function promptTags(text) {
   return [...new Set(clean.split(/[,\n]|\bBREAK\b/).map(tag => tag.trim().replace(/\s+/g, ' ')).filter(Boolean))];
 }
 
+export function tagDiff(left, right) {
+  const tags = [left, right].map(promptTags);
+  return tags.map((side, i) => {
+    const positions = new Map(tags[1-i].map((tag, index) => [tag, index]));
+    return side.map((text, index) => ({
+      text, mark: !positions.has(text) ? (i ? 'add' : 'del') : positions.get(text) !== index ? 'move' : ''
+    }));
+  });
+}
+
 // Sparse LCS reconstruction shared by wordDiff and prompt tag alignment.
 function lcs(a, b) {
   const positions = new Map();
