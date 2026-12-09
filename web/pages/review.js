@@ -14,10 +14,10 @@ import {badge, compareMarks, button, el, filters, hash, link, number, reviewLink
 export const INFO_COLUMN_WIDTHS = [420, 540, 640];
 
 const columnPlans = [
-  [["related", "attributes", "settings", "prompt", "segment", "negative", "metrics", "history", "raw"]],
-  [["related", "attributes", "prompt", "negative"], ["settings", "segment", "metrics", "history", "raw"]],
-  [["related", "attributes", "history"], ["settings", "metrics"], ["prompt", "segment", "negative", "raw"]],
-  [["related", "attributes"], ["settings", "metrics"], ["prompt", "negative"], ["segment", "history", "raw"]]
+  [["attributes", "related", "settings", "prompt", "segment", "negative", "metrics", "history", "raw"]],
+  [["attributes", "related", "prompt", "negative"], ["settings", "segment", "metrics", "history", "raw"]],
+  [["attributes", "related", "history"], ["settings", "metrics"], ["prompt", "segment", "negative", "raw"]],
+  [["attributes", "related"], ["settings", "metrics"], ["prompt", "negative"], ["segment", "history", "raw"]]
 ];
 
 function arrangeInfo(info, sections, signal) {
@@ -458,7 +458,7 @@ export async function render(container, params, signal) {
     else if (key === '2') save('fail');
     else if (key === '3') reject.click();
     else if (key === 'c') newCategory.focus();
-    else if (key === 'F2' && item.kind === 'still') focusAttributeInput(panel);
+    else if (key === 'a' && item.kind === 'still') focusAttributeInput(panel);
     else if (key === 'g' || key === 'b') inputs[key === 'g' ? 'good' : 'bad'].focus();
     else if (key === 'ArrowLeft') go(item.previous);
     else if (key === 'ArrowRight') go(item.next);

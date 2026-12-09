@@ -6,7 +6,7 @@ export function attributeSection(item, signal) {
   const section = el('section', null, 'review-attributes');
   const title = item.kind === 'still' ? t('attribute') : t('attributesFromSource');
   const heading = el('h3', title);
-  if (item.kind === 'still') heading.append(el('kbd', 'F2'));
+  if (item.kind === 'still') heading.append(el('kbd', 'A'));
   section.append(heading);
   let names = [...(item.attributes || [])];
   const chips = el('div', null, 'chips');
@@ -20,17 +20,21 @@ export function attributeSection(item, signal) {
     for (const name of names) {
       if (item.kind === 'still') {
         const chip = el('span', null, 'attribute-chip');
-        chip.append(name, button(t('removeAttribute', {name}), async () => {
+        const remove = button('×', async () => {
           try {
             const result = await mutate(`assets/${item.id}/attributes/${encodeURIComponent(name)}`, 'DELETE', {});
             names = result.attributes;
             feedback.hidden = true;
             draw();
+            await refreshSuggestions();
           } catch (error) {
             feedback.textContent = t(error.reason || 'error');
             feedback.hidden = false;
           }
-        }));
+        });
+        remove.setAttribute('aria-label', t('removeAttribute', {name}));
+        remove.title = t('removeAttribute', {name});
+        chip.append(name, remove);
         chips.append(chip);
       } else {
         chips.append(el('span', name, 'chip'));
@@ -52,15 +56,24 @@ export function attributeSection(item, signal) {
   const input = el('input');
   input.type = 'text';
   input.setAttribute('aria-label', t('attribute'));
-  input.setAttribute('aria-keyshortcuts', 'F2');
+  input.setAttribute('aria-keyshortcuts', 'a');
   input.placeholder = t('addAttribute');
   input.setAttribute('list', `attribute-suggestions-${item.id}`);
   const suggestions = el('datalist');
   suggestions.id = `attribute-suggestions-${item.id}`;
   section.append(input, suggestions, feedback);
-  api('attributes', {}, {signal}).then(rows => {
-    if (!signal.aborted) suggestions.replaceChildren(...rows.map(row => new Option(row.name, row.name)));
-  }).catch(() => {});
+  async function refreshSuggestions() {
+    try {
+      const rows = await api('attributes', {}, {signal});
+      if (!signal.aborted) {
+        const existing = new Set(names.map(name => name.toLowerCase()));
+        suggestions.replaceChildren(...rows
+          .filter(row => !existing.has(row.name.toLowerCase()))
+          .map(row => new Option(row.name, row.name)));
+      }
+    } catch {}
+  }
+  refreshSuggestions();
 
   async function add(values) {
     const pending = values.split(',').map(value => value.trim()).filter(Boolean);
@@ -71,6 +84,7 @@ export function attributeSection(item, signal) {
         names = result.attributes;
         feedback.hidden = true;
         draw();
+        await refreshSuggestions();
       } catch (error) {
         feedback.textContent = t(error.reason || 'error');
         feedback.hidden = false;
@@ -88,7 +102,6 @@ export function attributeSection(item, signal) {
       add(input.value);
     }
   }, {signal});
-  input.dataset.shortcut = 'F2';
   return section;
 }
 

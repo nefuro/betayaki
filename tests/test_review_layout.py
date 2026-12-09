@@ -13,5 +13,5 @@ class ReviewLayoutTest(unittest.TestCase):
         for count, columns in zip((1, 2, 3, 4), plans, strict=True):
             with self.subTest(count=count):
                 self.assertEqual(len(columns), count)
-                self.assertEqual(columns[0][0], "related")
+                self.assertEqual(columns[0][0], "attributes")
                 self.assertCountEqual([name for column in columns for name in column], sections)
