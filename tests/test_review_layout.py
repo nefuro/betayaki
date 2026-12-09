@@ -8,7 +8,7 @@ class ReviewLayoutTest(unittest.TestCase):
         path = Path(__file__).resolve().parents[1] / "web" / "pages" / "review.js"
         declaration = path.read_text(encoding="utf-8").split("const columnPlans = ", 1)[1]
         plans, _ = json.JSONDecoder().raw_decode(declaration)
-        sections = ["settings", "prompt", "segment", "negative", "related", "metrics", "history", "raw"]
+        sections = ["settings", "prompt", "segment", "negative", "related", "attributes", "metrics", "history", "raw"]
         self.assertEqual(len(plans), 4)
         for count, columns in zip((1, 2, 3, 4), plans, strict=True):
             with self.subTest(count=count):

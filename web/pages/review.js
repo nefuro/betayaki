@@ -6,6 +6,7 @@ import {longVideo, videoLinks} from '../long-video.js';
 import {segmentName} from '../timeline.js';
 import {saveTemplate} from '../templates.js';
 import {api, mutate, refreshMeta} from '../api.js';
+import {attributeSection, focusAttributeInput} from '../attributes.js';
 import {t} from '../i18n.js';
 import {canUndo, judge, rejectChoices, takeDraft, undo} from '../judgments.js';
 import {badge, compareMarks, button, el, filters, hash, link, number, reviewLink, shortcuts, toast, localTime} from '../ui.js';
@@ -13,10 +14,10 @@ import {badge, compareMarks, button, el, filters, hash, link, number, reviewLink
 export const INFO_COLUMN_WIDTHS = [420, 540, 640];
 
 const columnPlans = [
-  [["related", "settings", "prompt", "segment", "negative", "metrics", "history", "raw"]],
-  [["related", "prompt", "negative"], ["settings", "segment", "metrics", "history", "raw"]],
-  [["related", "history"], ["settings", "metrics"], ["prompt", "segment", "negative", "raw"]],
-  [["related"], ["settings", "metrics"], ["prompt", "negative"], ["segment", "history", "raw"]]
+  [["related", "attributes", "settings", "prompt", "segment", "negative", "metrics", "history", "raw"]],
+  [["related", "attributes", "prompt", "negative"], ["settings", "segment", "metrics", "history", "raw"]],
+  [["related", "attributes", "history"], ["settings", "metrics"], ["prompt", "segment", "negative", "raw"]],
+  [["related", "attributes"], ["settings", "metrics"], ["prompt", "negative"], ["segment", "history", "raw"]]
 ];
 
 function arrangeInfo(info, sections, signal) {
@@ -404,6 +405,7 @@ export async function render(container, params, signal) {
     if (long && key === 'prompt') sections.segment = long.info;
   }
   const related = el('div', null, 'review-related');
+  sections.attributes = attributeSection(item, signal);
   if (item.kind === 'still') {
     const flag = item.flags.find(f => f.flag === 'unfit_video_source');
     const label = el('label');
@@ -456,6 +458,7 @@ export async function render(container, params, signal) {
     else if (key === '2') save('fail');
     else if (key === '3') reject.click();
     else if (key === 'c') newCategory.focus();
+    else if (key === 'F2' && item.kind === 'still') focusAttributeInput(panel);
     else if (key === 'g' || key === 'b') inputs[key === 'g' ? 'good' : 'bad'].focus();
     else if (key === 'ArrowLeft') go(item.previous);
     else if (key === 'ArrowRight') go(item.next);

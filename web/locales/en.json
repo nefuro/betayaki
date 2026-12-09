@@ -393,5 +393,12 @@
   "stackedHint": "Place one video above the other.",
   "side-by-sideHint": "Place the videos next to each other.",
   "showUnchangedDiffFields": "Show unchanged fields",
-  "showUnchangedDiffFieldsHint": "Include unchanged fields in the differences panel."
+  "showUnchangedDiffFieldsHint": "Include unchanged fields in the differences panel.",
+  "attribute": "Attribute",
+  "attributesFromSource": "Attributes from source still",
+  "attributeSource": "Source still:",
+  "noAttributeSource": "No source still is available in the ledger.",
+  "addAttribute": "Type an attribute and press Enter",
+  "removeAttribute": "Remove {name}",
+  "invalidAttribute": "Use 1–40 characters without commas."
 }
