@@ -3,8 +3,9 @@ from dataclasses import replace
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from .. import paths, record
+from .audio import read_audio
 from .base import Context, Record
-from .probe import probe
+from .probe import probe, probe_duration
 from .prompt import prompt_tags
 
 NAME = "sidecar"
@@ -24,8 +25,12 @@ def _existing(absolute, roots):
     return None
 
 
-def _media(absolute, roots):
+def _media(absolute, roots, kind=None):
     file = _existing(absolute, roots)
+    if file and kind == "track":
+        duration, _ = read_audio(file)
+        return dict(width=None, height=None, fps=None,
+                    duration_s=duration if duration is not None else probe_duration(file))
     if file:
         return probe(file)
     return dict(width=None, height=None, duration_s=None, fps=None)
@@ -38,11 +43,14 @@ def read(file: Path, ctx: Context) -> Record | None:
         ctx.warn(f"Invalid generation record: {exc}")
         return None
     params = raw.get("params") or {}
-    recipe = {k: raw.get(k) for k in ("prompt", "negative", "tool", "tool_sha256", "method", "preset")}
+    recipe = {k: raw.get(k) for k in ("prompt", "lyrics", "negative", "tool", "tool_sha256", "method", "preset")}
     for key, types in (("model", (str,)), ("steps", (int,)), ("cfg", (int, float)),
                        ("sampler", (str,)), ("scheduler", (str,)), ("seed", (int, str)), ("size", (str,))):
         if type(params.get(key)) in types:
             recipe[key] = params[key]
+    seconds = params.get("seconds")
+    if raw["kind"] == "track" and "size" not in recipe and type(seconds) in (int, float) and seconds > 0:
+        recipe["size"] = f"{seconds:g}s"
     loras = params.get("loras")
     if isinstance(loras, list):
         recipe["loras"] = [item for item in loras if isinstance(item, dict)
@@ -73,16 +81,20 @@ def read(file: Path, ctx: Context) -> Record | None:
         return absolute
 
     segments = []
-    for item in raw["segments"]:
+    for item in raw.get("segments") or []:
         seg = {k: item.get(k) for k in ("idx", "start_s", "end_s", "clip", "prompt", "seed", "extra")}
         seg["clip"] = reference(item, "clip")
         seg["facets"] = item.get("facets") or {}
         segments.append(seg)
     rec = Record(kind=raw["kind"], origin="standalone" if raw["kind"] == "clip" else None,
-                 target=target, parent=reference(raw, "source_image"), raw=raw, segments=segments,
-                 template=raw.get("template"), metrics=metrics, **recipe, **_media(target, roots))
-    rec.record_status = "full" if rec.model and all(s["prompt"].strip() for s in segments) else "partial"
-    if rec.kind == "still":
+                 target=target, parent=None if raw["kind"] == "track" else reference(raw, "source_image"), raw=raw, segments=segments,
+                 template=raw.get("template"), metrics=metrics, **recipe, **_media(target, roots, raw["kind"]))
+    if rec.kind == "track":
+        has_prompt = (rec.prompt or "").strip()
+    else:
+        has_prompt = all(s["prompt"].strip() for s in segments)
+    rec.record_status = "full" if rec.model and has_prompt else "partial"
+    if rec.kind in ("still", "track"):
         rec.tags = prompt_tags(rec.prompt, rec.negative)
     target_key = paths.resolve(target, roots)
     for seg in segments:

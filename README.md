@@ -44,6 +44,7 @@ betayaki does not generate anything. Generate with whatever you already use; bet
 | Source | How |
 |---|---|
 | ComfyUI | Reads the workflow embedded in each PNG |
+| ComfyUI audio | Reads the workflow embedded in FLAC, MP3 and Ogg (Opus or Vorbis) files. Other audio files are listed without settings unless a run-time record supplies them. |
 | SwarmUI | Reads the parameters embedded in each image |
 | AUTOMATIC1111 / Forge | Reads the `parameters` text embedded in each PNG |
 | Your own scripts | Call the bundled one-file writer at the end of a run; it writes a small JSON record beside the output |
@@ -54,7 +55,7 @@ betayaki does not generate anything. Generate with whatever you already use; bet
 - Python 3.11 or newer. No third-party packages.
 - A Chromium-based browser (Chrome, Edge, Brave, Arc, …).
 - Windows, macOS or Linux.
-- Optional: `ffprobe` on the PATH, for video duration and frame rate.
+- Optional: `ffprobe` on the PATH, for video duration and frame rate, and for audio duration when the file header does not give it.
 
 ## Design
 

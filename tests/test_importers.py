@@ -1,4 +1,5 @@
 import json
+import os
 import struct
 import subprocess
 import sys
@@ -17,6 +18,9 @@ from betayaki.importers import a1111_png, comfyui_png, swarmui
 from betayaki.importers.probe import probe
 from betayaki.importers.base import Record, Report, condition_key, scan
 from betayaki.importers.png import read_png
+
+
+from test_audio import flac, id3, mp3, ogg, wav
 
 
 def chunk(kind, payload):
@@ -48,6 +52,16 @@ def graph():
     }
 
 
+def audio_graph():
+    data = graph()
+    data.update(save=node("SaveAudioMP3", audio=["decode", 0], filename_prefix="music"),
+                decode=node("VAEDecodeAudio", samples=["sample", 0]),
+                pos=node("TextEncodeAceStepAudio", tags="pop, bright", lyrics="verse"),
+                neg=node("ConditioningZeroOut", conditioning=["pos", 0]),
+                latent=node("EmptyAceStepLatentAudio", seconds=120.0))
+    return data
+
+
 class ImportTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -65,6 +79,123 @@ class ImportTests(unittest.TestCase):
     def write_graph(self, data):
         png(self.file, chunk(b"tEXt", b"prompt\0" + json.dumps(data).encode()))
         return comfyui_png.read(self.file, None)
+
+    def test_audio_import(self):
+        flac(self.root / "one.flac")
+        mp3(self.root / "two.mp3")
+        for suffix in ("opus", "oga", "ogg"):
+            ogg(self.root / ("three." + suffix), opus=suffix == "opus")
+        wav(self.root / "four.WAV")
+        report = scan(self.conn, self.config)
+        self.assertEqual((report.imported, report.failed), (6, 0))
+        for row in self.conn.execute("SELECT * FROM asset"):
+            self.assertEqual((row["kind"], row["source"], row["record_status"]), ("track", "audio", "unknown"))
+            self.assertGreater(row["duration_s"], 0)
+            self.assertIsNone(row["condition_key"])
+        self.assertEqual(scan(self.conn, self.config).unchanged, 6)
+        verdict = db.add_verdict(self.conn, row["id"], True)
+        self.assertEqual(scan(self.conn, self.config, full=True).imported, 6)
+        self.assertEqual(self.conn.execute("SELECT asset_id FROM verdict WHERE id=?", (verdict,)).fetchone()[0],
+                         row["id"])
+
+    def test_embedded_audio_settings(self):
+        for seed, suffix in enumerate(("flac", "mp3", "opus", "ogg")):
+            data = audio_graph()
+            data["sample"]["inputs"]["seed"] = seed
+            tags = {"prompt": json.dumps(data)}
+            file = self.root / f"{seed}.{suffix}"
+            if suffix == "flac":
+                flac(file, tags)
+            elif suffix == "mp3":
+                mp3(file, id3(tags))
+            else:
+                ogg(file, tags, opus=suffix == "opus")
+        self.assertEqual(scan(self.conn, self.config).imported, 4)
+        keys = set()
+        for row in self.conn.execute("SELECT * FROM asset a JOIN recipe r ON r.id=a.recipe_id"):
+            self.assertEqual((row["prompt"], row["lyrics"], row["size"], row["record_status"]),
+                             ("pop, bright", "verse", "120s", "full"))
+            self.assertEqual((row["model"], row["seed"], row["steps"], row["cfg"], row["sampler"], row["scheduler"]),
+                             ("model", Path(row["relpath"]).stem, 12, 4.5, "sample", "normal"))
+            keys.add(row["condition_key"])
+        self.assertEqual(len(keys), 1)
+        self.assertNotIn(None, keys)
+        self.assertEqual(dict(self.conn.execute("SELECT tag,count(*) FROM tag GROUP BY tag")), {"pop": 4, "bright": 4})
+
+    def test_damaged_audio_is_indexed(self):
+        (self.root / "short.ogg").write_bytes(b"OggS")
+        (self.root / "text.flac").write_text("plain text", encoding="utf8")
+        with patch("shutil.which", return_value=None):
+            report = scan(self.conn, self.config)
+        self.assertEqual((report.imported, report.failed), (2, 0))
+        rows = self.conn.execute("SELECT kind,record_status,duration_s FROM asset")
+        self.assertEqual([tuple(row) for row in rows], [("track", "unknown", None)] * 2)
+
+    def test_audio_user_importer(self):
+        self.config.importers_path.mkdir()
+        (self.config.importers_path / "custom.py").write_text(
+            "from betayaki.importers.base import Record\nNAME = 'custom'\n"
+            "def claims(relpath):\n    return relpath.suffix == '.flac'\n"
+            "def read(file, ctx):\n    if file.stem == 'one':\n        return Record(kind='track')\n",
+            encoding="utf8")
+        for name, prompt in (("one", "{}"), ("two", "invalid"), ("three", "[]")):
+            flac(self.root / (name + ".flac"), {"prompt": prompt})
+        self.assertEqual(scan(self.conn, self.config).imported, 3)
+        rows = dict(self.conn.execute("SELECT relpath,source FROM asset WHERE record_status='unknown'"))
+        self.assertEqual(rows, {"one.flac": "custom", "two.flac": "audio", "three.flac": "audio"})
+
+    def test_track_never_replaces_missing_image(self):
+        self.write_graph(graph())
+        self.assertEqual(scan(self.conn, self.config).imported, 1)
+        aid, = self.conn.execute("SELECT id FROM asset").fetchone()
+        db.add_verdict(self.conn, aid, True)
+        stamp = self.file.stat()
+        audio = self.file.rename(self.root / "track.flac")
+        flac(audio)
+        with audio.open("ab") as stream:
+            stream.truncate(stamp.st_size)
+        os.utime(audio, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        report = scan(self.conn, self.config)
+        self.assertEqual((report.moved, report.missing, report.failed), (0, 1, 0))
+        self.assertEqual(dict(self.conn.execute("SELECT kind,relpath FROM asset")),
+                         {"still": "image.png", "track": "track.flac"})
+
+    def test_track_sidecar_moves_with_audio(self):
+        folder = self.root / "original"
+        folder.mkdir()
+        file = folder / "song.flac"
+        flac(file, {"prompt": json.dumps(audio_graph())})
+        record.write(file, kind="track", prompt="record", lyrics="chorus", params={"seconds": 120, "model": "other"})
+        self.assertEqual(scan(self.conn, self.config).imported, 1)
+        aid, = self.conn.execute("SELECT id FROM asset").fetchone()
+        db.add_verdict(self.conn, aid, True)
+        folder.rename(self.root / "moved")
+        self.assertEqual(scan(self.conn, self.config).moved, 1)
+        row, = self.conn.execute("SELECT a.relpath,a.source,a.record_status,a.duration_s,r.model,r.prompt,"
+                                 "r.lyrics,r.size FROM asset a JOIN recipe r ON r.id=a.recipe_id "
+                                 "JOIN verdict v ON v.asset_id=a.id")
+        self.assertEqual(tuple(row), ("moved/song.flac", "sidecar", "full", 10, "other", "record", "chorus", "120s"))
+
+    def test_audio_graph(self):
+        data = audio_graph()
+        for linked in (False, True):
+            if linked:
+                for key in ("tags", "lyrics"):
+                    data[key] = node("StringPrimitive", value=data["pos"]["inputs"][key])
+                    data["pos"]["inputs"][key] = [key, 0]
+            rec = comfyui_png.graph_record(data, audio=True)
+            self.assertEqual((rec.kind, rec.record_status, rec.model, rec.seed, rec.steps, rec.cfg,
+                              rec.sampler, rec.scheduler, rec.size),
+                             ("track", "full", "model", 0, 12, 4.5, "sample", "normal", "120s"))
+            self.assertEqual((rec.prompt, rec.lyrics, rec.negative), ("pop, bright", "verse", None))
+            self.assertEqual(rec.tags, [("pop", False, 0), ("bright", False, 1)])
+        data.update(pos=node("CLIPTextEncode", text="music"), neg=node("CLIPTextEncode", text="noise"),
+                    latent=node("EmptyLatentAudio", seconds=47.6))
+        rec = comfyui_png.graph_record(data, audio=True)
+        self.assertEqual((rec.prompt, rec.lyrics, rec.negative, rec.size), ("music", None, "noise", "47.6s"))
+        del data["sample"]
+        rec = comfyui_png.graph_record(data, audio=True)
+        self.assertEqual((rec.record_status, rec.raw), ("partial", data))
 
     def test_chunks(self):
         utf = "線".encode()
@@ -128,10 +259,26 @@ class ImportTests(unittest.TestCase):
 
     def test_condition(self):
         a = Record(prompt="a b", seed=1)
+        self.assertEqual(condition_key(a), "f33b8b1ffdb67775567a2dfc7ee8721c434c4356cdfa44ccbd6a2584277e373b")
         b = Record(prompt="a\n  b", seed=2)
         self.assertEqual(condition_key(a), condition_key(b))
         b.prompt = "b"
         self.assertNotEqual(condition_key(a), condition_key(b))
+
+    def test_track_condition(self):
+        rec = Record(kind="track", seed=1)
+        self.assertIsNone(condition_key(rec))
+        rec.lyrics = "verse"
+        rec.size = "120s"
+        key = condition_key(rec)
+        self.assertIsNotNone(key)
+        rec.seed = 2
+        self.assertEqual(condition_key(rec), key)
+        rec.size = "60s"
+        self.assertNotEqual(condition_key(rec), key)
+        rec.size = "120s"
+        rec.lyrics = "chorus"
+        self.assertNotEqual(condition_key(rec), key)
 
     def test_equivalent_numbers(self):
         a = Record(prompt="p", cfg=7, steps=12.0, loras=[{"name": "a", "weight": 1}])

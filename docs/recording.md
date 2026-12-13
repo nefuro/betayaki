@@ -51,9 +51,27 @@ record.write(
 )
 ```
 
+## Record a music track
+
+Store the style tags in `prompt` and the requested length in `params["seconds"]`.
+
+```python
+from pathlib import Path
+from betayaki import record
+
+output = Path("outputs/project")
+record.write(
+    output / "song.flac",
+    kind="track",
+    prompt="synth pop, bright, 120 bpm",
+    lyrics="[verse]\n...\n[chorus]\n...",
+    params={"model": "sample", "steps": 50, "cfg": 5.0, "seed": 42, "seconds": 120},
+)
+```
+
 ## Interpret the result
 
-The required arguments are `final`, `kind` (`still`, `clip` or `longform`), and a nonempty `segments` sequence. A clip has exactly one segment. Each segment needs a unique integer `idx` and a string `prompt`.
+Every record requires `final` and `kind`. A track needs no segments. Stills, clips and long videos require a nonempty `segments` sequence. A clip has exactly one segment. Each segment needs a unique integer `idx` and a string `prompt`.
 
 All other inputs are optional. Record shared settings with `prompt`, `negative` and `params`. Use `source_image`, `template`, `method`, `preset`, `subject` or generation time in minutes (`gen_min`) when available. The writer normally records the calling script and its hash. Pass `tool` to identify a different script, or `stacklevel=2` when calling through a wrapper. Segment fields can include `start_s`, `end_s`, `clip`, `seed`, `facets` and `extra`.
 

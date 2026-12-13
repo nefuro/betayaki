@@ -30,6 +30,7 @@ class Record:
     loras: list = field(default_factory=list)
     prompt: str | None = None
     negative: str | None = None
+    lyrics: str | None = None
     tool: str | None = None
     tool_sha256: str | None = None
     method: str | None = None
@@ -81,14 +82,16 @@ def condition_key(record: Record) -> str | None:
         for seg in sorted(record.segments, key=lambda s: s["idx"]):
             segments.append((normalized(seg.get("prompt")), seg.get("facets", {})))
         settings.update(method=record.method, preset=record.preset, segments=segments)
-    if not (record.model or settings["prompt"] or any(p for p, _ in segments)):
+    if record.kind == "track":
+        settings["lyrics"] = normalized(record.lyrics)
+    if not (record.model or settings["prompt"] or settings.get("lyrics") or any(p for p, _ in segments)):
         return None
     data = json.dumps(settings, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(data.encode()).hexdigest()
 
 
 def load_importers(config):
-    from . import a1111_png, comfyui_png, sidecar, swarmui
+    from . import a1111_png, audio_file, comfyui_png, sidecar, swarmui
     modules = [sidecar, swarmui, a1111_png, comfyui_png]
     for path in sorted(config.importers_path.glob("*.py"), key=lambda p: p.name):
         name = "_betayaki_importer_" + hashlib.sha256(os.fsencode(path)).hexdigest()
@@ -103,6 +106,7 @@ def load_importers(config):
         except Exception as exc:
             sys.modules.pop(name, None)
             print(f"{path.name}: {exc}", file=sys.stderr)
+    modules.append(audio_file)
     return modules
 
 
@@ -166,7 +170,7 @@ def _store(conn, root, rel, rec, source, stat, refs):
         conn.execute("UPDATE asset SET fingerprint=? WHERE id=?", (value, asset))
     db.set_recipe(conn, asset, **{k: getattr(rec, k) for k in
                   ("model", "steps", "cfg", "sampler", "scheduler", "seed", "size", "loras",
-                   "prompt", "negative", "tool", "tool_sha256", "method", "preset", "raw")})
+                   "prompt", "negative", "lyrics", "tool", "tool_sha256", "method", "preset", "raw")})
     db.replace_tags(conn, asset, rec.tags)
     db.replace_metrics(conn, asset, rec.metrics)
     segments = []

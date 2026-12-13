@@ -18,6 +18,8 @@ betayaki/
   db.py            Ledger (SQLite): schema, migrations, helpers.
   importers/       One module per source. See "Importers".
     base.py          Importer protocol and the scan driver
+    audio.py         Duration and text tags from audio containers
+    audio_file.py    Music tracks with optional ComfyUI settings
     comfyui_png.py   Workflow embedded in PNG files
     a1111_png.py     `parameters` text embedded in PNG files
     swarmui.py       Parameters embedded by SwarmUI
@@ -179,7 +181,8 @@ Default music marks
 
 Rules:
 
-- Required: `final`, `kind`, and at least one segment with `idx` and `prompt` (exactly one for a clip). Everything else is optional and written as `null` when unknown.
+- Required: `final`, `kind`, and, except for tracks, at least one segment with `idx` and `prompt` (exactly one for a clip). Everything else is optional and written as `null` when unknown.
+- A track has an empty segment list and may include style tags in `prompt`, `lyrics` and requested length in `params.seconds`.
 - **A partial record beats no record.** An unusable optional value is written as `null` and named in a single warning line on stderr. Only an unusable required value or an unwritable folder prevents writing.
 - **Never interrupt generation.** No exception escapes; failure returns `None`.
 - The writer keeps the absolute paths and adds `final_name` and the optional `source_image_rel` and `clip_rel` fields. Relative paths start in the record's folder, use forward slashes and can include `..`. A reference on another drive or filesystem has a null relative path.
@@ -200,7 +203,7 @@ def read(file: pathlib.Path, ctx: Context) -> Record | None: ...
 
 `Record` is a plain dataclass mirroring the ledger: kind, recipe fields, tags, segments with facets, references to other files as absolute paths, metrics and record status. The scan driver in `importers/base.py` walks each root, offers every file to the importers in a fixed order, resolves references to assets, computes `condition_key` and writes the ledger in one transaction per file. A file nobody claims, or whose importer returns `None`, is skipped; images without readable settings are not indexed, which keeps extracted video frames out.
 
-Importers placed in the user's `importers/` folder are loaded after the built-in ones. This is where site-specific formats belong.
+Importers placed in the user's `importers/` folder are loaded before the built-in audio importer and after the other built-ins. Audio files are indexed even when settings are unavailable. This is where site-specific formats belong.
 
 `python -m betayaki import` prints how many files were imported, skipped and failed, with reasons.
 

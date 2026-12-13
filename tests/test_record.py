@@ -41,6 +41,17 @@ class RecordTests(unittest.TestCase):
         options.update(changes)
         return record.write(self.final, **options)
 
+    def test_track(self):
+        for lyrics in (None, "verse"):
+            path = record.write(self.final, kind="track", lyrics=lyrics)
+            data = record.load(path)
+            self.assertEqual((data["segments"], data["lyrics"]), ([], lyrics))
+            del data["segments"]
+            path.write_text(json.dumps(data), encoding="utf8")
+            self.assertEqual(record.load(path)["segments"], [])
+        self.assertIsNone(record.write(self.final, kind="clip"))
+        self.assertIsNone(record.write(self.final, kind="unknown"))
+
     def test_clip(self):
         path = self.write()
         self.assertEqual(path, self.folder / "final.mp4.betayaki.json")
