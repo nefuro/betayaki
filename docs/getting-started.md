@@ -73,6 +73,11 @@ Set filters in Browse, then choose **Review** to start with the first matching u
 | `u` | Undo the last verdict and return to its asset |
 | Escape | Leave a text field and resume shortcuts |
 | Space, `,`, `.` | Play or pause a long video, step to the previous or next segment |
+| Space | Play or pause music |
+| `,` / `.` | Seek back or forward five seconds |
+| `/` | Toggle looping |
+| `[` / `]` | Change playback speed (0.5×, 1×, 1.5×, 2×) |
+| Shift + a mark's letter or Shift + click | Pin the mark at the playhead |
 
 Stills and videos share visual marks. Music tracks have a separate list of marks, categories and shortcuts. Configure music keyword rules in `[music_mark_categories]` using the same format as `[mark_categories]`.
 

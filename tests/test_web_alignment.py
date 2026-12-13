@@ -21,7 +21,56 @@ class AlignmentTests(unittest.TestCase):
 
     def test_clock(self):
         self.assertEqual(self.run_node("""import {clock} from './web/ui.js';
-            console.log(JSON.stringify(clock(75.9)));"""), "1:15")
+            console.log(JSON.stringify([0, 59.9, 75, 3600].map(clock)));"""), ["0:00", "0:59", "1:15", "60:00"])
+
+    def test_waveform_peaks(self):
+        result = self.run_node("""import {peaks} from './web/waveform.js';
+            const channels = [Float32Array.of(0, 1, -1, 0.5), Float32Array.of(0, -0.25, 0.25, 2)];
+            console.log(JSON.stringify([[...peaks(channels, 2)], [...peaks(channels, 8)]]));""")
+        self.assertEqual(result, [[-0.25, 1, -1, 2],
+                                  [0, 0, 0, 0, 0, 0, -0.25, 1, -0.25, 1, -1, 0.25, -1, 0.25, 0.5, 2]])
+
+    def test_shift_shortcuts(self):
+        result = self.run_node("""import {shortcuts} from './web/ui.js';
+            let listener;
+            globalThis.document = {addEventListener(type, fn) { listener = fn; }};
+            const target = {closest() { return null; }};
+            const actions = [];
+            for (const shift of [true, false]) {
+              shortcuts(null, (key, element, shifted) => {
+                actions.push([shifted ? 'pin' : 'normal', key]);
+                return true;
+              }, {shift});
+              for (const key of ['V', ' ', '1', '.']) {
+                listener({key, shiftKey:true, target, preventDefault() {}});
+              }
+              listener({key:'v', shiftKey:false, target, preventDefault() {}});
+            }
+            console.log(JSON.stringify(actions));""")
+        self.assertEqual(result, [["pin", "v"], ["normal", "v"], ["normal", "v"]])
+
+    def test_track_pins(self):
+        result = self.run_node("""import {pinsOf, pinMark, toggleMark, unpin} from './web/mark-pins.js';
+            const chosen = [];
+            const states = [];
+            function record() {
+              states.push(chosen.map(r => r.position_s));
+            }
+            pinMark(chosen, 'a', -1);
+            record();
+            unpin(chosen, 'a', 0);
+            record();
+            pinMark(chosen, 'a', 12.34);
+            pinMark(chosen, 'a', 12.3);
+            record();
+            pinMark(chosen, 'a', 2);
+            states.push(pinsOf(chosen, 'a').map(r => r.position_s));
+            unpin(chosen, 'a', 2);
+            record();
+            toggleMark(chosen, 'a');
+            record();
+            console.log(JSON.stringify(states));""")
+        self.assertEqual(result, [[0], [None], [12.3], [2, 12.3], [12.3], []])
 
     def test_added_removed_and_unchanged_tags(self):
         rows = self.run_node("""import {alignTags} from './web/comparison-diff.js'; console.log(JSON.stringify(alignTags('one, old, end','one, new, end')));""")

@@ -3,7 +3,7 @@ import * as prefs from '../prefs.js';
 import {api} from '../api.js';
 import {t} from '../i18n.js';
 import {canUndo, judge, rejectChoices, undo} from '../judgments.js';
-import {badge, clock, markOptions, button, el, filters, hash, link, number, reviewLink, shortcuts} from '../ui.js';
+import {badge, clock, markOptions, button, el, filters, hash, link, number, reviewLink, shortcuts, toast} from '../ui.js';
 import {panelDivider} from '../divider.js';
 import {savedFilters} from '../saved-filters.js';
 import {filterLabels} from '../filter-names.js';
@@ -249,15 +249,44 @@ export async function render(container, params, signal) {
       more.disabled = false;
     }
   }
-  grid.onfocusin = e => {
+  const audio = new Audio();
+  let playing;
+  function stop() {
+    audio.pause();
+    playing?.classList.remove('playing');
+    playing = null;
+  }
+  audio.addEventListener('ended', stop, {signal});
+  signal.addEventListener('abort', stop, {once:true});
+  grid.addEventListener('focusout', e => {
+    if (playing && e.relatedTarget && !playing.contains(e.relatedTarget)) stop();
+  }, {signal});
+  grid.addEventListener('focusin', e => {
+    if (playing && !playing.contains(e.target)) stop();
     const old = grid.querySelector('[tabindex="0"]');
     if (old) old.tabIndex = -1;
     e.target.tabIndex = 0;
-  };
+  }, {signal});
   shortcuts(signal, (key, cell) => {
     if (key === 'u' && canUndo()) { undo(); return true; }
     const asset = byCell.get(cell);
     if (!asset) return false;
+    if (key === ' ' && asset.kind === 'track') {
+      const wasPlaying = playing === cell;
+      stop();
+      if (!wasPlaying) {
+        playing = cell;
+        cell.classList.add('playing');
+        audio.src = asset.media_url;
+        audio.currentTime = 0;
+        audio.play().catch(error => {
+          if (playing !== cell || error.name === 'AbortError') return;
+          stop();
+          toast(t('error'));
+        });
+      }
+      return true;
+    }
     if (['1','2','3'].includes(key)) {
       const outcome = {'1':'pass', '2':'fail', '3':'reject'}[key];
       const save = reject_source => judge(asset, params, {outcome, reject_source}, async () => {

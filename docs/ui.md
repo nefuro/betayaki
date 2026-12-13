@@ -77,6 +77,22 @@ Videos open paused alongside the one generated just before this one. Among earli
 
 Choose **Compare** beside a video from the same source to watch it alongside the video under review. Each sibling and each player shows its latest outcome and BAD marks, with segment numbers where available. Expand +N for more than six marks. The Include GOOD setting is remembered in this browser. By default, the video under review determines the arrangement. Portrait videos sit side by side and other videos stack. In Settings, choose automatic fitting for a portrait display or fix either arrangement. Drag the differences panel separator or use its arrow keys to resize it. Double-click to restore its default. Both players share playback controls. The timeline, marks and review keys still apply to the left video. Record a preference in the strip, open the full settings comparison, or press Escape to return to one player.
 
+## Music
+
+A track opens paused. Below the filename, click or drag the waveform, or use the seek slider. The waveform uses `--muted` ahead of the `--accent` playhead and `--text` behind it. A flat rail supports seeking while peaks are unavailable. Files larger than 150 MiB or longer than 30 minutes use this rail throughout playback to limit decoding memory. The transport shows the current time and length. Pinned marks follow, then scrolling lyrics with dimmed section headings and a copy button.
+
+| Music review key | Action |
+|---|---|
+| Space | Play or pause |
+| `,` / `.` | Seek back or forward five seconds |
+| `/` | Toggle looping |
+| `[` / `]` | Change playback speed (0.5×, 1×, 1.5×, 2×) |
+| Shift + a mark's letter or Shift + click | Pin the mark at the playhead |
+
+A plain mark applies to the whole track. Pinning replaces that selection with a position rounded to a tenth of a second. Pin again elsewhere to add a position. Click a tick (GOOD in `--pass`, BAD in `--fail`) or its listed time to seek. Removing the last pin keeps the whole-track mark. Toggling a selected mark removes all its pins. Saving and undoing preserve positions.
+
+Other takes lists tracks generated with the same settings and a different seed, newest first, with their verdicts and generation times. In Browse, press Space on a focused track to listen from the start. Press Space again or leave the cell to stop.
+
 ## Compare
 
 Two equally sized players with one shared transport (play, pause, seek, speed) and one shared timeline; settings shown as a diff table with only the differing rows expanded. `1` chooses the first video (top or left), `2` the second (bottom or right), and `0` records a draw.
