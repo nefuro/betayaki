@@ -38,6 +38,10 @@ class Config:
     mark_categories: dict[str, tuple[str, ...]] = field(default_factory=dict)
     backups_keep: int = 10
     log_path: Path | None = None
+    music_mark_categories: dict[str, tuple[str, ...]] = field(default_factory=dict)
+
+    def rules(self, domain):
+        return self.music_mark_categories if domain == "music" else self.mark_categories
 
 
 def default_path() -> Path:
@@ -106,6 +110,7 @@ def load(path: str | Path | None = None) -> Config:
     if samples < 1:
         raise ValueError("min_samples must be positive")
     categories = _get(data, "mark_categories", {})
+    music = _get(data, "music_mark_categories", {})
     keep = _get(data, "backups_keep", 10)
     if keep < 0:
         raise ValueError("backups_keep must be non-negative")
@@ -118,4 +123,5 @@ def load(path: str | Path | None = None) -> Config:
         path.parent / _get(data, "importers_path", "importers"),
         {name: _strings(categories, name, []) for name in categories}, keep,
         path.parent / _get(data, "log_path", "") if "log_path" in data else None,
+        music_mark_categories={name: _strings(music, name, []) for name in music},
     )

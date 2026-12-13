@@ -40,6 +40,11 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(list(config.load(path).mark_categories.items()),
                          [("motion", ("tilt", "pan")), ("camera", ("tilt",))])
 
+    def test_music_rules(self):
+        path = self.folder / "config.toml"
+        path.write_text('music_mark_categories.Vocal = ["voice"]', encoding="utf-8")
+        self.assertEqual(config.load(path).rules("music"), {"Vocal": ("voice",)})
+
     def test_invalid_config(self):
         path = self.folder / "config.toml"
         with self.assertRaisesRegex(FileNotFoundError, "config.example.toml"):
@@ -47,7 +52,7 @@ class ConfigTests(unittest.TestCase):
         for data, message in [
             ('locale = "other"', "locale"), ("min_samples = true", "min_samples"),
             ("mark_categories = []", "mark_categories"), ("mark_categories.motion = [1]", "motion"),
-            ("facets = [1]", "facets"), ("server.port = 'a'", "port"),
+            ("music_mark_categories.voice = [1]", "voice"), ("facets = [1]", "facets"), ("server.port = 'a'", "port"),
             ("server.manage_roots = 'invalid'", "manage_roots"),
             ("roots = ['a']", "roots"), ("ledger_path = 1", "ledger_path"),
             ("[[roots]]\nname=' '\npath='/outputs'", "root names"),
@@ -72,7 +77,7 @@ class ConfigTests(unittest.TestCase):
         for _ in range(2):
             result = subprocess.run([sys.executable, "-m", "betayaki", "init", "--config", str(path)],
                                     check=True, capture_output=True, text=True)
-            self.assertEqual(result.stdout.strip(), "19")
+            self.assertEqual(result.stdout.strip(), "20")
         self.assertTrue((self.folder / "data" / "ledger.sqlite").is_file())
 
 

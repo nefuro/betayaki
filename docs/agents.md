@@ -11,7 +11,7 @@ Run `python -m betayaki export --config config.toml --out digest` after importin
 | verdicts.jsonl | /api/agent/verdicts | One full latest verdict per reviewed asset, newest first |
 | marks.json | /api/agent/marks | All mark definitions, including unused and inactive entries, with scoped use counts |
 
-Routes are relative to the configured server base path. Use `--subject`, `--folder` and `--kind` for exact matches (still, clip or longform). All clip origins are included. Use `--since` for an inclusive ISO date or date-time threshold on the latest verdict, interpreting a missing offset as UTC. Without a date filter the asset totals include unreviewed assets. `--limit` changes only the size of the recent section (default 30, zero disables it). HTTP uses the same names without dashes. For example:
+Routes are relative to the configured server base path. Use `--subject`, `--folder` and `--kind` for exact matches (still, clip, longform or track). Unscoped exports cover stills and videos. Use `--kind track` to export music. All clip origins are included. Use `--since` for an inclusive ISO date or date-time threshold on the latest verdict, interpreting a missing offset as UTC. Without a date filter the asset totals include unreviewed assets. `--limit` changes only the size of the recent section (default 30, zero disables it). HTTP uses the same names without dashes. For example:
 
 ```python
 import json
@@ -32,9 +32,11 @@ with urlopen(base + "verdicts" + query) as response:
 
 ## Schema 1
 
+Mark definitions include `domain`. Verdict records include `marks[].domain` and nullable `marks[].position_s`. Track recipes include `recipe.lyrics`. Recent summaries keep up to 400 characters of lyrics.
+
 Within a schema version fields are only added. Consumers should ignore unknown fields. Check the summary's `schema` before interpreting companion files. All rates and shares are fractions. An undefined rate is null.
 
-- `generated_at` is the digest time with a UTC offset. `scope` contains subject, folder, kind, since and limit. Null filters mean unrestricted.
+- `generated_at` is the digest time with a UTC offset. `scope` contains subject, folder, kind, since and limit. An empty kind selects the visual domain.
 - `totals` has one row per represented kind with assets, reviewed, passed, rejected and pass_rate. The rate divides passes by passes plus fails. Rejections count as reviewed and contribute to mark frequencies.
 - `unfit_video_sources` lists each flagged source with root, relpath, subject, folder, causes (root and relpath of each rejected video), manual (a hand-set flag), and flagged_since (earliest active cause or hand-set timestamp, UTC). Subject, folder and kind filters apply to the source. A since filter includes sources with at least one active flag row created since that time, and returns all their current causes. The Markdown digest includes an Unfit video sources table.
 - `folders` groups the same counts by subject and folder. The good and bad arrays each list the three most frequent marks of that polarity, with code, label and count.

@@ -34,7 +34,7 @@ Generation is a lottery. The same prompt gives a good image with one seed and a 
 
 1. **Ledger.** Indexes stills, short video clips and long videos stitched from clips into one local database, each linked to the settings that produced it and to its parent (still → clip → long video). Files are never copied or moved.
 2. **Browse.** Shows every result next to its settings. A long video is shown with its timeline: which prompt drove which segment.
-3. **Review.** Pass or fail, a reason for failing picked from a list, and an optional note. Keyboard driven, a second or two per image.
+3. **Review.** Pass or fail, a reason for failing picked from a list, and an optional note. Keyboard driven, a second or two per image. Music tracks have their own review marks.
 4. **Statistics.** Pass rate per condition over a fixed set of seeds, and per ingredient: with this tag, model, LoRA or step count versus without it. For long videos, win and loss counts from side-by-side comparisons.
 
 betayaki does not generate anything. Generate with whatever you already use; betayaki reads the results.

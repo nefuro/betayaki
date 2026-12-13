@@ -43,7 +43,7 @@ def main():
     digest.add_argument("--out", required=True, type=Path)
     for option in ("config", "subject", "folder", "since"):
         digest.add_argument("--" + option)
-    digest.add_argument("--kind", choices=("still", "clip", "longform"))
+    digest.add_argument("--kind", choices=("still", "clip", "longform", "track"))
     digest.add_argument("--limit", type=int, default=30)
     importer = commands.add_parser("import")
     importer.add_argument("--config")
@@ -69,7 +69,8 @@ def main():
             parser.exit(2, f"{exc}\n")
     settings.ledger_path.parent.mkdir(parents=True, exist_ok=True)
     with closing(db.connect(settings.ledger_path)) as conn:
-        db.init(conn, settings.locale, effective_roots(conn, settings), settings.mark_categories)
+        db.init(conn, settings.locale, effective_roots(conn, settings), settings.mark_categories,
+                settings.music_mark_categories)
         if args.command == "init":
             print(conn.execute("PRAGMA user_version").fetchone()[0])
         else:

@@ -53,3 +53,7 @@ lighting = ["light", "shadow"]
 anatomy = ["hands", "face", "body"]
 motion = ["motion", "pacing"]
 continuity = ["seam"]
+
+# The same for marks on music tracks. Tracks have their own marks and categories.
+# [music_mark_categories]
+# Vocal = ["vocal", "voice"]

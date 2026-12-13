@@ -19,6 +19,10 @@ class AlignmentTests(unittest.TestCase):
         )
         return json.loads(result.stdout)
 
+    def test_clock(self):
+        self.assertEqual(self.run_node("""import {clock} from './web/ui.js';
+            console.log(JSON.stringify(clock(75.9)));"""), "1:15")
+
     def test_added_removed_and_unchanged_tags(self):
         rows = self.run_node("""import {alignTags} from './web/comparison-diff.js'; console.log(JSON.stringify(alignTags('one, old, end','one, new, end')));""")
         self.assertEqual(rows, [

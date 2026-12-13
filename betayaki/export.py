@@ -7,6 +7,7 @@ from itertools import islice
 
 from . import stats
 from .attributes import source_still
+from .db import domain_of
 from .library import effective_roots
 
 
@@ -19,13 +20,15 @@ class Scope:
     limit: int = 30
 
     def __post_init__(self):
-        if self.kind not in (None, "still", "clip", "longform") or self.limit < 0:
+        if self.kind not in (None, "still", "clip", "longform", "track") or self.limit < 0:
             raise ValueError("Invalid kind or negative recent limit")
         if self.since is not None:
             datetime.fromisoformat(self.since)
 
     def predicate(self):
         terms, args = ["1"], []
+        if self.kind is None:
+            terms.append("a.kind!='track'")
         for key in ("subject", "folder", "kind"):
             value = getattr(self, key)
             if value is not None:
@@ -46,7 +49,7 @@ def _record(conn, row):
     asset = {k: row[k] for k in ("root", "relpath", "kind", "subject", "folder")}
     asset["missing"] = row["missing_since"] is not None
     source_id = row["id"]
-    if asset["kind"] != "still":
+    if asset["kind"] in ("clip", "longform"):
         source = source_still(conn, row["id"])
         source_id = source["id"] if source else None
     asset["attributes"] = [r[0] for r in conn.execute(
@@ -55,9 +58,9 @@ def _record(conn, row):
     if row["caused_by_asset_id"] is not None:
         verdict["caused_by"] = dict(conn.execute("SELECT root,relpath FROM asset WHERE id=?",
                                                  (row["caused_by_asset_id"],)).fetchone())
-    marks = [dict(m) for m in conn.execute("""SELECT code,label,polarity,category,segment_idx
+    marks = [dict(m) for m in conn.execute("""SELECT code,label,polarity,category,domain,segment_idx,position_s
         FROM verdict_reason JOIN reason ON reason_code=code WHERE verdict_id=?
-        ORDER BY code,segment_idx""", (row["vid"],))]
+        ORDER BY code,segment_idx,position_s""", (row["vid"],))]
     recipe = None
     if row["recipe_id"] is not None:
         recipe = dict(conn.execute("SELECT * FROM recipe WHERE id=?", (row["recipe_id"],)).fetchone())
@@ -65,7 +68,7 @@ def _record(conn, row):
         del recipe["id"]
         recipe["loras"] = json.loads(recipe["loras"] or "[]")
     segments = []
-    if asset["kind"] != "still":
+    if asset["kind"] in ("clip", "longform"):
         facets = defaultdict(dict)
         for idx, key, value in conn.execute("SELECT idx,key,value FROM segment_facet WHERE asset_id=? "
                                             "ORDER BY idx,key", (row["id"],)):
@@ -111,7 +114,8 @@ def marks(conn, scope=Scope()):
     for _, _, code, count in _mark_counts(conn, scope):
         counts[code] += count
     rows = [dict(r, count=counts[r["code"]], share=stats._rate(counts[r["code"]], reviewed))
-            for r in conn.execute("SELECT code,label,polarity,category FROM reason ORDER BY code")]
+            for r in conn.execute("SELECT code,label,polarity,category,domain FROM reason WHERE domain=? ORDER BY code",
+                                  (domain_of(scope.kind),))]
     return sorted(rows, key=lambda r: -r["count"])
 
 
@@ -178,7 +182,7 @@ def summary(conn, config, scope=Scope()):
     recent = list(islice(verdicts(conn, scope, config=config), min(scope.limit, 2**63-1)))
     for record in recent:
         for part in [record["recipe"], *record["segments"]]:
-            for key in ("prompt", "negative"):
+            for key in ("prompt", "negative", "lyrics"):
                 if part and part.get(key):
                     part[key] = part[key][:400]
     where, args = replace(scope, since=None).predicate()

@@ -29,11 +29,16 @@ export function hash(page, params) {
   const search = new URLSearchParams(params).toString();
   return '#' + page + (search ? '?' + search : '');
 }
+export function clock(seconds) {
+  const whole = Math.floor(seconds);
+  return Math.floor(whole / 60) + ':' + String(whole % 60).padStart(2, '0');
+}
+
 export function badge(verdict) {
   const node = verdict == null ? el('span', t('pending'), 'badge') :
     el('span', t(verdict.outcome), 'badge ' + verdict.outcome);
   for (const r of verdict?.reasons || []) {
-    const label = r.label + (r.segment_idx == null ? '' : ' · ' + t('segmentNumber', {idx:number(r.segment_idx)}));
+    const label = r.label + (r.position_s != null ? ' · ' + clock(r.position_s) : r.segment_idx == null ? '' : ' · ' + t('segmentNumber', {idx:number(r.segment_idx)}));
     node.append(' ', el('small', label, 'mark ' + r.polarity));
   }
   return node;
@@ -122,7 +127,7 @@ export function number(n) {
 
 export function filters(params) {
   const copy = new URLSearchParams(params);
-  for (const key of ['saved', 'id', 'queue', 'after', 'limit', 'level', 'segment']) copy.delete(key);
+  for (const key of ['saved', 'id', 'queue', 'after', 'limit', 'level', 'segment', 'domain']) copy.delete(key);
   return copy;
 }
 

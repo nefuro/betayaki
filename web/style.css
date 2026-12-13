@@ -392,3 +392,12 @@ body:has(.compare-players.portrait-pair) .position-label > :last-child { display
 .review-attributes .attribute-chip { display: inline-flex; align-items: center; gap: var(--xs); margin: 0 var(--xs) var(--xs) 0; padding: var(--xs); border: 1px solid var(--line); border-radius: 3px; }
 .review-attributes input { width: 100%; margin-top: var(--sm); }
 .review-attributes [role="alert"] { color: var(--fail); }
+
+.track-tile { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%; gap: var(--xs); padding: var(--sm); color: var(--muted); font-size: var(--label); text-align: center; }
+.track-tile > :first-child { font-size: var(--lg); }
+.track-tile > :last-child { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.grid [data-mark=reject] .track-tile { opacity: .45; }
+.track-stage { grid-template-rows: auto auto minmax(0, 1fr); place-items: stretch; align-content: start; gap: var(--md); padding: var(--gutter); }
+.track-stage > * { height: auto; }
+.track-lyrics { overflow: auto; min-height: 0; }
+.track-lyrics pre { white-space: pre-wrap; margin: 0; }

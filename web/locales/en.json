@@ -1,4 +1,9 @@
 {
+  "track": "Music",
+  "lyrics": "Lyrics",
+  "requestedLength": "Requested length",
+  "markDomain": "Marks for",
+  "visualMarks": "Stills and videos",
   "browseSort": "Sort by",
   "sort_added": "Date added",
   "sort_modified": "Date modified",

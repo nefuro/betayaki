@@ -1,3 +1,4 @@
+import {trackStage} from '../track.js';
 import * as prefs from '../prefs.js';
 import {reviewComparison} from '../review-comparison.js';
 import {reviewDivider} from '../divider.js';
@@ -63,7 +64,7 @@ function settings(recipe, item) {
   function row(key, value, caption) {
     const dd = el('dd');
     dd.append(link(caption ?? String(value), hash('browse', {[key]: value})));
-    list.append(el('dt', t(key)), dd);
+    list.append(el('dt', t(item.kind === 'track' && key === 'size' ? 'requestedLength' : key)), dd);
   }
   if (item.folder) {
     const dd = el('dd');
@@ -171,12 +172,12 @@ function strip(panel, title, items, sourceId, signal) {
 
 function preload(next, signal) {
   if (!next) return;
-  const media = next.kind === 'still' ? new Image() : el('video');
+  const media = next.kind === 'still' ? new Image() : el(next.kind === 'track' ? 'audio' : 'video');
   media.preload = 'metadata';
   media.src = next.media_url;
   signal.addEventListener('abort', () => {
     media.removeAttribute('src');
-    if (media instanceof HTMLVideoElement) media.load();
+    if (media instanceof HTMLMediaElement) media.load();
   }, {once: true});
 }
 
@@ -235,16 +236,24 @@ export async function render(container, params, signal) {
   }
   container.className = 'light-table';
   const stage = el('div', null, 'stage');
-  const media = el(item.kind === 'still' ? 'img' : 'video');
-  if (item.kind === 'still') media.alt = item.relpath;
-  else {
-    media.controls = true;
-    media.loop = media.muted = item.kind === 'clip';
-    signal.addEventListener('abort', () => media.pause(), {once: true});
+  const track = item.kind === 'track';
+  const domain = track ? 'music' : 'visual';
+  const vocabulary = track ? meta.music : meta;
+  let media;
+  if (track) {
+    media = trackStage(item, stage, signal).media;
+  } else {
+    media = el(item.kind === 'still' ? 'img' : 'video');
+    if (item.kind === 'still') media.alt = item.relpath;
+    else {
+      media.controls = true;
+      media.loop = media.muted = item.kind === 'clip';
+      signal.addEventListener('abort', () => media.pause(), {once: true});
+    }
+    media.src = item.media_url;
+    stage.append(media);
   }
-  media.src = item.media_url;
-  stage.append(media);
-  const comparison = item.kind !== 'still' ? reviewComparison(item, meta.facets, media, stage, signal) : null;
+  const comparison = ['clip', 'longform'].includes(item.kind) ? reviewComparison(item, meta.facets, media, stage, signal) : null;
   const long = item.kind === 'longform' ? longVideo(item, meta, media, stage, signal, comparison.toggle) : null;
   if (long && requestedSegment != null) {
     media.addEventListener('loadedmetadata', () => long.seekSegment(Number(requestedSegment)), {once: true, signal});
@@ -267,7 +276,7 @@ export async function render(container, params, signal) {
   note.setAttribute('aria-label', t('note'));
   const previous = draft || item.verdicts[0];
   note.value = previous?.note || '';
-  const chosen = (previous?.reasons || []).map(r => ({code:r.code, segment_idx:r.segment_idx}));
+  const chosen = (previous?.reasons || []).map(r => ({code:r.code, segment_idx:r.segment_idx, position_s:r.position_s}));
   const inputs = {};
   const toggles = new Map();
   const outcomeButtons = {pass:null, fail:null, reject:null};
@@ -294,7 +303,7 @@ export async function render(container, params, signal) {
   setOutcome(item.latest_verdict?.outcome);
   controls.append(pass, fail, reject);
   const redraw = [];
-  const categories = [...meta.categories];
+  const categories = [...vocabulary.categories];
   const drawGroups = markGroups(reasons, () => { redraw.forEach(draw => draw()); refreshMeta(); });
   const newCategory = el('input');
   newCategory.placeholder = t('addCategory');
@@ -305,9 +314,10 @@ export async function render(container, params, signal) {
     e.preventDefault();
     newCategory.readOnly = true;
     try {
-      const category = await mutate('categories', 'POST', {name:newCategory.value});
+      const category = await mutate('categories?domain=' + domain, 'POST', {name:newCategory.value});
       const created = !categories.some(c => c.name === category.name);
-      const updated = await refreshMeta();
+      const current = await refreshMeta();
+      const updated = track ? current.music : current;
       categories.splice(0, categories.length, ...updated.categories);
       newCategory.value = '';
       redraw.forEach(draw => draw(updated));
@@ -333,7 +343,7 @@ export async function render(container, params, signal) {
     fields.append(heading);
     group.append(el('h3', t(polarity)), list);
     reasons.append(group);
-    const marks = [...meta.reasons[polarity]];
+    const marks = [...vocabulary.reasons[polarity]];
     for (const old of previous?.reasons || []) {
       if (old.polarity === polarity && !marks.some(r => r.code === old.code)) marks.push(old);
     }
@@ -373,7 +383,7 @@ export async function render(container, params, signal) {
       try {
         let mark = matches[0];
         if (!mark) {
-          mark = await mutate('reasons','POST',{label:input.value, polarity});
+          mark = await mutate('reasons','POST',{label:input.value, polarity, domain});
           if (!marks.some(r => r.code === mark.code)) marks.push(mark);
           if (mark.category && !categories.some(c => c.name === mark.category)) {
             categories.push({name:mark.category});
@@ -393,6 +403,7 @@ export async function render(container, params, signal) {
   reverse.disabled = !item.latest_verdict;
   const actions = el('div', null, 'row');
   const editParams = new URLSearchParams(params);
+  editParams.set('domain', domain);
   actions.append(reverse, link(t('editReasons'), hash('reasons', editParams)));
   panel.append(controls, fields, reasons, note, actions);
   const info = el('div', null, 'review-info');
@@ -415,7 +426,7 @@ export async function render(container, params, signal) {
     if (long && key === 'prompt') sections.segment = long.info;
   }
   const related = el('div', null, 'review-related');
-  sections.attributes = attributeSection(item, signal);
+  if (!track) sections.attributes = attributeSection(item, signal);
   if (item.kind === 'still') {
     const flag = item.flags.find(f => f.flag === 'unfit_video_source');
     const label = el('label');

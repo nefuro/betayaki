@@ -72,6 +72,8 @@ Set filters in Browse, then choose **Review** to start with the first matching u
 | Escape | Leave a text field and resume shortcuts |
 | Space, `,`, `.` | Play or pause a long video, step to the previous or next segment |
 
+Stills and videos share visual marks. Music tracks have a separate list of marks, categories and shortcuts. Configure music keyword rules in `[music_mark_categories]` using the same format as `[mark_categories]`.
+
 The first category in `[mark_categories]` with a keyword in the label wins. Matching ignores case. Running `init` or restarting the server applies changed rules. In Edit marks and categories, set a category manually or clear it to use the rules again.
 
 ## Read the results

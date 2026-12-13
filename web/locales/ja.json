@@ -1,4 +1,9 @@
 {
+  "track": "音楽",
+  "lyrics": "歌詞",
+  "requestedLength": "指定した長さ",
+  "markDomain": "マークの対象",
+  "visualMarks": "静止画・動画",
   "browseSort": "並べ替え",
   "sort_added": "追加日時",
   "sort_modified": "更新日時",
