@@ -7,6 +7,7 @@
   "back5": "Back 5 s",
   "forward5": "Forward 5 s",
   "takes": "Other takes of these settings",
+  "audioUnavailable": "This audio file could not be played.",
   "waveformUnavailable": "The waveform could not be drawn.",
   "trackTime": "{time} / {total}",
   "track": "Music",

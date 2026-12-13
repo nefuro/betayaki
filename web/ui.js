@@ -141,7 +141,7 @@ export function reviewLink(params, id) {
 export function shortcuts(signal, handle, options = {}) {
   document.addEventListener('keydown', e => {
     if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.isComposing || e.repeat) return;
-    if (e.shiftKey && !(options.shift && e.key.length === 1)) return;
+    if (e.shiftKey && !(options.shift && /^[a-z]$/i.test(e.key))) return;
     const transportKey = e.target.closest('.comparison-strip .transport, .track-stage') &&
       (e.key.length === 1 || e.key === 'Escape');
     if (!transportKey && e.target.closest('input, textarea, select, [contenteditable=true]')) {

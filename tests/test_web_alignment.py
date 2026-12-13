@@ -26,8 +26,28 @@ class AlignmentTests(unittest.TestCase):
     def test_waveform_peaks(self):
         result = self.run_node("""import {peaks} from './web/waveform.js';
             const channels = [Float32Array.of(0, 1, -1, 0.5), Float32Array.of(0, -0.25, 0.25, 2)];
-            console.log(JSON.stringify([[...peaks(channels, 2)], peaks(channels, 8).every(Number.isFinite)]));""")
-        self.assertEqual(result, [[-0.25, 1, -1, 2], True])
+            console.log(JSON.stringify([[...peaks(channels, 2)], [...peaks(channels, 8)]]));""")
+        self.assertEqual(result, [[-0.25, 1, -1, 2],
+                                  [0, 0, 0, 0, 0, 0, -0.25, 1, -0.25, 1, -1, 0.25, -1, 0.25, 0.5, 2]])
+
+    def test_shift_shortcuts(self):
+        result = self.run_node("""import {shortcuts} from './web/ui.js';
+            let listener;
+            globalThis.document = {addEventListener(type, fn) { listener = fn; }};
+            const target = {closest() { return null; }};
+            const actions = [];
+            for (const shift of [true, false]) {
+              shortcuts(null, (key, element, shifted) => {
+                actions.push([shifted ? 'pin' : 'normal', key]);
+                return true;
+              }, {shift});
+              for (const key of ['V', ' ', '1', '.']) {
+                listener({key, shiftKey:true, target, preventDefault() {}});
+              }
+              listener({key:'v', shiftKey:false, target, preventDefault() {}});
+            }
+            console.log(JSON.stringify(actions));""")
+        self.assertEqual(result, [["pin", "v"], ["normal", "v"], ["normal", "v"]])
 
     def test_track_pins(self):
         result = self.run_node("""import {pinsOf, pinMark, toggleMark, unpin} from './web/mark-pins.js';

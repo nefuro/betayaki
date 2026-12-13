@@ -16,10 +16,10 @@ import {badge, clock, compareMarks, button, el, filters, hash, icon, link, numbe
 export const INFO_COLUMN_WIDTHS = [420, 540, 640];
 
 const columnPlans = [
-  [["attributes", "related", "settings", "prompt", "segment", "negative", "metrics", "history", "raw"]],
-  [["attributes", "related", "prompt", "negative"], ["settings", "segment", "metrics", "history", "raw"]],
-  [["attributes", "related", "history"], ["settings", "metrics"], ["prompt", "segment", "negative", "raw"]],
-  [["attributes", "related"], ["settings", "metrics"], ["prompt", "negative"], ["segment", "history", "raw"]]
+  [["attributes", "related", "takes", "settings", "prompt", "segment", "negative", "metrics", "history", "raw"]],
+  [["attributes", "related", "prompt", "negative"], ["takes", "settings", "segment", "metrics", "history", "raw"]],
+  [["attributes", "related", "history"], ["takes", "settings", "metrics"], ["prompt", "segment", "negative", "raw"]],
+  [["attributes", "related"], ["takes", "settings", "metrics"], ["prompt", "negative"], ["segment", "history", "raw"]]
 ];
 
 function arrangeInfo(info, sections, signal) {
@@ -472,13 +472,17 @@ export async function render(container, params, signal) {
   strip(related, t('source'), sources, item.parent?.id, signal);
   strip(related, t('children'), item.children);
   if (item.takes?.length) {
-    related.append(el('h3', t('takes')));
+    const takes = el('section', null, 'review-takes');
+    takes.append(el('h3', t('takes')));
     for (const take of item.takes) {
       const row = el('p', null, 'sibling-row');
-      row.append(link(take.relpath, reviewLink({}, take.id)), badge(take.latest_verdict),
+      const description = el('span');
+      description.append(link(take.relpath, reviewLink({}, take.id)), ' ', badge(take.latest_verdict), el('br'),
         el('small', take.generation_time == null ? t('unknown') : localTime(take.generation_time * 1000)));
-      related.append(row);
+      row.append(description);
+      takes.append(row);
     }
+    sections.takes = takes;
   }
   videoLinks(related, item, comparison);
   if (related.childElementCount) sections.related = related;

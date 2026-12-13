@@ -31,8 +31,21 @@ export function trackStage(item, stage, signal, hooks = {}) {
     readout, loop, speed, el('kbd', '['), el('kbd', ']'));
   const list = el('ol', null, 'pins');
   list.setAttribute('aria-label', t('pins'));
+  list.tabIndex = -1;
   list.hidden = true;
-  stage.append(el('h2', item.relpath.split('/').pop(), 'path'), wave, seek, controls,
+  list.addEventListener('blur', () => { list.hidden = !list.childElementCount; }, {signal});
+  const status = el('p', null, 'hint');
+  status.setAttribute('role', 'status');
+  status.hidden = true;
+  const audioError = el('p', t('audioUnavailable'), 'hint');
+  audioError.setAttribute('role', 'alert');
+  audioError.hidden = true;
+  media.addEventListener('error', () => { audioError.hidden = false; }, {signal});
+  function waveformUnavailable() {
+    status.textContent = t('waveformUnavailable');
+    status.hidden = false;
+  }
+  stage.append(el('h2', item.relpath.split('/').pop(), 'path'), wave, seek, controls, status, audioError,
     el('p', t('pinHint'), 'hint'), list, media);
 
   let data;
@@ -97,7 +110,7 @@ export function trackStage(item, stage, signal, hooks = {}) {
     pins = [];
     list.replaceChildren();
     list.hidden = !entries.length;
-    for (const pin of entries) {
+    for (const [index, pin] of entries.entries()) {
       const position = pin.position_s;
       const time = clock(position);
       const jump = () => move(position);
@@ -111,7 +124,15 @@ export function trackStage(item, stage, signal, hooks = {}) {
       const row = el('li');
       const at = button(time, jump);
       at.setAttribute('aria-label', t('seekTo', {time}));
-      const remove = button('×', () => hooks.onUnpin?.(pin));
+      const remove = button('×', () => {
+        hooks.onUnpin?.(pin);
+        const next = list.children[index] || list.lastElementChild;
+        if (next) next.lastElementChild.focus();
+        else {
+          list.hidden = false;
+          list.focus();
+        }
+      });
       remove.setAttribute('aria-label', t('removePin', {time}));
       row.append(at, el('span', pin.label, 'mark ' + pin.polarity), remove);
       list.append(row);
@@ -130,11 +151,20 @@ export function trackStage(item, stage, signal, hooks = {}) {
   for (const event of ['play', 'pause', 'ended']) media.addEventListener(event, syncPlayback, {signal});
   for (const event of ['loadedmetadata', 'durationchange']) media.addEventListener(event, layout, {signal});
   for (const event of ['timeupdate', 'seeked', 'seeking']) media.addEventListener(event, paint, {signal});
-  const observer = new ResizeObserver(() => {
+  function resizeCanvas() {
     canvas.width = Math.round(wave.clientWidth * devicePixelRatio);
     canvas.height = Math.round(wave.clientHeight * devicePixelRatio);
     paint();
-  });
+  }
+  function watchResolution() {
+    const query = matchMedia(`(resolution: ${devicePixelRatio}dppx)`);
+    query.addEventListener('change', () => {
+      resizeCanvas();
+      watchResolution();
+    }, {once:true, signal});
+  }
+  watchResolution();
+  const observer = new ResizeObserver(resizeCanvas);
   observer.observe(wave);
   matchMedia('(prefers-color-scheme: light)').addEventListener('change', paint, {signal});
   signal.addEventListener('abort', () => {
@@ -144,15 +174,15 @@ export function trackStage(item, stage, signal, hooks = {}) {
   }, {once:true});
   layout();
   syncPlayback();
-  if (!item.file_size || item.file_size <= 150 * 1024 * 1024) {
+  if ((item.file_size ?? 0) <= 150 * 1024 * 1024 && (item.duration_s ?? 0) <= 30 * 60) {
     loadPeaks(item.media_url, signal).then(result => {
       if (signal.aborted) return;
       data = result;
       paint();
     }).catch(() => {
-      if (!signal.aborted) wave.title = t('waveformUnavailable');
+      if (!signal.aborted) waveformUnavailable();
     });
-  }
+  } else waveformUnavailable();
   const lyrics = item.recipe?.lyrics;
   if (lyrics) {
     const section = el('section', null, 'track-lyrics');

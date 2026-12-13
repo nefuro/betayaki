@@ -79,7 +79,7 @@ Choose **Compare** beside a video from the same source to watch it alongside the
 
 ## Music
 
-A track opens paused. Below the filename, click or drag the waveform, or use the seek slider. The waveform uses `--muted` ahead of the `--accent` playhead and `--text` behind it. A flat rail supports seeking while peaks are unavailable. The transport shows the current time and length. Pinned marks follow, then scrolling lyrics with dimmed section headings and a copy button.
+A track opens paused. Below the filename, click or drag the waveform, or use the seek slider. The waveform uses `--muted` ahead of the `--accent` playhead and `--text` behind it. A flat rail supports seeking while peaks are unavailable. Files larger than 150 MiB or longer than 30 minutes use this rail throughout playback to limit decoding memory. The transport shows the current time and length. Pinned marks follow, then scrolling lyrics with dimmed section headings and a copy button.
 
 | Music review key | Action |
 |---|---|

@@ -259,9 +259,10 @@ export async function render(container, params, signal) {
   audio.addEventListener('ended', stop, {signal});
   signal.addEventListener('abort', stop, {once:true});
   grid.addEventListener('focusout', e => {
-    if (playing && !playing.contains(e.relatedTarget)) stop();
+    if (playing && e.relatedTarget && !playing.contains(e.relatedTarget)) stop();
   }, {signal});
   grid.addEventListener('focusin', e => {
+    if (playing && !playing.contains(e.target)) stop();
     const old = grid.querySelector('[tabindex="0"]');
     if (old) old.tabIndex = -1;
     e.target.tabIndex = 0;

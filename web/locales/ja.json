@@ -7,6 +7,7 @@
   "back5": "5秒戻る",
   "forward5": "5秒進む",
   "takes": "同じ設定の別テイク",
+  "audioUnavailable": "この音声ファイルを再生できません。",
   "waveformUnavailable": "波形を表示できません。",
   "trackTime": "{time} / {total}",
   "track": "音楽",
