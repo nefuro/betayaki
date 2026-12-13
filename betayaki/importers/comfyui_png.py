@@ -1,5 +1,6 @@
 """Import the API-format graph embedded by ComfyUI."""
 import json
+import math
 from collections import deque
 from pathlib import Path, PurePosixPath
 
@@ -37,9 +38,9 @@ def _walk(nodes, *links, branch=None):
             queue.extend(inputs.values())
 
 
-def _text(nodes, link, branch):
+def _text(nodes, link, branch, keys=("text", "text_g", "text_l"), fallback=True):
     for name, inputs in _walk(nodes, link, branch=branch):
-        for key in ("text", "text_g", "text_l"):
+        for key in keys:
             value = inputs.get(key)
             if isinstance(value, str) and value:
                 return value
@@ -47,7 +48,7 @@ def _text(nodes, link, branch):
                 for candidate in source.values():
                     if isinstance(candidate, str) and candidate:
                         return candidate
-        if "primitive" in name or "string" in name:
+        if fallback and ("primitive" in name or "string" in name):
             for value in inputs.values():
                 if isinstance(value, str):
                     return value
@@ -64,6 +65,16 @@ def read(file: Path, ctx: Context) -> Record | None:
         graph = json.loads(text.get("prompt", ""))
     except (ValueError, RecursionError):
         return None
+    rec = graph_record(graph)
+    if rec:
+        rec.width, rec.height = width, height
+        if not rec.size and width and height:
+            rec.size = f"{width}x{height}"
+    return rec
+
+
+def graph_record(graph, *, audio=False) -> Record | None:
+    """Map the sampler upstream of a ComfyUI image or audio save node."""
     if not isinstance(graph, dict):
         return None
     nodes = {key: (node["class_type"].lower(), node["inputs"]) for key, node in graph.items()
@@ -71,13 +82,16 @@ def read(file: Path, ctx: Context) -> Record | None:
              and isinstance(node.get("inputs"), dict)}
     if not nodes:
         return None
-    rec = Record(raw=graph, tool="ComfyUI", record_status="partial", width=width, height=height)
-    if width and height:
-        rec.size = f"{width}x{height}"
-    save = next((i for name, i in nodes.values() if "saveimage" in name or "image save" in name), None)
+    rec = Record(kind="track" if audio else "still", raw=graph, tool="ComfyUI", record_status="partial")
+    if audio:
+        save = next((i for name, i in nodes.values() if "save" in name and "audio" in name), None)
+        port = "audio"
+    else:
+        save = next((i for name, i in nodes.values() if "saveimage" in name or "image save" in name), None)
+        port = "images"
     if save is None:
-        save = next((i for _, i in nodes.values() if "filename_prefix" in i and "images" in i), {})
-    sources = [save["images"]] if "images" in save else save.values()
+        save = next((i for _, i in nodes.values() if "filename_prefix" in i and port in i), {})
+    sources = [save[port]] if port in save else save.values()
     for name, inputs in _walk(nodes, *sources):
         if "samplercustom" in name or ("steps" in inputs and inputs.keys() & {"seed", "noise_seed"}):
             break
@@ -97,8 +111,17 @@ def read(file: Path, ctx: Context) -> Record | None:
     rec.cfg = _scalar(settings, "cfg", (int, float))
     rec.scheduler = _scalar(settings, "scheduler", str)
     rec.sampler = _scalar(settings, "sampler_name", str)
-    rec.prompt = _text(nodes, settings.get("positive", settings.get("conditioning")), "positive")
-    rec.negative = _text(nodes, settings.get("negative"), "negative")
+    positive = settings.get("positive", settings.get("conditioning"))
+    negative = settings.get("negative")
+    if audio:
+        rec.prompt = _text(nodes, positive, "positive", ("tags", "text", "prompt", "caption"))
+        rec.lyrics = _text(nodes, positive, "positive", ("lyrics",), fallback=False)
+        first = next(_walk(nodes, negative, branch="negative"), None)
+        if first and "zeroout" in first[0]:
+            negative = None
+    else:
+        rec.prompt = _text(nodes, positive, "positive")
+    rec.negative = _text(nodes, negative, "negative")
     for _, source in _walk(nodes, settings.get("model"), branch="model"):
         if isinstance(source.get("lora_name"), str):
             rec.loras.append({"name": source["lora_name"], "weight": _scalar(source, "strength_model", (int, float))})
@@ -106,6 +129,12 @@ def read(file: Path, ctx: Context) -> Record | None:
         if rec.model:
             break
     for _, source in _walk(nodes, settings.get("latent_image"), settings.get("latent")):
+        if audio:
+            seconds = source.get("seconds")
+            if type(seconds) in (float, int) and seconds > 0 and math.isfinite(seconds):
+                rec.size = f"{seconds:g}s"
+                break
+            continue
         if isinstance(source.get("width"), int) and isinstance(source.get("height"), int):
             rec.size = f"{source['width']}x{source['height']}"
             break

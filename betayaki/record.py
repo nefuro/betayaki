@@ -12,7 +12,7 @@ import tempfile
 
 
 _TOP = dict(subject=str, tool=str, tool_sha256=str, method=str, preset=str,
-            final_name=str, source_image=str, source_image_rel=str, prompt=str, negative=str, params=dict,
+            final_name=str, source_image=str, source_image_rel=str, prompt=str, lyrics=str, negative=str, params=dict,
             gen_min=float, template=str, created_at=str)
 _SEGMENT = dict(start_s=float, end_s=float, clip=str, clip_rel=str, seed=int, facets=dict, extra=dict)
 
@@ -102,7 +102,7 @@ def _optional(name, value, expected, warnings):
 
 
 def _segments(kind, segments, warnings=None):
-    if kind not in ("still", "clip", "longform"):
+    if kind not in ("still", "clip", "longform", "track"):
         raise ValueError("kind")
     writing = warnings is not None
     rows = []
@@ -135,7 +135,7 @@ def _segments(kind, segments, warnings=None):
                 if key not in row:
                     row[str(key)] = _safe(value, str(key), warnings)
         rows.append(row)
-    if not rows or (kind == "clip" and len(rows) != 1):
+    if (not rows and kind != "track") or (rows and kind == "track") or (kind == "clip" and len(rows) != 1):
         raise ValueError("segments")
     return rows
 
@@ -157,8 +157,8 @@ def _tool(value, warnings):
         return (value if isinstance(value, str) and Path(value).name == value else path), None
 
 
-def write(final, *, kind, segments, subject=None, tool=None, method=None,
-          preset=None, source_image=None, prompt=None, negative=None, params=None,
+def write(final, *, kind, segments=None, subject=None, tool=None, method=None,
+          preset=None, source_image=None, prompt=None, negative=None, lyrics=None, params=None,
           gen_min=None, template=None, stacklevel=1):
     """Atomically write a sidecar and return its Path, or None on failure."""
     warnings = []
@@ -167,9 +167,9 @@ def write(final, *, kind, segments, subject=None, tool=None, method=None,
         final = _path(_scalar(final))
         kind = _scalar(kind)
         data = dict(schema=1, kind=kind, final=final,
-                    segments=_segments(kind, segments, warnings))
+                    segments=_segments(kind, () if segments is None else segments, warnings))
         values = dict(subject=subject, method=method, preset=preset, source_image=source_image,
-                      prompt=prompt, negative=negative, params=params, gen_min=gen_min,
+                      prompt=prompt, lyrics=lyrics, negative=negative, params=params, gen_min=gen_min,
                       template=template)
         for name, value in values.items():
             data[name] = _optional(name, value, _TOP[name], warnings)
@@ -224,6 +224,8 @@ def load(path):
     final = _check(data.get("final"), str, "final")
     if not final.strip() or "\x00" in final:
         raise ValueError("final")
+    if data.get("kind") == "track":
+        data.setdefault("segments", [])
     _segments(data.get("kind"), _check(data.get("segments"), list, "segments"))
     for name, expected in _TOP.items():
         if data.get(name) is not None:

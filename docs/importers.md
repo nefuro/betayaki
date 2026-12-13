@@ -1,6 +1,6 @@
 # Import your own metadata format
 
-Put a Python module in `importers/` beside your config file (or in the configured `importers_path`). The scanner tries the built-in importers first, then user modules in filename order. The first non-None record wins. These files execute as local Python code.
+Put a Python module in `importers/` beside your config file (or in the configured `importers_path`). The scanner tries the built-in importers first, then user modules in filename order, then the built-in audio importer. The first non-None record wins. These files execute as local Python code.
 
 ## Implement the protocol
 
@@ -56,6 +56,7 @@ An importer that sets `Record.target` must resolve the target relative to the re
 | `extra_assets` | Map additional absolute media paths to their own `Record` objects, for example clips described in a long-video manifest. |
 | `model`, `steps`, `cfg`, `sampler`, `scheduler`, `seed`, `size`, `loras` | Recipe values. A seed can be an integer or a string. Each LoRA has a name and numeric weight. |
 | `prompt`, `negative`, `tags` | Original prompt text and ordered tags. `prompt_tags` supplies the tag text, negative flag and position within its prompt. |
+| `lyrics` | Optional lyrics for `kind="track"`. For a track, `prompt` holds the style tags and `size` the requested length, such as `120s`. A track has no segments or origin. |
 | `segments`, `template` | Supply segment dictionaries with `idx` and optional `start_s`, `end_s`, `clip` (absolute path), `prompt`, `seed`, `facets` and `extra`. A clip has one segment. Use a template name for a reusable long-video structure. |
 | `width`, `height`, `duration_s`, `fps`, `metrics` | Media dimensions, timing and a mapping from measurement names to numeric values. |
 | `tool`, `tool_sha256`, `method`, `preset`, `raw` | Provenance and the original JSON-compatible metadata. |

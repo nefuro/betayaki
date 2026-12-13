@@ -37,3 +37,18 @@ def probe(file: Path) -> dict:
     except (OSError, ValueError, TypeError, KeyError, AttributeError, StopIteration,
             RecursionError, subprocess.SubprocessError):
         return empty
+
+
+def probe_duration(file: Path) -> float | None:
+    """Ask ffprobe for a duration the audio header did not give."""
+    try:
+        executable = shutil.which("ffprobe")
+        if not executable:
+            return None
+        result = subprocess.run(
+            [executable, "-v", "error", "-print_format", "json", "-show_format",
+             "-protocol_whitelist", "file", "-i", str(file)],
+            capture_output=True, timeout=10, check=True)
+        return number(json.loads(result.stdout)["format"].get("duration"))
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError, subprocess.SubprocessError):
+        return None

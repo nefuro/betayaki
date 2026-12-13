@@ -49,6 +49,8 @@ Open the printed URL (default [local contact sheet](http://127.0.0.1:8095/)). Th
 
 To use another config, add `--config` after the subcommand, for example `python -m betayaki import --config config.toml` for a working copy in the current folder. Lookup order is the explicit path, then `BETAYAKI_CONFIG`, then the OS default.
 
+Audio files under a root appear in Music, including tracks without generation settings.
+
 ## Track moved files
 
 After a scan the server hashes files in the background. For a command-line import, add `--hash` to process the hash backlog. A rename on the same volume can be recognized before hashing finishes.
