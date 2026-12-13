@@ -104,7 +104,7 @@ class Assets:
         if verdicts:
             for verdict in verdicts.values():
                 verdict["reasons"] = []
-            for mark in self.rows("""SELECT verdict_id,code,label,polarity,category,segment_idx FROM verdict_reason
+            for mark in self.rows("""SELECT verdict_id,code,label,polarity,category,segment_idx,position_s FROM verdict_reason
                                   JOIN reason ON code=reason_code WHERE verdict_id IN (SELECT value FROM json_each(?))
                                   ORDER BY verdict_reason.rowid""", json.dumps(list(verdicts))):
                 verdicts[mark.pop("verdict_id")]["reasons"].append(mark)
@@ -182,6 +182,8 @@ class Assets:
                 values.append(int(query["polarity"]))
         if query.get("cohort") in ("independent", "conditions"):
             terms.append("(a.kind!='clip' OR a.origin='standalone')")
+            if not query.get("kind"):
+                terms.append("a.kind!='track'")
             if query["cohort"] == "conditions":
                 terms.append("a.kind!='longform'")
         if "template_name" in query:
@@ -211,8 +213,8 @@ class Assets:
             terms.append("EXISTS (SELECT 1 FROM comparison c JOIN asset x ON x.id=c.a_id "
                          "JOIN asset y ON y.id=c.b_id WHERE " + " AND ".join(comparison) + ")")
         if query.get("q"):
-            terms.append("(instr(casefold(a.relpath), ?) OR instr(casefold(r.prompt), ?))")
-            values.extend([query["q"].casefold()] * 2)
+            terms.append("(instr(casefold(a.relpath), ?) OR instr(casefold(r.prompt), ?) OR instr(casefold(r.lyrics), ?))")
+            values.extend([query["q"].casefold()] * 3)
         return " AND ".join(terms), values
 
     def _ordered(self, where, params, column, direction, limit, anchor=None, reverse=False):
@@ -278,7 +280,7 @@ class Assets:
         item["attributes"] = [row[0] for row in self.conn.execute(
             "SELECT name FROM asset_attribute WHERE asset_id=? ORDER BY name COLLATE NOCASE,name", (aid,))]
         item["attribute_source"] = None
-        if item["kind"] != "still":
+        if item["kind"] in ("clip", "longform"):
             source = source_still(self.conn, aid)
             if source:
                 item["attribute_source"] = {"id": source["id"], "relpath": source["relpath"]}
@@ -307,8 +309,14 @@ class Assets:
         for video in item["longforms"]:
             video["segment_indices"] = [row[0] for row in self.conn.execute(
                 "SELECT idx FROM segment WHERE asset_id=? AND clip_id=? ORDER BY idx", (video["id"], aid))]
+        item["takes"] = []
+        if item["kind"] == "track" and item["condition_key"]:
+            present, args = self.present()
+            takes = self.select("a.kind='track' AND a.condition_key=? AND a.id<>? AND " + present,
+                                (item["condition_key"], aid, *args), limit=-1)
+            item["takes"] = sorted(takes, key=_generation_order, reverse=True)
         item["previous_version"] = None
-        if item["kind"] != "still" and item["parent_id"] is not None:
+        if item["kind"] in ("clip", "longform") and item["parent_id"] is not None:
             present, args = self.present()
             siblings = self.select("a.kind=? AND a.parent_id=? AND a.id<>? AND " + present,
                                    (item["kind"], item["parent_id"], aid, *args), limit=-1)
@@ -328,7 +336,7 @@ class Assets:
                                      "FROM verdict WHERE asset_id=? "
                                      "ORDER BY created_at DESC,id DESC", aid)
         for v in item["verdicts"]:
-            v["reasons"] = self.rows("SELECT code,label,polarity,category,segment_idx FROM verdict_reason "
+            v["reasons"] = self.rows("SELECT code,label,polarity,category,segment_idx,position_s FROM verdict_reason "
                                      "JOIN reason ON code=reason_code WHERE verdict_id=?", v["id"])
         where, params = self.filters(query)
         sort, direction = _order(query)
@@ -358,15 +366,19 @@ class Assets:
         return self.rows("SELECT * FROM saved_filter ORDER BY position")
 
     def meta(self, config, query):
-        kinds = ("still", "clip", "longform")
+        kinds = ("still", "clip", "longform", "track")
         counts = dict.fromkeys(kinds, 0)
         counts.update(self.conn.execute("SELECT kind,count(*) FROM asset GROUP BY kind"))
         reviewed = dict.fromkeys(kinds, 0)
         reviewed.update(self.conn.execute("SELECT kind,count(*) FROM asset a WHERE EXISTS "
                                           "(SELECT 1 FROM verdict WHERE asset_id=a.id) GROUP BY kind"))
-        reasons = {"good": [], "bad": []}
-        for row in self.rows("SELECT * FROM reason WHERE active=1 ORDER BY rowid"):
-            reasons[row["polarity"]].append(row)
+        def vocabulary(domain):
+            reasons = {"good": [], "bad": []}
+            for row in self.rows("SELECT * FROM reason WHERE active=1 AND domain=? ORDER BY rowid", domain):
+                reasons[row["polarity"]].append(row)
+            categories = db.categories(self.conn, config.rules(domain), domain)
+            return dict(reasons=reasons, categories=list(categories.values()))
+
         where, args = self.filters({k: v for k, v in query.items() if k != "folder"})
         folders = self.rows(f"SELECT a.folder, count(*) AS count {_SOURCE} "
                             f"WHERE {where} AND a.folder!='' GROUP BY a.folder", *args)
@@ -375,6 +387,6 @@ class Assets:
         return dict(filters=self.saved_filters(), query=canonical_query(query), folders=folders,
                     locale=config.locale, facets=config.facets, roots=[r.name for r in config.roots],
                     subjects=[r[0] for r in self.conn.execute("SELECT DISTINCT subject FROM asset ORDER BY subject")],
-                    reasons=reasons, categories=list(db.categories(self.conn, config.mark_categories).values()),
+                    music=vocabulary("music"), **vocabulary("visual"),
                     missing=self.conn.execute("SELECT count(*) FROM asset a WHERE NOT (" + present + ")", args).fetchone()[0],
                     counts=counts, reviewed=reviewed)

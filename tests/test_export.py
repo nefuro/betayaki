@@ -42,6 +42,25 @@ class ExportTest(unittest.TestCase):
             self.conn.execute("UPDATE verdict SET created_at='2026-01-02' WHERE id=?", (first,))
             self.conn.execute("UPDATE verdict SET created_at='2026-01-03' WHERE id=?", (last,))
 
+    def test_music_digest(self):
+        aid = db.upsert_asset(self.conn, "output", "sample.wav", kind="track", subject="", source="test")
+        lyrics = "example verse " * 50
+        db.set_recipe(self.conn, aid, lyrics=lyrics)
+        db.add_verdict(self.conn, aid, outcome="fail", reasons=[("music_weak_hook", None, 5), ("music_weak_hook", None, 2)])
+        visual = export.summary(self.conn, self.config)
+        self.assertNotIn("track", [r["kind"] for r in visual["totals"]])
+        self.assertEqual({r["domain"] for r in export.marks(self.conn)}, {"visual"})
+        scope = export.Scope(kind="track")
+        music = export.summary(self.conn, self.config, scope)
+        self.assertEqual([r["kind"] for r in music["totals"]], ["track"])
+        self.assertEqual({r["domain"] for r in export.marks(self.conn, scope)}, {"music"})
+        record, = export.verdicts(self.conn, scope)
+        self.assertEqual([r["position_s"] for r in record["marks"]], [2, 5])
+        self.assertEqual(record["recipe"]["lyrics"], lyrics)
+        self.assertEqual(music["recent"][0]["recipe"]["lyrics"], lyrics[:400])
+        with self.assertRaises(ValueError):
+            export.Scope(kind="other")
+
     def test_rejection_digest(self):
         source = self.conn.execute("SELECT id FROM asset WHERE relpath='one.png'").fetchone()[0]
         video = self.conn.execute("SELECT id FROM asset WHERE relpath='two.mp4'").fetchone()[0]

@@ -2,11 +2,12 @@ import os
 import subprocess
 import sys
 import unittest
+from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from betayaki import config, paths
+from betayaki import config, db, paths
 from betayaki.config import Root
 
 
@@ -40,6 +41,11 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(list(config.load(path).mark_categories.items()),
                          [("motion", ("tilt", "pan")), ("camera", ("tilt",))])
 
+    def test_music_rules(self):
+        path = self.folder / "config.toml"
+        path.write_text('music_mark_categories.Vocal = ["voice"]', encoding="utf-8")
+        self.assertEqual(config.load(path).rules("music"), {"Vocal": ("voice",)})
+
     def test_invalid_config(self):
         path = self.folder / "config.toml"
         with self.assertRaisesRegex(FileNotFoundError, "config.example.toml"):
@@ -47,7 +53,7 @@ class ConfigTests(unittest.TestCase):
         for data, message in [
             ('locale = "other"', "locale"), ("min_samples = true", "min_samples"),
             ("mark_categories = []", "mark_categories"), ("mark_categories.motion = [1]", "motion"),
-            ("facets = [1]", "facets"), ("server.port = 'a'", "port"),
+            ("music_mark_categories.voice = [1]", "voice"), ("facets = [1]", "facets"), ("server.port = 'a'", "port"),
             ("server.manage_roots = 'invalid'", "manage_roots"),
             ("roots = ['a']", "roots"), ("ledger_path = 1", "ledger_path"),
             ("[[roots]]\nname=' '\npath='/outputs'", "root names"),
@@ -66,13 +72,31 @@ class ConfigTests(unittest.TestCase):
         for label in ("init", "import", "serve", "BETAYAKI_CONFIG", str(config.default_path())):
             self.assertIn(label, result.stdout)
 
+    def test_cli_upgrade_backup(self):
+        for command in ("init", "import"):
+            folder = self.folder / command
+            folder.mkdir()
+            path = folder / "config.toml"
+            path.write_text("", encoding="utf-8")
+            settings = config.load(path)
+            with closing(db.connect(settings.ledger_path)) as conn:
+                for migrate in db._MIGRATIONS[:19]:
+                    migrate(conn, "en", ())
+                conn.execute("PRAGMA user_version=19")
+                conn.commit()
+            subprocess.run([sys.executable, "-m", "betayaki", command, "--config", str(path)],
+                           check=True, capture_output=True)
+            copies = sorted((folder / "backups").glob("*.sqlite"))
+            with closing(db.connect(copies[0], readonly=True)) as conn:
+                self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 19)
+
     def test_cli(self):
         path = self.folder / "config.toml"
         path.write_text('ledger_path = "data/ledger.sqlite"', encoding="utf-8")
         for _ in range(2):
             result = subprocess.run([sys.executable, "-m", "betayaki", "init", "--config", str(path)],
                                     check=True, capture_output=True, text=True)
-            self.assertEqual(result.stdout.strip(), "19")
+            self.assertEqual(result.stdout.strip(), "20")
         self.assertTrue((self.folder / "data" / "ledger.sqlite").is_file())
 
 

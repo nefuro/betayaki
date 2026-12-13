@@ -289,27 +289,28 @@ def _disabled_categories(conn, locale, roots):
     conn.execute("ALTER TABLE mark_category ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0")
 
 
-def enabled_rules(conn, rules):
+def enabled_rules(conn, rules, domain="visual"):
     """Return configured rules in priority order, omitting deleted categories."""
-    disabled = {name.casefold() for name, in conn.execute("SELECT name FROM mark_category WHERE disabled")}
+    rows = conn.execute("SELECT name FROM mark_category WHERE disabled AND domain=?", (domain,))
+    disabled = {name.casefold() for name, in rows}
     return {name: words for name, words in rules.items() if name.casefold() not in disabled}
 
 
-def categories(conn, rules):
+def categories(conn, rules, domain="visual"):
     """Index category summaries by case-folded name, including inactive marks."""
     result = {}
 
     def entry(name, source):
         return result.setdefault(name.casefold(), dict(name=name, source=source, good=0, bad=0))
 
-    for name in enabled_rules(conn, rules):
+    for name in enabled_rules(conn, rules, domain):
         entry(name, "config")
-    for name, in conn.execute("SELECT name FROM mark_category WHERE disabled=0"):
+    for name, in conn.execute("SELECT name FROM mark_category WHERE disabled=0 AND domain=?", (domain,)):
         row = entry(name, "user")
         if row["source"] == "config":
             row.update(name=name, source="both")
     for name, polarity, count in conn.execute(
-            "SELECT category,polarity,count(*) FROM reason WHERE category!='' GROUP BY category,polarity"):
+            "SELECT category,polarity,count(*) FROM reason WHERE domain=? AND category!='' GROUP BY category,polarity", (domain,)):
         entry(name, "user")[polarity] += count
     return result
 
@@ -438,39 +439,137 @@ def _asset_attribute(conn, locale, roots):
         BEGIN SELECT RAISE(ABORT,'attributes require a still'); END""")
 
 
+DOMAINS = ("visual", "music")
+
+
+def domain_of(kind):
+    """Marks of tracks live in their own domain."""
+    return "music" if kind == "track" else "visual"
+
+
+_MUSIC_CATEGORIES = {"vocal": "ボーカル", "lyrics": "歌詞", "rhythm": "リズム", "sound": "音質",
+                     "structure": "構成", "style": "スタイル"}
+_MUSIC_MARKS = {
+    "bad": [
+        ("vocal_artefacts", "ボーカルの破綻", "v", "vocal"), ("off_key", "音程が外れる", "k", "vocal"),
+        ("wrong_lyrics", "歌詞の間違い", "l", "lyrics"), ("unclear_words", "歌詞が聞き取れない", "w", "lyrics"),
+        ("timing_drift", "テンポの乱れ", "t", "rhythm"),
+        ("noise_or_distortion", "ノイズ・音割れ", "n", "sound"), ("muddy_mix", "音がこもる", "m", "sound"),
+        ("abrupt_ending", "唐突な終わり方", "e", "structure"), ("abrupt_transition", "不自然な展開", "x", "structure"),
+        ("repetitive", "単調な繰り返し", "r", "structure"), ("weak_hook", "サビが弱い", "h", "structure"),
+        ("off_genre", "ジャンル違い", "j", "style"), ("ignores_the_prompt", "プロンプト無視", "i", "style"),
+    ],
+    "good": [
+        ("good_vocal", "ボーカルが良い", "o", "vocal"), ("clear_lyrics", "歌詞が明瞭", "y", "lyrics"),
+        ("good_groove", "ノリが良い", "d", "rhythm"), ("clean_mix", "音質が良い", "q", "sound"),
+        ("strong_hook", "サビが良い", "s", "structure"), ("good_arrangement", "展開が良い", "a", "structure"),
+        ("good_ending", "終わり方が良い", "z", "structure"), ("fits_the_prompt", "プロンプトどおり", "f", "style"),
+    ],
+}
+
+
+def _music(conn, locale, roots):
+    """Add the track kind and a separate mark vocabulary. Runs with foreign keys off."""
+    old = "kind IN ('still','clip','longform')"
+    table = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='asset'").fetchone()[0]
+    if table.count(old) != 1 or not table.startswith("CREATE TABLE asset"):
+        raise ValueError("Unexpected asset table definition")
+    objects = conn.execute("SELECT type,name,sql FROM sqlite_master WHERE sql IS NOT NULL AND "
+                           "(type='trigger' OR (type='index' AND tbl_name='asset')) ORDER BY type,name").fetchall()
+    for kind, name, _ in objects:
+        if kind == "trigger":
+            conn.execute(f"DROP TRIGGER {name}")
+    conn.execute(table.replace("CREATE TABLE asset", "CREATE TABLE asset_new", 1)
+                 .replace(old, "kind IN ('still','clip','longform','track')"))
+    conn.execute("INSERT INTO asset_new SELECT * FROM asset")
+    conn.execute("DROP TABLE asset")
+    conn.execute("ALTER TABLE asset_new RENAME TO asset")
+    conn.execute("""CREATE TABLE reason_new (
+        code TEXT PRIMARY KEY NOT NULL,
+        domain TEXT NOT NULL DEFAULT 'visual' CHECK(domain IN ('visual','music')),
+        polarity TEXT NOT NULL CHECK(polarity IN ('good','bad')),
+        label TEXT NOT NULL, key TEXT COLLATE NOCASE, active INTEGER NOT NULL CHECK(active IN (0,1)),
+        category TEXT NOT NULL DEFAULT '', category_source TEXT NOT NULL DEFAULT 'rule'
+        CHECK(category_source IN ('rule','manual')), UNIQUE(domain,key))""")
+    columns = "code,polarity,label,key,active,category,category_source"
+    conn.execute(f"INSERT INTO reason_new({columns}) SELECT {columns} FROM reason ORDER BY rowid")
+    conn.execute("DROP TABLE reason")
+    conn.execute("ALTER TABLE reason_new RENAME TO reason")
+    conn.execute("CREATE UNIQUE INDEX mark_label ON reason(domain,polarity,casefold(label))")
+    conn.execute("""CREATE TABLE mark_category_new (
+        domain TEXT NOT NULL DEFAULT 'visual' CHECK(domain IN ('visual','music')),
+        name TEXT NOT NULL COLLATE NOCASE, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        disabled INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(domain,name))""")
+    conn.execute("INSERT INTO mark_category_new(name,created_at,disabled) "
+                 "SELECT name,created_at,disabled FROM mark_category")
+    conn.execute("DROP TABLE mark_category")
+    conn.execute("ALTER TABLE mark_category_new RENAME TO mark_category")
+    for _, _, statement in objects:
+        conn.execute(statement)
+    conn.execute("ALTER TABLE verdict_reason ADD COLUMN position_s REAL")
+    conn.execute("ALTER TABLE recipe ADD COLUMN lyrics TEXT")
+    names = {slug: text if locale == "ja" else slug.capitalize() for slug, text in _MUSIC_CATEGORIES.items()}
+    conn.executemany("INSERT INTO mark_category(domain,name) VALUES('music',?)", ((n,) for n in names.values()))
+    for polarity, marks in _MUSIC_MARKS.items():
+        for slug, text, key, category in marks:
+            conn.execute("INSERT INTO reason(code,domain,polarity,label,key,active,category,category_source) "
+                         "VALUES(?,'music',?,?,?,1,?,'manual')",
+                         (f"music_{slug}", polarity, text if locale == "ja" else slug.replace("_", " "), key, names[category]))
+
+
+_REBUILDS = {_music}
+
+
 _MIGRATIONS = (_initial_schema, _file_size, _scan_files, _rescan_image_metadata, _comparison_ids,
-               _tag_positions, _asset_folders, _shared_marks, _mark_categories, _disabled_categories, _asset_presence, _identity, _saved_filters, _filter_bar, _outcomes, _linked_rejections, _library_roots, _browse_sort, _asset_attribute)
+               _tag_positions, _asset_folders, _shared_marks, _mark_categories, _disabled_categories, _asset_presence, _identity, _saved_filters, _filter_bar, _outcomes, _linked_rejections, _library_roots, _browse_sort, _asset_attribute, _music)
 
 
-def init(conn, locale, roots=(), mark_categories=None):
+def init(conn, locale, roots=(), mark_categories=None, music_mark_categories=None):
+    """Initialize the ledger outside any caller transaction. A rebuild commits before it starts."""
+    version = conn.execute("PRAGMA user_version").fetchone()[0]
+    if version > len(_MIGRATIONS):
+        raise ValueError(f"Unsupported ledger schema version {version}")
+    for number, migrate in enumerate(_MIGRATIONS[version:], version + 1):
+        rebuild = migrate in _REBUILDS
+        if rebuild:
+            # SQLite ignores changes to foreign_keys inside a transaction.
+            conn.commit()
+            conn.execute("PRAGMA foreign_keys = OFF")
+        try:
+            with _atomic(conn):
+                if rebuild:
+                    previous = set(conn.execute("PRAGMA foreign_key_check"))
+                migrate(conn, locale, roots)
+                if rebuild and set(conn.execute("PRAGMA foreign_key_check")) - previous:
+                    raise ValueError("Ledger migration introduced dangling references")
+                conn.execute(f"PRAGMA user_version = {number}")
+        finally:
+            if rebuild:
+                conn.execute("PRAGMA foreign_keys = ON")
     with _atomic(conn):
-        version = conn.execute("PRAGMA user_version").fetchone()[0]
-        if version > len(_MIGRATIONS):
-            raise ValueError(f"Unsupported ledger schema version {version}")
-        for number, migrate in enumerate(_MIGRATIONS[version:], version + 1):
-            migrate(conn, locale, roots)
-            conn.execute(f"PRAGMA user_version = {number}")
-        reassign_categories(conn, mark_categories or {})
+        reassign_categories(conn, mark_categories or {}, "visual")
+        reassign_categories(conn, music_mark_categories or {}, "music")
 
 
-def reassign_categories(conn, rules):
+def reassign_categories(conn, rules, domain="visual"):
     """Apply current rules and canonical category names within the caller's transaction."""
-    rules = enabled_rules(conn, rules)
-    known = categories(conn, rules)
-    for code, label, category, source in conn.execute("SELECT code,label,category,category_source FROM reason"):
+    rules = enabled_rules(conn, rules, domain)
+    known = categories(conn, rules, domain)
+    rows = conn.execute("SELECT code,label,category,category_source FROM reason WHERE domain=?", (domain,))
+    for code, label, category, source in rows:
         updated = category
         if source == "rule":
             _, updated, _ = assign_category(label, rules, parse_prefix=False)
         if updated:
             updated = known[updated.casefold()]["name"]
         if updated != category:
-            conn.execute("UPDATE reason SET category=? WHERE code=?", (updated, code))
+            conn.execute("UPDATE reason SET category=? WHERE domain=? AND code=?", (updated, domain, code))
 
 
 _ASSET_FIELDS = ("folder", "origin", "parent_id", "template_id", "condition_key", "width", "height",
                  "duration_s", "fps", "record_status", "file_mtime", "file_size", "imported_at")
 _RECIPE_FIELDS = ("model", "steps", "cfg", "sampler", "scheduler", "seed", "size", "loras",
-                  "prompt", "negative", "tool", "tool_sha256", "method", "preset", "raw")
+                  "prompt", "negative", "tool", "tool_sha256", "method", "preset", "raw", "lyrics")
 
 
 def _values(fields, columns):
@@ -568,16 +667,18 @@ def sync_source_flag(conn, asset_id):
 
 
 def add_verdict(conn, asset_id, passed=None, note=None, reasons=(), *, outcome=None, reject_source=False) -> int:
-    """Append a verdict with reason codes or (code, segment_idx) pairs."""
+    """Append a verdict with reason codes or tuples containing a segment and optional position."""
     with _atomic(conn):
         if outcome is None and passed in (0, 1):
             outcome = "pass" if passed else "fail"
         verdict = conn.execute("INSERT INTO verdict(asset_id,passed,note,outcome) VALUES (?,?,?,?)",
                                (asset_id, outcome == "pass", note, outcome)).lastrowid
         for reason in reasons:
-            code, idx = (reason, None) if isinstance(reason, str) else reason
-            conn.execute("INSERT INTO verdict_reason(verdict_id,reason_code,segment_idx) VALUES (?,?,?)",
-                         (verdict, code, idx))
+            entry = (reason, None) if isinstance(reason, str) else tuple(reason)
+            if len(entry) == 2:
+                entry += (None,)
+            conn.execute("INSERT INTO verdict_reason(verdict_id,reason_code,segment_idx,position_s) VALUES (?,?,?,?)",
+                         (verdict, *entry))
         sync_source_flag(conn, asset_id)
         if reject_source:
             video = conn.execute("""SELECT a.root,a.relpath,p.id FROM asset a JOIN asset p ON p.id=a.parent_id
@@ -595,7 +696,7 @@ def undo_verdict(conn, asset_id):
         row = latest_verdicts(conn, [asset_id]).get(asset_id)
         if row is None:
             return None
-        reasons = [dict(r) for r in conn.execute("SELECT code,label,polarity,category,key,segment_idx FROM verdict_reason "
+        reasons = [dict(r) for r in conn.execute("SELECT code,label,polarity,category,key,segment_idx,position_s FROM verdict_reason "
                                                  "JOIN reason ON code=reason_code WHERE verdict_id=? ORDER BY verdict_reason.rowid", (row["id"],))]
         caused = conn.execute("SELECT id,asset_id FROM verdict WHERE caused_by_verdict_id=?", (row["id"],)).fetchone()
         preserved = False

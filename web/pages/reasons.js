@@ -1,10 +1,22 @@
 import {markGroups} from '../mark-groups.js';
 import {api, mutate, refreshMeta} from '../api.js';
 import {t} from '../i18n.js';
-import {button, deleteControl, compareMarks, el, link, reviewLink, toast} from '../ui.js';
+import {button, deleteControl, compareMarks, el, hash, link, reviewLink, toast} from '../ui.js';
 
 export async function render(container, params, signal) {
-  let [rows, groups] = await Promise.all(['reasons','categories'].map(path => api(path, {}, {signal})));
+  const domain = params.get('domain') === 'music' ? 'music' : 'visual';
+  const back = new URLSearchParams(params);
+  back.delete('domain');
+  const domains = el('nav', null, 'segmented');
+  domains.setAttribute('aria-label', t('markDomain'));
+  for (const [value, key] of [['visual', 'visualMarks'], ['music', 'track']]) {
+    const next = new URLSearchParams(back);
+    next.set('domain', value);
+    const a = link(t(key), hash('reasons', next));
+    if (value === domain) a.setAttribute('aria-current', 'true');
+    domains.append(a);
+  }
+  let [rows, groups] = await Promise.all(['reasons','categories'].map(path => api(path, {domain}, {signal})));
   const picker = el('select');
   for (const value of ['', 'good','bad']) picker.add(new Option(t(value || 'all'), value));
   const label = el('label', t('markPolarity'));
@@ -20,9 +32,9 @@ export async function render(container, params, signal) {
   scroll.append(table);
   const board = el('div', null, 'mark-board');
   async function reload() {
-    const [meta, marks] = await Promise.all([refreshMeta(), api('reasons')]);
+    const [meta, marks] = await Promise.all([refreshMeta(), api('reasons', {domain})]);
     rows = marks;
-    groups = meta.categories;
+    groups = (domain === 'music' ? meta.music : meta).categories;
     if (!signal.aborted) draw();
   }
   const drawGroups = markGroups(board, () => reload().catch(() => toast(t('error'))));
@@ -38,7 +50,7 @@ export async function render(container, params, signal) {
     async function change(method, name) {
       // A trailing encoded space keeps dot-only names from becoming URL navigation.
       const segment = /^\.{1,2}$/.test(group.name) ? group.name + ' ' : group.name;
-      const path = 'categories/' + encodeURIComponent(segment);
+      const path = 'categories/' + encodeURIComponent(segment) + '?domain=' + domain;
       try {
         const result = await mutate(path, method, method === 'PATCH' ? {name} : undefined);
         await reload();
@@ -62,8 +74,8 @@ export async function render(container, params, signal) {
     }));
   }
   container.className = 'reason-editor';
-  container.append(link(t('returnReview'), reviewLink(params, params.get('id'))), el('h1', t('editReasons')),
-    el('p', t('dragMark')), board, el('h2', t('allMarks')), filters, scroll);
+  container.append(link(t('returnReview'), reviewLink(back, params.get('id'))), el('h1', t('editReasons')),
+    domains, el('p', t('dragMark')), board, el('h2', t('allMarks')), filters, scroll);
   function draw() {
     table.replaceChildren();
     board.replaceChildren();

@@ -83,8 +83,9 @@ class BrowseOrderTests(unittest.TestCase):
         self.conn.execute("PRAGMA user_version=17")
         a = self.asset("dir10/frame10.png", file_mtime=25)
         b = self.asset("dir2/Frame2.png", file_mtime=30)
-        db.set_recipe(self.conn, a, raw={"created_at": "1970-01-01T01:00:05+01:00"})
-        db.set_recipe(self.conn, b, raw={"created_at": "unknown"})
+        for aid, raw in [(a, '{"created_at":"1970-01-01T01:00:05+01:00"}'), (b, '{"created_at":"unknown"}')]:
+            recipe = self.conn.execute("INSERT INTO recipe(raw) VALUES(?)", (raw,)).lastrowid
+            self.conn.execute("UPDATE asset SET recipe_id=? WHERE id=?", (recipe, aid))
         db.add_verdict(self.conn, a, True)
         db.init(self.conn, "en")
         for key, ids in [("name", [b, a]), ("path", [b, a]), ("generated", [a, b]), ("reviewed", [a, b])]:

@@ -11,7 +11,7 @@ let lifetime;
 
 async function counts() {
   const meta = await metadata;
-  const nodes = Object.keys(meta.counts).map(kind => el('span', t('countKind', {
+  const nodes = Object.keys(meta.counts).filter(kind => kind !== 'track' || meta.counts.track).map(kind => el('span', t('countKind', {
     kind: t(kind), reviewed: number(meta.reviewed[kind]), total: number(meta.counts[kind])
   })));
   document.querySelector('#counts').replaceChildren(...nodes);

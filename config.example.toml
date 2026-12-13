@@ -10,7 +10,7 @@
 locale = "en"
 # log_path = "requests.log"
 
-# Ledger snapshots retained beside the database. Set to 0 to disable backups.
+# Ledger snapshots retained beside the database. Set to 0 for pre-upgrade backups only.
 backups_keep = 10
 
 # Statistics with fewer reviewed results than this are shown as undecided.
@@ -53,3 +53,7 @@ lighting = ["light", "shadow"]
 anatomy = ["hands", "face", "body"]
 motion = ["motion", "pacing"]
 continuity = ["seam"]
+
+# The same for marks on music tracks. Tracks have their own marks and categories.
+# [music_mark_categories]
+# Vocal = ["vocal", "voice"]

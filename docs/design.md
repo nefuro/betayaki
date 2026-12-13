@@ -56,12 +56,12 @@ The **folder** groups assets within a subject. Take up to `folder_depth` directo
 
 ### asset
 
-One still, clip or long video.
+One still, clip, long video or music track. A track is independent and has no parent, children, segments or attributes.
 
 | Column | Meaning |
 |---|---|
 | id | |
-| kind | `still`, `clip` or `longform` |
+| kind | `still`, `clip`, `longform` or `track` |
 | root, relpath | Identity. Unique together. |
 | subject | Grouping label, may be empty |
 | folder | Root-relative grouping within a subject, indexed with root and subject |
@@ -85,7 +85,8 @@ Free-form attributes describe what a still shows. Names are trimmed, internal wh
 |---|---|
 | model, steps, cfg, sampler, scheduler, seed, size | Seed is stored as text to keep 64-bit values exact |
 | loras | JSON array of `{name, weight}` |
-| prompt | For a still, the whole prompt. For a video, the part shared by every segment. |
+| prompt | For a still, the whole prompt. For a video, the part shared by every segment. For a track, the style tags. |
+| lyrics | Track lyrics. For tracks, `size` records the requested length, such as `120s`. |
 | negative | |
 | tool | What generated it: a UI name or a script path as recorded |
 | tool_sha256 | Hash of the script at generation time, when known |
@@ -107,19 +108,25 @@ One row of a long video's timeline. A standalone clip has exactly one.
 
 `asset_id`, `tag`, `negative` (0/1). A still's prompt split on commas, with weights and brackets stripped and whitespace collapsed.
 
-### verdict, verdict_reason, reason
+### verdict, verdict_reason, reason and mark_category
 
-- `verdict`: `id`, `asset_id`, `passed`, `note`, `created_at`. Append-only; the newest row per asset counts.
-- `verdict_reason`: `verdict_id`, `reason_code`, `segment_idx` (optional; where in a long video it happened).
-- `reason`: `code`, `level` (`still`, `clip`, `longform`), `label`, `key` (keyboard shortcut, unique per level), `active`. Seeded once in the configured locale; afterwards the user owns the list.
+- Each verdict records the asset, outcome, optional note and creation time. The latest verdict counts.
+- Each `verdict_reason` links a verdict to a mark. Optional `segment_idx` identifies a video segment. Optional `position_s` identifies a time in seconds from the start of a track. A track can carry the same mark at several positions. An empty position applies to the whole track.
+- Each `reason` has a stable code, domain, polarity, label, optional shortcut, active flag and category. Labels are unique within domain and polarity. Shortcuts are unique within a domain. Stills and videos share the visual domain. Tracks use the music domain.
+- Each `mark_category` belongs to one domain. Rules and manual assignments are independent for visual and music marks. Both vocabularies are seeded once in the configured locale.
 
-Default reasons:
+The visual domain starts with thirteen BAD marks covering anatomy, composition, motion, continuity and quality.
 
-| Level | Reasons |
-|---|---|
-| still | broken hands, broken face, broken body, wrong composition, ignores the prompt, low quality |
-| clip | weak motion, broken body, face changes, ignores the prompt, low quality |
-| longform | visible seam, face changes, degrades over time, bad pacing, too little variation, abrupt change |
+Default music marks
+
+| Category | BAD | GOOD |
+|---|---|---|
+| Vocal | vocal artefacts, off key | good vocal |
+| Lyrics | wrong lyrics, unclear words | clear lyrics |
+| Rhythm | timing drift | good groove |
+| Sound | noise or distortion, muddy mix | clean mix |
+| Structure | abrupt ending, abrupt transition, repetitive, weak hook | strong hook, good arrangement, good ending |
+| Style | off genre, ignores the prompt | fits the prompt |
 
 ### comparison
 
@@ -199,7 +206,9 @@ Importers placed in the user's `importers/` folder are loaded after the built-in
 
 ## Statistics
 
-- **Per condition** (stills and standalone clips): reviewed count, passes, pass rate for each `condition_key`.
+Unscoped statistics cover stills and videos. Select Music to see track activity, conditions and ingredients separately.
+
+- **Per condition** (stills, standalone clips and music tracks): reviewed count, passes, pass rate for each `condition_key`.
 - **Per ingredient**: for each tag, model, LoRA, step count, cfg, sampler and segment facet value, the pass rate with it and without it, and the sample sizes. Below `min_samples` the row is shown as undecided.
 - **Long videos**: wins, losses and draws from comparisons, grouped by what changed and by template.
 - Everything can be filtered by subject. Standalone clips and clips inside long videos are never mixed.
@@ -210,6 +219,7 @@ Importers placed in the user's `importers/` folder are loaded after the built-in
 2. **Review**: one asset at a time with its settings beside it. Stills have editable attributes; videos show inherited attributes and link to their source still. `F2` focuses the attribute input. `1` pass, `2` fail, letter keys toggle reasons, `Enter` confirms and advances, arrow keys move, `u` undoes the last verdict.
 3. **Long video**: player with the timeline beside it. The current segment is highlighted; clicking a segment seeks. Links to the source still and to each clip.
 4. **Compare**: two videos side by side with synchronised playback, their settings diffed, and a verdict.
-5. **Statistics**: the tables above; each row links to the assets behind it.
+5. **Music**: Browse shows a note tile with the track name and duration. Review shows an audio player, lyrics and music marks. The mark editor switches between the visual and music vocabularies.
+6. **Statistics**: the tables above; each row links to the assets behind it.
 
 The server binds to `127.0.0.1` by default, serves media only from inside configured roots, supports HTTP range requests for video, and works under a configurable base path.

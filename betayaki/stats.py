@@ -14,10 +14,12 @@ _SCALARS = "('text','integer','real','true','false')"
 
 
 def _scope(subject, kind, folder):
-    if kind not in (None, "still", "clip", "longform"):
+    if kind not in (None, "still", "clip", "longform", "track"):
         raise ValueError("Unknown kind")
     terms = ["(a.kind != 'clip' OR a.origin='standalone')"]
     params = []
+    if kind is None:
+        terms.append("a.kind != 'track'")
     for key, value in (("subject", subject), ("kind", kind), ("folder", folder)):
         if value is not None:
             terms.append(f"a.{key}=?")

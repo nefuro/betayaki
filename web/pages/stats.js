@@ -90,6 +90,9 @@ export async function render(container, params, signal) {
   function target(changes) {
     const p = new URLSearchParams(params);
     for (const [key,v] of Object.entries(changes)) v ? p.set(key,v) : p.delete(key);
+    if ('kind' in changes && (changes.kind === 'track') !== (scope.kind === 'track') && p.get('outcome') !== 'reject') {
+      p.delete('outcome');
+    }
     return hash('statistics', p);
   }
   const browse = filters => hash('browse', {...scope, ...filters});
@@ -117,15 +120,17 @@ export async function render(container, params, signal) {
   const folders = meta.folders.map(f => f.folder);
   if (scope.folder && !folders.includes(scope.folder)) folders.push(scope.folder);
   select('folder', [['', t('all')], ...folders.map(f => [f,f])]);
-  if (byKind) select('kind', ['still','clip','longform'].map(k => [k,t(k)]));
-  if (tab === 'overview') select('kind', ['', 'still','clip','longform'].map(k => [k,t(k || 'all')]));
+  const kinds = ['still', 'clip', 'longform'];
+  if (meta.counts.track) kinds.push('track');
+  if (byKind) select('kind', kinds.map(k => [k,t(k)]));
+  if (tab === 'overview') select('kind', ['', ...kinds].map(k => [k,t(k || 'all')]));
   if (tab === 'comparisons') select('kind', [['',t('longform')],['clip',t('clip')]]);
   let dimension = params.get('dimension') || 'tag';
   if (tab === 'ingredients') {
-    const [marks, rawKeys] = await Promise.all([api('reasons', {}, {signal}), api('stats/raw-keys', scope, {signal})]);
+    const [marks, rawKeys] = await Promise.all([api('reasons', {domain:scope.kind === 'track' ? 'music' : 'visual'}, {signal}), api('stats/raw-keys', scope, {signal})]);
     markOptions(select('outcome', [['', t('rate')], ['reject', t('reject')]]), marks, params.get('outcome'));
     const choices = scope.kind === 'longform' ? [...dimensions.filter(d => d !== 'negative_tag'), 'template'] : [...dimensions];
-    if (scope.kind !== 'still') choices.push('source_tag', 'source_model', 'source_lora');
+    if (['clip', 'longform'].includes(scope.kind)) choices.push('source_tag', 'source_model', 'source_lora');
     const field = select('dimension', [...choices.map(d => [d,t(d)]), ...meta.facets.map(f => ['facet:'+f,f])]);
     if (rawKeys.length) {
       const group = el('optgroup');

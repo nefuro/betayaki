@@ -3,7 +3,7 @@ import * as prefs from '../prefs.js';
 import {api} from '../api.js';
 import {t} from '../i18n.js';
 import {canUndo, judge, rejectChoices, undo} from '../judgments.js';
-import {badge, markOptions, button, el, filters, hash, link, number, reviewLink, shortcuts} from '../ui.js';
+import {badge, clock, markOptions, button, el, filters, hash, link, number, reviewLink, shortcuts} from '../ui.js';
 import {panelDivider} from '../divider.js';
 import {savedFilters} from '../saved-filters.js';
 import {filterLabels} from '../filter-names.js';
@@ -13,7 +13,7 @@ export async function render(container, params, signal) {
   params = filters(params);
   const meta = await api('meta', params, {signal});
   if (signal.aborted) return;
-  const marks = await api('reasons', {}, {signal});
+  const marks = await api('reasons', {domain:'all'}, {signal});
   if (signal.aborted) return;
   const attributes = await api('attributes', {}, {signal});
   if (signal.aborted) return;
@@ -40,6 +40,14 @@ export async function render(container, params, signal) {
     const next = new URLSearchParams(params);
     if (value) next.set(key, value);
     else next.delete(key);
+    if (key === 'kind' && (value === 'track') !== (params.get('kind') === 'track')) {
+      next.delete('reason');
+      if (value === 'track') {
+        next.delete('attribute');
+        next.delete('flag');
+        next.delete('noflag');
+      }
+    }
     if (key === 'subject' || key === 'root') next.delete('folder');
     return browseHash(next);
   }
@@ -47,7 +55,10 @@ export async function render(container, params, signal) {
     if (saved) next.set('saved', saved);
     return hash('browse', next);
   }
-  for (const kind of ['', 'still', 'clip', 'longform']) {
+  const track = params.get('kind') === 'track';
+  const available = ['', 'still', 'clip', 'longform'];
+  if (meta.counts.track || track) available.push('track');
+  for (const kind of available) {
     const a = link(kind ? t(kind) : t('all'), change('kind', kind));
     if ((params.get('kind') || '') === kind) a.setAttribute('aria-current', 'true');
     kinds.append(a);
@@ -66,7 +77,7 @@ export async function render(container, params, signal) {
   }
   if (meta.roots.length > 1) select('root', t('root'), meta.roots.map(r => [r,r]));
   select('subject', t('subject'), meta.subjects.filter(Boolean).map(s => [s, s]));
-  select('attribute', t('attribute'), attributes.map(row => [row.name, `${row.name} (${number(row.count)})`]));
+  if (!track) select('attribute', t('attribute'), attributes.map(row => [row.name, `${row.name} (${number(row.count)})`]));
   const folder = select('folder', t('folder'), []);
   function showFolders(rows) {
     folder.parentElement.hidden = rows.length < 2;
@@ -80,6 +91,7 @@ export async function render(container, params, signal) {
   if (params.get('missing') === 'only') review.value = 'missing';
   if (params.get('outcome') === 'reject') review.value = 'reject';
   const source = select('flag', t('videoSource'), [['flag', t('unfitOnly')], ['noflag', t('hideUnfit')]]);
+  source.parentElement.hidden = track;
   source.value = params.has('flag') ? 'flag' : params.has('noflag') ? 'noflag' : '';
   source.onchange = () => {
     const next = new URLSearchParams(params);
@@ -98,7 +110,7 @@ export async function render(container, params, signal) {
     else if (review.value) next.set('reviewed', review.value);
     location.hash = browseHash(next);
   };
-  markOptions(select('reason', t('reason'), []), marks, params.get('reason'));
+  markOptions(select('reason', t('reason'), []), marks.filter(mark => mark.domain === (track ? 'music' : 'visual')), params.get('reason'));
   select('status', t('status'), ['full', 'partial', 'unknown'].map(s => [s, t(s)]));
   const sortKey = params.get('sort') || 'added';
   const direction = params.get('dir') || defaultDirection(sortKey);
@@ -194,14 +206,18 @@ export async function render(container, params, signal) {
     if (asset.missing_since || asset.folder_unconfigured) {
       const note = asset.folder_unconfigured ? ' - ' + t('rootUnconfigured') : '';
       cell.append(el('span', asset.relpath + note, 'placeholder'));
+    } else if (asset.kind === 'track') {
+      const tile = el('span', null, 'track-tile');
+      tile.append(el('span', '♪'), el('span', asset.relpath.split('/').pop()));
+      cell.append(tile);
     } else {
       image.src = asset.thumbnail_url;
       cell.append(image);
     }
     if (asset.kind !== 'still') {
-      const seconds = Math.floor(asset.duration_s || 0);
-      const duration = asset.duration_s == null ? '' : Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
-      const glyph = el('span', (asset.kind === 'clip' ? '▶ ' : '▤ ') + duration, 'glyph');
+      const duration = asset.duration_s == null ? '' : clock(asset.duration_s);
+      const symbols = {track:'♪ ', clip:'▶ ', longform:'▤ '};
+      const glyph = el('span', symbols[asset.kind] + duration, 'glyph');
       glyph.title = t(asset.kind);
       cell.append(glyph);
     }

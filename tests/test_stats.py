@@ -32,6 +32,34 @@ class StatisticsTests(unittest.TestCase):
             if kind=="clip":
                 db.replace_segments(self.conn, aid,[{"idx":0,"facets":{"motion":"slow"}}])
 
+    def test_track_scope(self):
+        visual = stats.overview(self.conn)
+        for name in ("first", "second"):
+            track = db.upsert_asset(self.conn, "output", name + ".wav", kind="track", condition_key="music",
+                                    source="test", subject="")
+        db.add_verdict(self.conn, track, outcome="fail", reasons=["music_weak_hook"])
+        self.assertEqual(stats.overview(self.conn), visual)
+        music = stats.overview(self.conn, kind="track")
+        self.assertEqual(music["kinds"][0]["reviewed"], 1)
+        self.assertEqual(sum(d["reviewed"] for d in music["days"]), 1)
+        self.assertEqual([r["code"] for r in music["bad"]], ["music_weak_hook"])
+        group, = stats.conditions(self.conn, kind="track")
+        self.assertEqual((group["condition_key"], group["assets"]), ("music", 2))
+
+    def test_track_mark_ingredient(self):
+        for name in ("first", "second"):
+            track = db.upsert_asset(self.conn, "output", name + ".wav", kind="track", subject="", source="test")
+            if name == "first":
+                db.replace_tags(self.conn, track, [("acoustic", False)])
+                db.add_verdict(self.conn, track, outcome="fail", reasons=["music_weak_hook"])
+            else:
+                db.add_verdict(self.conn, track, outcome="fail")
+        row, = stats.ingredients(self.conn, "tag", kind="track", outcome="music_weak_hook", all=True)
+        self.assertEqual(row["value"], "acoustic")
+        self.assertEqual((row["with_passed"], row["with_reviewed"]), (1, 1))
+        self.assertEqual((row["without_passed"], row["without_reviewed"]), (0, 1))
+        self.assertEqual(row["difference"], 1)
+
     def test_rejection_rates(self):
         db.add_verdict(self.conn, self.ids[2], outcome="reject", reasons=["still_low_quality"])
         group, = stats.conditions(self.conn, subject="group", min_samples=3)

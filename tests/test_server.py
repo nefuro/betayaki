@@ -14,7 +14,7 @@ from contextlib import closing, redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 from betayaki import config, db
 from betayaki.server import create_server, serve
@@ -379,6 +379,19 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.request(f"/media/{self.clip}")[0], 404)
         self.assertEqual(self.data("/api/meta")["missing"], 1)
 
+    def test_refuse_cross_domain_move(self):
+        with closing(db.connect(self.config.ledger_path)) as conn, conn:
+            track = db.upsert_asset(conn, "output", "sample.wav", kind="track", source="test", subject="")
+            db.add_verdict(conn, track, outcome="fail", reasons=["music_off_key"])
+            conn.execute("UPDATE asset SET fingerprint='sample'")
+            conn.execute("UPDATE asset SET missing_since=CURRENT_TIMESTAMP WHERE id=?", (track,))
+        item, = self.data("/api/unresolved")
+        self.assertEqual(item["candidates"], [])
+        status, _, _ = self.request(f"/api/unresolved/{track}/link", "POST", {"candidate_id": self.still},
+                                    {"Content-Type": "application/json"})
+        self.assertEqual(status, 400)
+        self.assertEqual(self.data(f"/api/assets/{track}")["latest_verdict"]["reasons"][0]["code"], "music_off_key")
+
     def test_unresolved_moves_and_origin(self):
         with closing(db.connect(self.config.ledger_path)) as conn, conn:
             conn.execute("UPDATE asset SET missing_since=CURRENT_TIMESTAMP WHERE id=?", (self.still,))
@@ -662,7 +675,7 @@ class ServerTest(unittest.TestCase):
     def test_meta_and_detail(self):
         meta = self.data("/api/meta")
         self.assertEqual((meta["locale"], meta["roots"], meta["subjects"]), ("ja", ["output"], ["sample"]))
-        self.assertEqual(meta["counts"], dict(still=1, clip=1, longform=1))
+        self.assertEqual(meta["counts"], dict(still=1, clip=1, longform=1, track=0))
         self.assertEqual(meta["reasons"]["bad"][0]["label"], "手の崩れ")
         item = self.data(f"/api/assets/{self.still}")
         self.assertEqual(item["recipe"]["raw"], {"seed": "11"})
@@ -681,6 +694,122 @@ class ServerTest(unittest.TestCase):
         seg = self.data(f"/api/assets/{self.long}")["segments"][0]
         self.assertEqual(seg["clip"]["id"], self.clip)
         self.assertEqual(seg["facets"], {"motion": "slow"})
+
+    def test_backup_before_music_migration(self):
+        settings = replace(self.config, backups_keep=0, ledger_path=self.config.ledger_path.parent / "older" / "ledger.sqlite")
+        settings.ledger_path.parent.mkdir()
+        with closing(db.connect(settings.ledger_path)) as conn:
+            for migrate in db._MIGRATIONS[:19]:
+                migrate(conn, "en", ())
+            conn.execute("PRAGMA user_version=19")
+            conn.commit()
+        backups = settings.ledger_path.parent / "backups"
+        backups.touch()
+        with self.assertLogs(level="WARNING"), self.assertRaisesRegex(OSError, "pre-upgrade ledger backup"):
+            create_server(settings, port=0)
+        with closing(db.connect(settings.ledger_path, readonly=True)) as conn:
+            self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 19)
+        backups.unlink()
+        with create_server(settings, port=0):
+            copy, = (settings.ledger_path.parent / "backups").glob("*.sqlite")
+            with closing(db.connect(copy)) as conn:
+                self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 19)
+
+        with create_server(settings, port=0):
+            self.assertEqual(list(backups.glob("*.sqlite")), [copy])
+
+    def test_track_review(self):
+        with closing(db.connect(self.config.ledger_path)) as conn:
+            ids = [db.upsert_asset(conn, "output", str(i) + ".wav", kind="track", subject="",
+                                   condition_key=key, source="test", duration_s=60, file_mtime=mtime)
+                   for i, (key, mtime) in enumerate((("set", 20), ("set", 30), ("set", 10), ("other", 40)))]
+            db.set_recipe(conn, ids[0], lyrics="Example verse")
+        route = f"/api/assets/{ids[0]}"
+        detail = self.data(route)
+        self.assertEqual(self.data(f"/api/assets/{self.still}")["condition_key"], detail["condition_key"])
+        self.assertEqual([r["id"] for r in detail["takes"]], [ids[1], ids[2]])
+        self.assertEqual([r["id"] for r in self.data("/api/assets?q=Verse")["items"]], [ids[0]])
+        meta = self.data("/api/meta")
+        self.assertEqual(meta["counts"]["track"], 4)
+        self.assertEqual(len(meta["music"]["reasons"]["bad"]), 13)
+        self.assertTrue(all(r["domain"] == "visual" for rows in meta["reasons"].values() for r in rows))
+        headers = {"Content-Type": "application/json"}
+
+        def verdict(aid, marks):
+            return self.request(f"/api/assets/{aid}/verdict", "POST", dict(outcome="fail", reasons=marks), headers)
+
+        code = "music_weak_hook"
+        marks = [dict(code=code, position_s=12.34), dict(code=code, position_s=40), dict(code="music_off_key")]
+        self.assertEqual(verdict(ids[0], marks)[0], 201)
+        for rows in (self.data(route)["verdicts"][0]["reasons"],
+                     self.data("/api/assets?q=verse")["items"][0]["latest_verdict"]["reasons"]):
+            self.assertEqual([r["position_s"] for r in rows], [12.34, 40, None])
+        for aid, wrong in ((self.still, code), (ids[0], "still_low_quality")):
+            status, _, body = verdict(aid, [dict(code=wrong)])
+            self.assertEqual((status, json.loads(body)), (400, {"error": "mark_unavailable"}))
+        for position in (-1, 62, "3", True, float("nan")):
+            self.assertEqual(verdict(ids[0], [dict(code=code, position_s=position)])[0], 400)
+        self.assertEqual(verdict(self.still, [dict(code="still_low_quality", position_s=1)])[0], 400)
+        self.request("/api/reasons/" + code, "PATCH", {"active": False}, headers)
+        self.assertEqual(verdict(ids[0], [dict(code=code, position_s=30)])[0], 201)
+        for positions in ([30], [12.34, 40, None]):
+            status, _, body = self.request(route + "/verdict", "DELETE", headers=headers)
+            self.assertEqual(status, 200)
+            self.assertEqual([r["position_s"] for r in json.loads(body)["reasons"]], positions)
+
+    def test_music_mark_management(self):
+        headers = {"Content-Type": "application/json"}
+        reasons = "/api/reasons"
+        visual = self.data(reasons)
+        music = self.data(reasons + "?domain=music")
+        self.assertEqual({r["domain"] for r in visual}, {"visual"})
+        self.assertEqual({r["domain"] for r in music}, {"music"})
+        self.assertEqual(len(self.data(reasons + "?domain=all")), len(visual) + len(music))
+        self.assertEqual(self.request(reasons + "?domain=x")[0], 400)
+        self.server.config = replace(self.config, music_mark_categories={"Voice": ("quality",)})
+        for domain in db.DOMAINS:
+            mark = dict(label="low quality", polarity="bad", domain=domain, key="p")
+            status, _, body = self.request(reasons, "POST", mark, headers)
+            self.assertEqual(status, 201)
+            self.assertEqual(json.loads(body)["category"], "Voice" if domain == "music" else "")
+        code = json.loads(body)["code"]
+        status, _, body = self.request(reasons, "POST", dict(mark, label="other"), headers)
+        self.assertEqual((status, json.loads(body)["error"]), (409, "duplicate_key"))
+        status, _, body = self.request(reasons, "POST", dict(mark, label="Low Quality"), headers)
+        self.assertEqual((status, json.loads(body)["code"]), (200, code))
+        path = "/api/categories"
+        name = "Sample"
+        for domain in db.DOMAINS:
+            self.assertEqual(self.request(path + "?domain=" + domain, "POST", {"name": name}, headers)[0], 201)
+        self.assertEqual(self.request(path + "/Sample?domain=music", "PATCH", {"name": "Other"}, headers)[0], 200)
+        self.assertEqual(self.request(path + "/Other?domain=music", "DELETE", headers=headers)[0], 200)
+        self.assertIn(name, [r["name"] for r in self.data(path)])
+        self.assertEqual(self.request(path + "?domain=music", "POST", {"name": name}, headers)[0], 201)
+        visual_code = visual[0]["code"]
+        self.request(reasons + "/" + visual_code, "PATCH", {"category": name}, headers)
+        self.request(reasons + "/" + code, "PATCH", {"category": name}, headers)
+        self.assertEqual(self.request(path + "/Sample", "DELETE", headers=headers)[0], 200)
+        self.assertIn(name, [r["name"] for r in self.data(path + "?domain=music")])
+        music_row = next(r for r in self.data(reasons + "?domain=music") if r["code"] == code)
+        self.assertEqual(music_row["category"], name)
+        vocal = next(r["category"] for r in music if r["code"] == "music_off_key")
+        self.assertEqual(self.request(path + "/" + quote(vocal) + "?domain=music", "DELETE", headers=headers)[0], 200)
+        row = next(r for r in self.data(reasons + "?domain=music") if r["code"] == "music_off_key")
+        self.assertEqual((row["category"], row["category_source"]), ("", "manual"))
+
+    def test_audio_media(self):
+        root = Path(self.config.roots[0].path)
+        for ext, mime in (("flac", "flac"), ("mp3", "mpeg"), ("oga", "ogg"), ("ogg", "ogg"),
+                          ("opus", "ogg"), ("wav", "wav")):
+            name = "sample." + ext
+            (root / name).write_bytes(b"0123456789")
+            with closing(db.connect(self.config.ledger_path)) as conn:
+                aid = db.upsert_asset(conn, "output", name, kind="track", subject="", source="test")
+            status, headers, body = self.request(f"/media/{aid}", headers={"Range": "bytes=2-5"})
+            self.assertEqual((status, body, headers["Content-Type"], headers["Accept-Ranges"]),
+                             (206, b"2345", "audio/" + mime, "bytes"))
+            with patch("shutil.which", side_effect=AssertionError):
+                self.assertEqual(self.request(f"/thumb/{aid}")[0], 404)
 
     def test_media(self):
         route = f"/media/{self.still}"
@@ -1050,6 +1179,7 @@ class LocaleTest(unittest.TestCase):
         en, ja = (json.loads((web / "locales" / f"{lang}.json").read_text(encoding="utf-8"))
                   for lang in ("en", "ja"))
         self.assertEqual(en.keys(), ja.keys())
+        self.assertTrue({"track", "lyrics", "requestedLength", "markDomain", "visualMarks"} <= en.keys())
         for source in web.rglob("*.js"):
             keys = re.findall(r"""\bt\(['"]([^'"]+)['"]""", source.read_text(encoding="utf-8"))
             self.assertFalse(set(keys) - en.keys(), source.name)

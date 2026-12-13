@@ -1,5 +1,6 @@
 """Threaded local HTTP interface."""
 import json
+import math
 import mimetypes
 import os
 import re
@@ -31,7 +32,8 @@ _WEB = Path(__file__).resolve().parent.parent / "web"
 
 
 class _Error(Exception):
-    def __init__(self, status):
+    def __init__(self, status, error=None):
+        self.error = error
         self.status = status
 
 
@@ -143,7 +145,9 @@ class _Handler(BaseHTTPRequestHandler):
             raise _Error(404)
         with path.open("rb") as stream:
             size = os.fstat(stream.fileno()).st_size
-            mime = {".js": "text/javascript", ".json": "application/json", ".svg": "image/svg+xml"}.get(path.suffix.lower())
+            mime = {".js": "text/javascript", ".json": "application/json", ".svg": "image/svg+xml",
+                    ".flac": "audio/flac", ".mp3": "audio/mpeg", ".ogg": "audio/ogg",
+                    ".oga": "audio/ogg", ".opus": "audio/ogg", ".wav": "audio/wav"}.get(path.suffix.lower())
             mime = mime or mimetypes.guess_type(path.name)[0] or "application/octet-stream"
             extra = dict(headers or {})
             if ranges:
@@ -215,25 +219,36 @@ class _Handler(BaseHTTPRequestHandler):
             raise _Error(400)
         with assets.conn:
             assets.conn.execute("BEGIN IMMEDIATE")
-            valid = {row[0] for row in assets.conn.execute("SELECT code FROM reason WHERE active=1")}
+            domain = db.domain_of(item["kind"])
+            valid = {row[0] for row in assets.conn.execute(
+                "SELECT code FROM reason WHERE active=1 AND domain=?", (domain,))}
             previous = assets.conn.execute(
                 "SELECT id FROM verdict WHERE asset_id=? ORDER BY created_at DESC,id DESC LIMIT 1", (aid,)).fetchone()
             retained = set(map(tuple, assets.conn.execute(
                 "SELECT reason_code,segment_idx FROM verdict_reason WHERE verdict_id=?", previous))) if previous else set()
-            pairs = []
+            kept = {code for code, _ in retained}
+            entries = []
             for reason in reasons:
                 if not isinstance(reason, dict) or not isinstance(reason.get("code"), str):
                     raise _Error(400)
                 idx = reason.get("segment_idx")
+                position = reason.get("position_s")
+                if position is not None:
+                    if (item["kind"] != "track" or idx is not None or type(position) not in (int, float)
+                            or position < 0 or position > sys.float_info.max or not math.isfinite(position)
+                            or (item["duration_s"] is not None and position > item["duration_s"] + 1)):
+                        raise _Error(400)
+                    position = round(float(position), 2)
                 if idx is not None and (type(idx) is not int or not assets.rows(
                         "SELECT 1 FROM segment WHERE asset_id=? AND idx=?", aid, idx)):
                     raise _Error(400)
-                pair = (reason["code"], idx)
-                if pair[0] not in valid and pair not in retained:
+                entry = (reason["code"], idx, position)
+                known = entry[0] in valid or (entry[0] in kept if position is not None else entry[:2] in retained)
+                if not known:
                     return self.respond(400, {"error": "mark_unavailable"})
-                if pair not in pairs:
-                    pairs.append(pair)
-            verdict = db.add_verdict(assets.conn, aid, outcome=outcome, note=note, reasons=pairs, reject_source=reject_source)
+                if entry not in entries:
+                    entries.append(entry)
+            verdict = db.add_verdict(assets.conn, aid, outcome=outcome, note=note, reasons=entries, reject_source=reject_source)
         self.respond(201, {"id": verdict, "outcome": outcome})
 
     def use_filter(self, conn, filter_id):
@@ -312,10 +327,17 @@ class _Handler(BaseHTTPRequestHandler):
             return self.respond(409, {"error": "duplicateFilterName"})
         return self.respond(201 if method == "POST" else 200, dict(row) if row else {})
 
-    def category(self, conn, old):
-        rules = self.server.config.mark_categories
+    def domain(self, data, default="visual"):
+        domain = data.get("domain", default)
+        if domain not in db.DOMAINS:
+            raise _Error(400, "invalid_domain")
+        return domain
+
+    def category(self, conn, old, params):
+        domain = self.domain(params)
+        rules = self.server.config.rules(domain)
         if self.command in ("GET", "HEAD") and old is None:
-            return self.respond(200, list(db.categories(conn, rules).values()))
+            return self.respond(200, list(db.categories(conn, rules, domain).values()))
         if self.command not in (("POST",) if old is None else ("PATCH", "DELETE")):
             raise _Error(404)
         self.check_origin()
@@ -327,7 +349,7 @@ class _Handler(BaseHTTPRequestHandler):
             name = name.strip()
         with conn:
             conn.execute("BEGIN IMMEDIATE")
-            known = db.categories(conn, rules)
+            known = db.categories(conn, rules, domain)
             status = 200
             result = {}
             if old is not None:
@@ -336,7 +358,7 @@ class _Handler(BaseHTTPRequestHandler):
                     raise _Error(404)
                 if self.command == "DELETE":
                     conn.execute("UPDATE reason SET category='',category_source='manual' "
-                                 "WHERE casefold(category)=casefold(?)", (old,))
+                                 "WHERE domain=? AND casefold(category)=casefold(?)", (domain, old))
                     result = {"uncategorised": row["good"] + row["bad"]}
                 else:
                     if row["source"] == "config":
@@ -344,25 +366,25 @@ class _Handler(BaseHTTPRequestHandler):
                     if name.casefold() != old.casefold() and name.casefold() in known:
                         return self.respond(409, {"error": "category_exists"})
                     conn.execute("UPDATE reason SET category=?,category_source='manual' "
-                                 "WHERE casefold(category)=casefold(?)", (name, old))
-                conn.execute("DELETE FROM mark_category WHERE casefold(name)=casefold(?)", (old,))
+                                 "WHERE domain=? AND casefold(category)=casefold(?)", (name, domain, old))
+                conn.execute("DELETE FROM mark_category WHERE domain=? AND casefold(name)=casefold(?)", (domain, old))
                 if self.command == "DELETE" and row["source"] in ("both", "config"):
-                    conn.execute("INSERT INTO mark_category(name,disabled) VALUES(?,1)", (row["name"],))
+                    conn.execute("INSERT INTO mark_category(domain,name,disabled) VALUES(?,?,1)", (domain, row["name"]))
             elif name.casefold() in known:
                 return self.respond(200, known[name.casefold()])
             else:
                 status = 201
             if self.command != "DELETE":
-                disabled = conn.execute("SELECT 1 FROM mark_category WHERE disabled AND casefold(name)=casefold(?)",
-                                        (name,)).fetchone()
+                disabled = conn.execute("SELECT 1 FROM mark_category WHERE disabled AND domain=? AND casefold(name)=casefold(?)",
+                                        (domain, name)).fetchone()
                 if disabled and self.command == "PATCH":
                     raise _Error(409)
-                conn.execute("DELETE FROM mark_category WHERE disabled AND casefold(name)=casefold(?)", (name,))
+                conn.execute("DELETE FROM mark_category WHERE disabled AND domain=? AND casefold(name)=casefold(?)", (domain, name))
                 if not disabled or name.casefold() not in {key.casefold() for key in rules}:
-                    conn.execute("INSERT INTO mark_category(name) VALUES(?)", (name,))
+                    conn.execute("INSERT INTO mark_category(domain,name) VALUES(?,?)", (domain, name))
                 if disabled:
-                    db.reassign_categories(conn, rules)
-                result = db.categories(conn, rules)[name.casefold()]
+                    db.reassign_categories(conn, rules, domain)
+                result = db.categories(conn, rules, domain)[name.casefold()]
         self.respond(status, result)
 
     @staticmethod
@@ -382,7 +404,7 @@ class _Handler(BaseHTTPRequestHandler):
             return self.respond(200, {"detached": detached})
         changes = self.json_body()
         creating = code is None
-        allowed = {"label", "key", "polarity"} if creating else {"label", "key", "active", "category"}
+        allowed = {"label", "key", "polarity", "domain"} if creating else {"label", "key", "active", "category"}
 
         def error(reason, status=400):
             return self.respond(status, {"error": reason})
@@ -391,15 +413,16 @@ class _Handler(BaseHTTPRequestHandler):
             return error("invalid_fields")
         with conn:
             conn.execute("BEGIN IMMEDIATE")
-            rules = db.enabled_rules(conn, self.server.config.mark_categories)
             if creating:
                 code = uuid.uuid4().hex
-                item = dict(code=code, key=None, active=True)
+                item = dict(code=code, key=None, active=True, domain=self.domain(changes))
             else:
                 row = conn.execute("SELECT * FROM reason WHERE code=?", (code,)).fetchone()
                 if row is None:
                     raise _Error(404)
                 item = dict(row)
+            domain = item["domain"]
+            rules = db.enabled_rules(conn, self.server.config.rules(domain), domain)
             item.update(changes)
             if item.get("polarity") not in ("good", "bad"):
                 return error("invalid_polarity")
@@ -431,27 +454,27 @@ class _Handler(BaseHTTPRequestHandler):
                 if key.lower() in "gbcu" and (creating or key.lower() != row["key"]):
                     return error("invalid_key")
                 item["key"] = key.lower()
-            match = conn.execute("SELECT * FROM reason WHERE polarity=? AND casefold(label)=casefold(?) AND code<>?",
-                                 (item["polarity"], label, code)).fetchone()
+            match = conn.execute("SELECT * FROM reason WHERE domain=? AND polarity=? AND casefold(label)=casefold(?) AND code<>?",
+                                 (domain, item["polarity"], label, code)).fetchone()
             if match:
                 if not creating:
                     return error("duplicate_label", 409)
                 item = dict(match)
                 item["active"] = True
                 creating = False
-            if conn.execute("SELECT 1 FROM reason WHERE key=:key AND code<>:code", item).fetchone():
+            if conn.execute("SELECT 1 FROM reason WHERE domain=:domain AND key=:key AND code<>:code", item).fetchone():
                 return error("duplicate_key", 409)
             if item["category"]:
-                known = db.categories(conn, rules).get(item["category"].casefold())
+                known = db.categories(conn, rules, domain).get(item["category"].casefold())
                 if known:
                     item["category"] = known["name"]
                 elif item["category_source"] == "manual":
-                    if conn.execute("SELECT 1 FROM mark_category WHERE disabled AND casefold(name)=casefold(?)",
-                                    (item["category"],)).fetchone():
+                    if conn.execute("SELECT 1 FROM mark_category WHERE disabled AND domain=? AND casefold(name)=casefold(?)",
+                                    (domain, item["category"])).fetchone():
                         return error("invalid_category")
-                    conn.execute("INSERT INTO mark_category(name) VALUES(?)", (item["category"],))
-            conn.execute("""INSERT INTO reason(code,polarity,label,key,active,category,category_source)
-                         VALUES(:code,:polarity,:label,:key,:active,:category,:category_source)
+                    conn.execute("INSERT INTO mark_category(domain,name) VALUES(?,?)", (domain, item["category"]))
+            conn.execute("""INSERT INTO reason(code,domain,polarity,label,key,active,category,category_source)
+                         VALUES(:code,:domain,:polarity,:label,:key,:active,:category,:category_source)
                          ON CONFLICT(code) DO UPDATE SET label=excluded.label,key=excluded.key,active=excluded.active,
                          category=excluded.category,category_source=excluded.category_source""", item)
         self.respond(201 if creating else 200, item)
@@ -465,6 +488,8 @@ class _Handler(BaseHTTPRequestHandler):
     def serve_media(self, config, item, path, info, group):
         aid = item["id"]
         mtime = info.st_mtime_ns
+        if group == "thumb" and item["kind"] == "track":
+            raise _Error(404)
         if group == "thumb":
             path = _thumbnail(config, item, path)
         variant = "original" if path is None else group
@@ -687,8 +712,13 @@ class _Handler(BaseHTTPRequestHandler):
                                 conn.execute("UPDATE asset SET gone=1 WHERE id=?", (row["id"],))
                             else:
                                 dest = self.json_body()["candidate_id"]
+                                if type(dest) is not int:
+                                    raise _Error(409)
+                                target = conn.execute("SELECT kind FROM asset WHERE id=?", (dest,)).fetchone()
+                                if target and db.domain_of(target["kind"]) != db.domain_of(row["kind"]):
+                                    raise _Error(400)
                                 options = {c["id"]: c for c in reconcile.candidates(conn, row)}
-                                if type(dest) is not int or dest not in options:
+                                if dest not in options:
                                     raise _Error(409)
                                 candidate = options[dest]
                                 root = next((r for r in config.roots if r.name == candidate["root"]), None)
@@ -729,16 +759,18 @@ class _Handler(BaseHTTPRequestHandler):
                     return self.saved_filter(assets, int(saved[1]) if saved[1] else None)
                 category = re.fullmatch(r"/api/categories(?:/([^/]+))?", route)
                 if category:
-                    return self.category(conn, category[1].strip() if category[1] else None)
+                    return self.category(conn, category[1].strip() if category[1] else None, params)
                 reason = re.fullmatch(r"/api/reasons(?:/([A-Za-z0-9_-]+))?", route)
                 if _stats_api.dispatch(self, conn, route, params):
                     return
                 if reason:
                     code = reason.group(1)
                     if read and not code:
+                        domain = "all" if params.get("domain") == "all" else self.domain(params)
                         return self.respond(200, assets.rows("""SELECT r.*, coalesce(v.uses,0) AS uses FROM reason r
                             LEFT JOIN (SELECT reason_code,count(DISTINCT verdict_id) AS uses FROM verdict_reason
-                                       GROUP BY reason_code) v ON v.reason_code=r.code ORDER BY polarity,r.rowid"""))
+                                       GROUP BY reason_code) v ON v.reason_code=r.code
+                            WHERE ?='all' OR r.domain=? ORDER BY polarity,r.rowid""", domain, domain))
                     if (self.command == "POST" and not code) or (self.command in ("DELETE", "PATCH") and code):
                         return self.reason(conn, code)
                     raise _Error(404)
@@ -831,6 +863,8 @@ class _Handler(BaseHTTPRequestHandler):
                         self.mark_missing(conn, item)
                     raise
         except _Error as exc:
+            if exc.error:
+                return self.respond(exc.status, {"error": exc.error})
             status = exc.status
         except BrowseOrderError as exc:
             if self._response_started:
@@ -883,8 +917,10 @@ class _Server(ThreadingHTTPServer):
 def create_server(config, *, port=None, picker=library.pick_folder):
     """Initialize the ledger and bind the server; use port=0 for an ephemeral port."""
     config.ledger_path.parent.mkdir(parents=True, exist_ok=True)
+    backup.before_upgrade(config)
     with closing(db.connect(config.ledger_path)) as conn:
-        db.init(conn, config.locale, library.effective_roots(conn, config), config.mark_categories)
+        db.init(conn, config.locale, library.effective_roots(conn, config), config.mark_categories,
+                config.music_mark_categories)
     address = (config.server.host, config.server.port if port is None else port)
     server = _Server(address, _Handler)
     try:

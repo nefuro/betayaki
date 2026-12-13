@@ -7,6 +7,20 @@ from contextlib import closing
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from . import db
+
+
+def before_upgrade(config):
+    """Back up an existing ledger before applying pending migrations."""
+    if not config.ledger_path.is_file():
+        return
+    with closing(db.connect(config.ledger_path, readonly=True)) as conn:
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+    if version < len(db._MIGRATIONS):
+        copy = backup_if_changed(config, force=True)
+        if copy is None or not copy.is_file():
+            raise OSError("Could not create a pre-upgrade ledger backup. Migration stopped.")
+
 
 def _copies(config):
     folder = config.ledger_path.parent / "backups"
@@ -22,9 +36,10 @@ def newest_backup(config):
         return None
 
 
-def backup_if_changed(config):
+def backup_if_changed(config, *, force=False):
+    keep = max(1, config.backups_keep) if force else config.backups_keep
     try:
-        if not config.backups_keep or not config.ledger_path.is_file():
+        if not keep or not config.ledger_path.is_file():
             return
         folder = config.ledger_path.parent / "backups"
         folder.mkdir(exist_ok=True)
@@ -43,8 +58,8 @@ def backup_if_changed(config):
                 last = json.loads(sidecar.read_text())
             except (FileNotFoundError, ValueError):
                 last = {}
-            if copies and last == {"name": copies[0].name, "stamp": stamp}:
-                for old in copies[config.backups_keep:]:
+            if not force and copies and last == {"name": copies[0].name, "stamp": stamp}:
+                for old in copies[keep:]:
                     old.unlink()
                 return
             when = datetime.now()
@@ -61,7 +76,7 @@ def backup_if_changed(config):
             finally:
                 partial.unlink(missing_ok=True)
         sidecar.write_text(json.dumps({"name": target.name, "stamp": stamp}))
-        for old in _copies(config)[config.backups_keep:]:
+        for old in _copies(config)[keep:]:
             old.unlink()
         return target
     except (OSError, sqlite3.Error, ValueError) as exc:
