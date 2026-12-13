@@ -1,3 +1,5 @@
+import io
+import random
 import subprocess
 import struct
 import tempfile
@@ -48,15 +50,20 @@ def synchsafe(n):
     return bytes(n >> shift & 127 for shift in (21, 14, 7, 0))
 
 
-def id3(tags, version=4, encoding=3):
+def id3(tags, version=4, encoding=3, unsync=False):
     frames = b""
     codec = ("latin1", "utf-16", "utf-16-be", "utf8")[encoding]
     for k, v in tags.items():
         end = bytes(2 if encoding in (1, 2) else 1)
         body = bytes([encoding]) + k.encode(codec) + end + v.encode(codec)
+        if unsync and version == 4:
+            body = body.replace(b"\xff", b"\xff\0")
         size = synchsafe(len(body)) if version == 4 else len(body).to_bytes(4, "big")
-        frames += b"TXXX" + size + bytes(2) + body
-    return b"ID3" + bytes([version, 0, 0]) + synchsafe(len(frames)) + frames
+        flags = 2 if version == 4 and unsync else 0
+        frames += b"TXXX" + size + bytes([0, flags]) + body
+    if unsync and version == 3:
+        frames = frames.replace(b"\xff", b"\xff\0")
+    return b"ID3" + bytes([version, 0, 128 if unsync else 0]) + synchsafe(len(frames)) + frames
 
 
 def mp3(path, tag=b"", info=True):
@@ -109,6 +116,68 @@ class AudioTests(unittest.TestCase):
         for size in (32000, 0, 0xffffffff):
             wav(self.file, extra, size)
             self.assertEqual(read_audio(self.file), (2, {"icmt": "note", "prompt": "tag"}))
+
+    def check_read_budget(self, content, expected, budget):
+        with io.BytesIO(content) as stream, patch.object(Path, "open", return_value=stream):
+            with patch.object(stream, "read", wraps=stream.read) as reads:
+                self.assertEqual(read_audio(self.file), expected)
+                self.assertLessEqual(sum(call.args[0] for call in reads.call_args_list), budget)
+
+    def test_trailing_wav_chunks(self):
+        wav(self.file)
+        base = self.file.read_bytes()
+        extra = chunk(b"LIST", b"INFO" + chunk(b"ICMT", b"after"))
+        padding = bytes(3 * 1024 * 1024)
+        # Outside RIFF, even well-formed LIST chunks are ignored.
+        self.check_read_budget(base + extra + padding, (2, {}), 128)
+        # Inside RIFF, keep trailing metadata but stop at zero padding.
+        tail = bytearray(base + extra + padding)
+        struct.pack_into("<I", tail, 4, len(tail) - 8)
+        self.check_read_budget(tail, (2, {"icmt": "after"}), 128)
+        tail = bytearray(base + chunk(b"JUNK", b"") * 2000)
+        struct.pack_into("<I", tail, 4, len(tail) - 8)
+        self.check_read_budget(tail, (2, {}), 2200)
+
+    def test_unterminated_flac_blocks(self):
+        flac(self.file)
+        info = self.file.read_bytes()[:42]
+        self.check_read_budget(info + bytes(3 * 1024 * 1024), (10, {}), 64)
+        self.check_read_budget(info + b"\x01\0\0\0" * 2000, (10, {}), 560)
+
+    def test_bad_comment_keeps_duration_and_complete_tags(self):
+        for build in (flac, ogg):
+            tags = {"prompt": "ok"}
+            build(self.file, tags)
+            data = self.file.read_bytes()
+            # Declare a second comment without providing its length or contents.
+            valid = comments(tags)
+            malformed = struct.pack("<II", 0, 2) + valid[8:]
+            self.file.write_bytes(data.replace(valid, malformed))
+            self.assertEqual(read_audio(self.file), (10, tags))
+
+    def test_mp3_needs_consecutive_frames(self):
+        file = self.file.with_suffix(".mp3")
+        noise = bytearray(random.Random(42).randbytes(16384))
+        noise[16:20] = b"\xff\xfb\x90\x64"
+        file.write_bytes(noise)
+        self.assertEqual(read_audio(file), (None, {}))
+        header = b"\xff\xfb\x92\x64"  # 128 kbps plus one byte of padding
+        frame = header + bytes(414)
+        file.write_bytes(frame * 2)
+        self.assertEqual(read_audio(file), (len(frame) * 2 * 8 / 128000, {}))
+
+    def test_crc_protected_xing(self):
+        header = b"\xff\xfa\x90\x64"
+        info = b"Xing" + struct.pack(">II", 1, 2)
+        first = (header + bytes(2 + 32) + info).ljust(417, b"\0")
+        self.file.write_bytes(first + header + bytes(413))
+        self.assertEqual(read_audio(self.file), (2 * 1152 / 44100, {}))
+
+    def test_unsynchronised_tags(self):
+        tags = {"prompt": "\xff\xe0music", "workflow": "next frame"}
+        for version in (3, 4):
+            mp3(self.file, id3(tags, version, encoding=0, unsync=True))
+            self.assertEqual(read_audio(self.file), (383 * 1152 / 44100, tags))
 
     def test_unreadable(self):
         self.assertEqual(read_audio(self.file), (None, {}))

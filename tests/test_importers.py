@@ -20,7 +20,10 @@ from betayaki.importers.base import Record, Report, condition_key, scan
 from betayaki.importers.png import read_png
 
 
-from test_audio import flac, id3, mp3, ogg, wav
+if __package__:
+    from .test_audio import flac, id3, mp3, ogg, wav
+else:
+    from test_audio import flac, id3, mp3, ogg, wav
 
 
 def chunk(kind, payload):
@@ -175,6 +178,13 @@ class ImportTests(unittest.TestCase):
                                  "r.lyrics,r.size FROM asset a JOIN recipe r ON r.id=a.recipe_id "
                                  "JOIN verdict v ON v.asset_id=a.id")
         self.assertEqual(tuple(row), ("moved/song.flac", "sidecar", "full", 10, "other", "record", "chorus", "120s"))
+
+    def test_audio_graph_invalid_seconds(self):
+        data = audio_graph()
+        for seconds in (float("inf"), float("-inf"), float("nan"), 0, -1, True):
+            with self.subTest(seconds=seconds):
+                data["latent"]["inputs"]["seconds"] = seconds
+                self.assertIsNone(comfyui_png.graph_record(data, audio=True).size)
 
     def test_audio_graph(self):
         data = audio_graph()

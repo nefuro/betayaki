@@ -1,5 +1,6 @@
 """Import the API-format graph embedded by ComfyUI."""
 import json
+import math
 from collections import deque
 from pathlib import Path, PurePosixPath
 
@@ -130,7 +131,7 @@ def graph_record(graph, *, audio=False) -> Record | None:
     for _, source in _walk(nodes, settings.get("latent_image"), settings.get("latent")):
         if audio:
             seconds = source.get("seconds")
-            if type(seconds) in (float, int) and seconds > 0:
+            if type(seconds) in (float, int) and seconds > 0 and math.isfinite(seconds):
                 rec.size = f"{seconds:g}s"
                 break
             continue
