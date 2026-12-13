@@ -397,7 +397,28 @@ body:has(.compare-players.portrait-pair) .position-label > :last-child { display
 .track-tile > :first-child { font-size: var(--lg); }
 .track-tile > :last-child { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .grid [data-mark=reject] .track-tile { opacity: .45; }
-.track-stage { grid-template-rows: auto auto minmax(0, 1fr); place-items: stretch; align-content: start; gap: var(--md); padding: var(--gutter); }
-.track-stage > * { height: auto; }
-.track-lyrics { overflow: auto; min-height: 0; }
+.track-stage { display: flex; flex-direction: column; align-items: stretch; overflow: auto; align-content: start; gap: var(--md); padding: var(--gutter); }
+.track-stage > * { height: auto; flex: none; }
+.track-lyrics { flex: 1 1 auto; overflow: auto; min-height: 0; }
 .track-lyrics pre { white-space: pre-wrap; margin: 0; }
+
+.track-stage .waveform { position: relative; height: calc(4 * var(--xl)); background: var(--surface); border-radius: var(--small-radius); cursor: pointer; touch-action: none; }
+.waveform canvas { display: block; width: 100%; height: 100%; }
+.playhead, .pin { position: absolute; inset-block: 0; inset-inline-start: calc(var(--at, 0) * 100%); }
+.playhead { width: var(--gap); background: var(--accent); pointer-events: none; }
+.pin { width: var(--mark); padding: 0; border: 0; border-radius: 0; }
+.pin.bad { background: var(--fail); }
+.pin.good { background: var(--pass); }
+.pin::before { content: ''; position: absolute; inset-block: 0; inset-inline: calc(-1 * var(--xs)); }
+.track-seek { width: 100%; }
+.track-transport { justify-content: center; flex-wrap: wrap; }
+.hint { color: var(--muted); font-size: var(--label); margin: 0; }
+.pins { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--sm); }
+.pins li { display: flex; align-items: center; gap: var(--xs); }
+.lyric-section { color: var(--muted); }
+.grid a.playing { outline: var(--gap) solid var(--accent); outline-offset: calc(-1 * var(--gap)); z-index: 1; }
+
+@media (max-width: 900px) {
+  .track-stage { height: auto; }
+  .track-lyrics { max-height: 40dvh; }
+}

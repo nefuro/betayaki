@@ -1,3 +1,4 @@
+import {pinMark, pinsOf, toggleMark, unpin} from '../mark-pins.js';
 import {trackStage} from '../track.js';
 import * as prefs from '../prefs.js';
 import {reviewComparison} from '../review-comparison.js';
@@ -10,7 +11,7 @@ import {api, mutate, refreshMeta} from '../api.js';
 import {attributeSection, focusAttributeInput} from '../attributes.js';
 import {t} from '../i18n.js';
 import {canUndo, judge, rejectChoices, takeDraft, undo} from '../judgments.js';
-import {badge, compareMarks, button, el, filters, hash, icon, link, number, reviewLink, shortcuts, toast, localTime} from '../ui.js';
+import {badge, clock, compareMarks, button, el, filters, hash, icon, link, number, reviewLink, shortcuts, toast, localTime} from '../ui.js';
 
 export const INFO_COLUMN_WIDTHS = [420, 540, 640];
 
@@ -239,9 +240,14 @@ export async function render(container, params, signal) {
   const track = item.kind === 'track';
   const domain = track ? 'music' : 'visual';
   const vocabulary = track ? meta.music : meta;
+  let player;
   let media;
   if (track) {
-    media = trackStage(item, stage, signal).media;
+    player = trackStage(item, stage, signal, {onUnpin(pin) {
+      unpin(chosen, pin.code, pin.position_s);
+      redraw.forEach(draw => draw());
+    }});
+    media = player.media;
   } else {
     media = el(item.kind === 'still' ? 'img' : 'video');
     if (item.kind === 'still') media.alt = item.relpath;
@@ -276,8 +282,10 @@ export async function render(container, params, signal) {
   note.setAttribute('aria-label', t('note'));
   const previous = draft || item.verdicts[0];
   note.value = previous?.note || '';
-  const chosen = (previous?.reasons || []).map(r => ({code:r.code, segment_idx:r.segment_idx, position_s:r.position_s}));
+  const chosen = (previous?.reasons || []).map(r => ({code:r.code, segment_idx:r.segment_idx, position_s:r.position_s ?? null}));
   const inputs = {};
+  const marksByCode = new Map();
+  const pinToggles = new Map();
   const toggles = new Map();
   const outcomeButtons = {pass:null, fail:null, reject:null};
   function setOutcome(outcome) {
@@ -348,9 +356,11 @@ export async function render(container, params, signal) {
       if (old.polarity === polarity && !marks.some(r => r.code === old.code)) marks.push(old);
     }
     let matches = [];
-    function select(mark, toggle) {
+    function select(mark, toggle, pin = false) {
       const index = chosen.findIndex(r => r.code === mark.code);
-      if (index < 0) chosen.push({code:mark.code, segment_idx:long?.index() ?? null});
+      if (track && pin) pinMark(chosen, mark.code, player.time());
+      else if (track && toggle) toggleMark(chosen, mark.code);
+      else if (index < 0) chosen.push({code:mark.code, segment_idx:long?.index() ?? null, position_s:null});
       else if (toggle) {
         for (let i = chosen.length - 1; i >= 0; i--) if (chosen[i].code === mark.code) chosen.splice(i, 1);
       }
@@ -366,14 +376,26 @@ export async function render(container, params, signal) {
       drawGroups(list, polarity, categories, [...marks].sort(compareMarks), mark => {
         if (!mark.label.toLocaleLowerCase().includes(query)) return null;
         matches.push(mark);
-        const chip = button(mark.label, () => select(mark,true), mark.key?.toUpperCase());
+        const chip = button(mark.label, e => select(mark, true, track && e.shiftKey), mark.key?.toUpperCase());
         const attached = chosen.filter(r => r.code === mark.code);
         chip.setAttribute('aria-pressed', String(attached.length > 0));
         for (const r of attached) if (r.segment_idx != null) chip.append(' · ' + segmentName(r.segment_idx));
+        if (track) for (const pin of pinsOf(chosen, mark.code)) chip.append(' · ' + clock(pin.position_s));
         return chip;
       });
+      if (track) {
+        for (const mark of marks) marksByCode.set(mark.code, mark);
+        const pins = chosen.filter(r => r.position_s != null && marksByCode.has(r.code))
+          .map(r => ({...marksByCode.get(r.code), position_s:r.position_s}))
+          .sort((a, b) => a.position_s - b.position_s);
+        player.setPins(pins);
+      }
     }
-    for (const mark of marks) if (mark.key) toggles.set(mark.key, () => select(mark,true));
+    for (const mark of marks) {
+      if (!mark.key) continue;
+      toggles.set(mark.key, () => select(mark, true));
+      if (track) pinToggles.set(mark.key, () => select(mark, true, true));
+    }
     redraw.push(draw);
     input.oninput = () => draw();
     input.onkeydown = async e => {
@@ -449,6 +471,15 @@ export async function render(container, params, signal) {
   const sources = long ? [item.parent].filter(Boolean) : [item.parent, ...item.segments.map(s => s.clip)].filter(Boolean);
   strip(related, t('source'), sources, item.parent?.id, signal);
   strip(related, t('children'), item.children);
+  if (item.takes?.length) {
+    related.append(el('h3', t('takes')));
+    for (const take of item.takes) {
+      const row = el('p', null, 'sibling-row');
+      row.append(link(take.relpath, reviewLink({}, take.id)), badge(take.latest_verdict),
+        el('small', take.generation_time == null ? t('unknown') : localTime(take.generation_time * 1000)));
+      related.append(row);
+    }
+  }
   videoLinks(related, item, comparison);
   if (related.childElementCount) sections.related = related;
 
@@ -470,9 +501,20 @@ export async function render(container, params, signal) {
   comparison?.automatic();
   if (item.kind === 'longform' && item.segments.length) panel.append(saveTemplate(item.id));
   container.append(stage, reviewDivider(container, signal), panel);
-  shortcuts(signal, key => {
+  shortcuts(signal, (key, target, shift) => {
+    if (shift) {
+      if (!pinToggles.has(key)) return false;
+      pinToggles.get(key)();
+      return true;
+    }
     if (key === 'Escape' && !document.querySelector(':popover-open') && comparison?.close()) return true;
-    if (long && key === ' ') long.toggle();
+    if (track && key === ' ') player.toggle();
+    else if (track && key === ',') player.seekBy(-5);
+    else if (track && key === '.') player.seekBy(5);
+    else if (track && key === '/') player.toggleLoop();
+    else if (track && key === '[') player.stepSpeed(-1);
+    else if (track && key === ']') player.stepSpeed(1);
+    else if (long && key === ' ') long.toggle();
     else if (long && key === ',') long.step(-1);
     else if (long && key === '.') long.step(1);
     else if (key === '1') save('pass');
@@ -488,6 +530,6 @@ export async function render(container, params, signal) {
     else if (toggles.has(key)) toggles.get(key)();
     else return false;
     return true;
-  });
+  }, {shift:track});
   preload(item.next_media, signal);
 }

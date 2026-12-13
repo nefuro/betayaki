@@ -138,16 +138,17 @@ export function reviewLink(params, id) {
   return hash('review', target);
 }
 
-export function shortcuts(signal, handle) {
+export function shortcuts(signal, handle, options = {}) {
   document.addEventListener('keydown', e => {
-    if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.isComposing || e.repeat) return;
-    const transportKey = e.target.closest('.comparison-strip .transport') &&
+    if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.isComposing || e.repeat) return;
+    if (e.shiftKey && !(options.shift && e.key.length === 1)) return;
+    const transportKey = e.target.closest('.comparison-strip .transport, .track-stage') &&
       (e.key.length === 1 || e.key === 'Escape');
     if (!transportKey && e.target.closest('input, textarea, select, [contenteditable=true]')) {
       if (e.key === 'Escape') e.target.blur();
       return;
     }
-    if (handle(e.key, e.target)) e.preventDefault();
+    if (handle(e.shiftKey ? e.key.toLowerCase() : e.key, e.target, e.shiftKey)) e.preventDefault();
   }, {signal});
 }
 
