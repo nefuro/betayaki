@@ -712,8 +712,13 @@ class _Handler(BaseHTTPRequestHandler):
                                 conn.execute("UPDATE asset SET gone=1 WHERE id=?", (row["id"],))
                             else:
                                 dest = self.json_body()["candidate_id"]
+                                if type(dest) is not int:
+                                    raise _Error(409)
+                                target = conn.execute("SELECT kind FROM asset WHERE id=?", (dest,)).fetchone()
+                                if target and db.domain_of(target["kind"]) != db.domain_of(row["kind"]):
+                                    raise _Error(400)
                                 options = {c["id"]: c for c in reconcile.candidates(conn, row)}
-                                if type(dest) is not int or dest not in options:
+                                if dest not in options:
                                     raise _Error(409)
                                 candidate = options[dest]
                                 root = next((r for r in config.roots if r.name == candidate["root"]), None)
@@ -912,10 +917,8 @@ class _Server(ThreadingHTTPServer):
 def create_server(config, *, port=None, picker=library.pick_folder):
     """Initialize the ledger and bind the server; use port=0 for an ephemeral port."""
     config.ledger_path.parent.mkdir(parents=True, exist_ok=True)
-    existing = config.ledger_path.is_file()
+    backup.before_upgrade(config)
     with closing(db.connect(config.ledger_path)) as conn:
-        if existing and conn.execute("PRAGMA user_version").fetchone()[0] < len(db._MIGRATIONS):
-            backup.backup_if_changed(config)
         db.init(conn, config.locale, library.effective_roots(conn, config), config.mark_categories,
                 config.music_mark_categories)
     address = (config.server.host, config.server.port if port is None else port)

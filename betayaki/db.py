@@ -525,6 +525,7 @@ _MIGRATIONS = (_initial_schema, _file_size, _scan_files, _rescan_image_metadata,
 
 
 def init(conn, locale, roots=(), mark_categories=None, music_mark_categories=None):
+    """Initialize the ledger outside any caller transaction. A rebuild commits before it starts."""
     version = conn.execute("PRAGMA user_version").fetchone()[0]
     if version > len(_MIGRATIONS):
         raise ValueError(f"Unsupported ledger schema version {version}")
@@ -536,9 +537,11 @@ def init(conn, locale, roots=(), mark_categories=None, music_mark_categories=Non
             conn.execute("PRAGMA foreign_keys = OFF")
         try:
             with _atomic(conn):
+                if rebuild:
+                    previous = set(conn.execute("PRAGMA foreign_key_check"))
                 migrate(conn, locale, roots)
-                if rebuild and conn.execute("PRAGMA foreign_key_check").fetchone():
-                    raise ValueError("Ledger migration left dangling references")
+                if rebuild and set(conn.execute("PRAGMA foreign_key_check")) - previous:
+                    raise ValueError("Ledger migration introduced dangling references")
                 conn.execute(f"PRAGMA user_version = {number}")
         finally:
             if rebuild:

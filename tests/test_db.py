@@ -3,6 +3,7 @@ import sqlite3
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from betayaki import db
 from betayaki.config import Root
@@ -21,12 +22,53 @@ class LedgerTests(unittest.TestCase):
     def scalar(self, query):
         return self.conn.execute(query).fetchone()[0]
 
-    def test_music_migration(self):
+    def version_19(self):
         conn = db.connect(":memory:")
         self.addCleanup(conn.close)
         for migration in db._MIGRATIONS[:19]:
             migration(conn, "en", ())
         conn.execute("PRAGMA user_version=19")
+        conn.commit()
+        return conn
+
+    def test_rebuild_preserves_existing_violations(self):
+        conn = self.version_19()
+        conn.execute("PRAGMA foreign_keys=OFF")
+        conn.execute("INSERT INTO tag(asset_id,tag,negative) VALUES(99,'sample',0)")
+        conn.commit()
+        conn.execute("PRAGMA foreign_keys=ON")
+        before = conn.execute("PRAGMA foreign_key_check").fetchall()
+        self.assertEqual(len(before), 1)
+        db.init(conn, "en")
+        self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 20)
+        self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), before)
+
+    def test_rebuild_failure_is_atomic(self):
+        for introduce_violation in (False, True):
+            with self.subTest(introduce_violation=introduce_violation):
+                conn = self.version_19()
+                conn.execute("INSERT INTO recipe(prompt) VALUES('original')")
+
+                def broken(conn, locale, roots):
+                    db._music(conn, locale, roots)
+                    conn.execute("UPDATE recipe SET prompt='changed'")
+                    if introduce_violation:
+                        conn.execute("INSERT INTO tag(asset_id,tag,negative) VALUES(99,'sample',0)")
+                    else:
+                        raise ValueError("Interrupted rebuild")
+
+                with patch.object(db, "_MIGRATIONS", (*db._MIGRATIONS[:19], broken)), patch.object(db, "_REBUILDS", {broken}):
+                    message = "dangling references" if introduce_violation else "Interrupted rebuild"
+                    with self.assertRaisesRegex(ValueError, message):
+                        db.init(conn, "en")
+                self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 19)
+                self.assertEqual(conn.execute("PRAGMA foreign_keys").fetchone()[0], 1)
+                self.assertEqual(conn.execute("SELECT prompt FROM recipe").fetchone()[0], "original")
+                self.assertNotIn("lyrics", [r["name"] for r in conn.execute("PRAGMA table_info(recipe)")])
+                self.assertFalse(conn.execute("PRAGMA foreign_key_check").fetchall())
+
+    def test_music_migration(self):
+        conn = self.version_19()
         conn.execute("INSERT INTO recipe(prompt) VALUES('clouds')")
         conn.execute("INSERT INTO asset(kind,root,relpath,subject,source,recipe_id) "
                      "VALUES('still','output','sample.png','','test',1)")

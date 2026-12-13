@@ -2,11 +2,12 @@ import os
 import subprocess
 import sys
 import unittest
+from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from betayaki import config, paths
+from betayaki import config, db, paths
 from betayaki.config import Root
 
 
@@ -70,6 +71,24 @@ class ConfigTests(unittest.TestCase):
                                 env={**os.environ, "PYTHONIOENCODING": "utf-8"})
         for label in ("init", "import", "serve", "BETAYAKI_CONFIG", str(config.default_path())):
             self.assertIn(label, result.stdout)
+
+    def test_cli_upgrade_backup(self):
+        for command in ("init", "import"):
+            folder = self.folder / command
+            folder.mkdir()
+            path = folder / "config.toml"
+            path.write_text("", encoding="utf-8")
+            settings = config.load(path)
+            with closing(db.connect(settings.ledger_path)) as conn:
+                for migrate in db._MIGRATIONS[:19]:
+                    migrate(conn, "en", ())
+                conn.execute("PRAGMA user_version=19")
+                conn.commit()
+            subprocess.run([sys.executable, "-m", "betayaki", command, "--config", str(path)],
+                           check=True, capture_output=True)
+            copies = sorted((folder / "backups").glob("*.sqlite"))
+            with closing(db.connect(copies[0], readonly=True)) as conn:
+                self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 19)
 
     def test_cli(self):
         path = self.folder / "config.toml"

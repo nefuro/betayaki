@@ -82,6 +82,6 @@ In Statistics, Overview shows review activity and frequent GOOD and BAD marks. C
 
 ## Back up the ledger
 
-Before an import, betayaki takes an online snapshot of the changed ledger in the adjacent `backups/` folder. The server also checks for a backup at startup if the newest is over a day old. Set `backups_keep` to change the default retention of 10 snapshots, or to 0 to disable them.
+Before an import, betayaki takes an online snapshot of the changed ledger in the adjacent `backups/` folder. The server also checks for a backup at startup if the newest is over a day old. Set `backups_keep` to change the default retention of 10 snapshots, or to 0 to disable routine snapshots. Before a schema upgrade, the CLI and server require a successful snapshot even when retention is 0.
 
 Assets, verdicts and comparisons live in one SQLite database, `betayaki.sqlite` beside the config by default. Stop the server and let any import finish so SQLite closes cleanly, then copy the ledger to your backup folder. Save the config and custom importers with it, and back up the original media separately. To restore, stop betayaki, restore the database to the configured `ledger_path`, and check that each root still points to its media.

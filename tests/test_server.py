@@ -379,6 +379,19 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.request(f"/media/{self.clip}")[0], 404)
         self.assertEqual(self.data("/api/meta")["missing"], 1)
 
+    def test_refuse_cross_domain_move(self):
+        with closing(db.connect(self.config.ledger_path)) as conn, conn:
+            track = db.upsert_asset(conn, "output", "sample.wav", kind="track", source="test", subject="")
+            db.add_verdict(conn, track, outcome="fail", reasons=["music_off_key"])
+            conn.execute("UPDATE asset SET fingerprint='sample'")
+            conn.execute("UPDATE asset SET missing_since=CURRENT_TIMESTAMP WHERE id=?", (track,))
+        item, = self.data("/api/unresolved")
+        self.assertEqual(item["candidates"], [])
+        status, _, _ = self.request(f"/api/unresolved/{track}/link", "POST", {"candidate_id": self.still},
+                                    {"Content-Type": "application/json"})
+        self.assertEqual(status, 400)
+        self.assertEqual(self.data(f"/api/assets/{track}")["latest_verdict"]["reasons"][0]["code"], "music_off_key")
+
     def test_unresolved_moves_and_origin(self):
         with closing(db.connect(self.config.ledger_path)) as conn, conn:
             conn.execute("UPDATE asset SET missing_since=CURRENT_TIMESTAMP WHERE id=?", (self.still,))
@@ -683,29 +696,41 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(seg["facets"], {"motion": "slow"})
 
     def test_backup_before_music_migration(self):
-        settings = replace(self.config, ledger_path=self.config.ledger_path.parent / "older" / "ledger.sqlite")
+        settings = replace(self.config, backups_keep=0, ledger_path=self.config.ledger_path.parent / "older" / "ledger.sqlite")
         settings.ledger_path.parent.mkdir()
         with closing(db.connect(settings.ledger_path)) as conn:
             for migrate in db._MIGRATIONS[:19]:
                 migrate(conn, "en", ())
             conn.execute("PRAGMA user_version=19")
             conn.commit()
+        backups = settings.ledger_path.parent / "backups"
+        backups.touch()
+        with self.assertLogs(level="WARNING"), self.assertRaisesRegex(OSError, "pre-upgrade ledger backup"):
+            create_server(settings, port=0)
+        with closing(db.connect(settings.ledger_path, readonly=True)) as conn:
+            self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 19)
+        backups.unlink()
         with create_server(settings, port=0):
             copy, = (settings.ledger_path.parent / "backups").glob("*.sqlite")
             with closing(db.connect(copy)) as conn:
                 self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 19)
 
+        with create_server(settings, port=0):
+            self.assertEqual(list(backups.glob("*.sqlite")), [copy])
+
     def test_track_review(self):
         with closing(db.connect(self.config.ledger_path)) as conn:
             ids = [db.upsert_asset(conn, "output", str(i) + ".wav", kind="track", subject="",
-                                   condition_key=key, source="test", duration_s=60)
-                   for i, key in enumerate(("set", "set", "other"))]
+                                   condition_key=key, source="test", duration_s=60, file_mtime=mtime)
+                   for i, (key, mtime) in enumerate((("set", 20), ("set", 30), ("set", 10), ("other", 40)))]
             db.set_recipe(conn, ids[0], lyrics="Example verse")
         route = f"/api/assets/{ids[0]}"
-        self.assertEqual([r["id"] for r in self.data(route)["takes"]], [ids[1]])
+        detail = self.data(route)
+        self.assertEqual(self.data(f"/api/assets/{self.still}")["condition_key"], detail["condition_key"])
+        self.assertEqual([r["id"] for r in detail["takes"]], [ids[1], ids[2]])
         self.assertEqual([r["id"] for r in self.data("/api/assets?q=Verse")["items"]], [ids[0]])
         meta = self.data("/api/meta")
-        self.assertEqual(meta["counts"]["track"], 3)
+        self.assertEqual(meta["counts"]["track"], 4)
         self.assertEqual(len(meta["music"]["reasons"]["bad"]), 13)
         self.assertTrue(all(r["domain"] == "visual" for rows in meta["reasons"].values() for r in rows))
         headers = {"Content-Type": "application/json"}

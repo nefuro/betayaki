@@ -30,6 +30,8 @@ def merge(conn, row, dest, method):
     """Record the merge and move dependent rows inside the caller's transaction."""
     aid = row["id"]
     target = conn.execute("SELECT * FROM asset WHERE id=?", (dest,)).fetchone()
+    if db.domain_of(row["kind"]) != db.domain_of(target["kind"]):
+        raise ValueError("Cannot merge assets from different mark domains")
     snapshot = dict(asset=dict(row), template_id=target["template_id"])
     for table in ("segment", "segment_facet", "metric", "tag"):
         snapshot[table] = _rows(conn, f"SELECT * FROM {table} WHERE asset_id=?", (aid,))
@@ -158,12 +160,15 @@ def candidates(conn, row, scanning=False):
               ("fingerprint", "fingerprint=?", (row["fingerprint"],))]
     if not row["fingerprint"]:
         checks.append(("legacy", "file_size=? AND file_mtime=?", (row["file_size"], row["file_mtime"])))
+    domain = db.domain_of(row["kind"])
     found = {}
     for method, condition, args in checks:
         if args[0] is None:
             continue
         scope = "id IN (SELECT id FROM scan_present)" if scanning else "missing_since IS NULL"
         for other in conn.execute(f"SELECT * FROM asset WHERE {condition} AND {scope} AND id<>?", (*args,row["id"])):
+            if db.domain_of(other["kind"]) != domain:
+                continue
             if method == "legacy" and Path(other["relpath"]).name != Path(row["relpath"]).name:
                 continue
             if method == "fingerprint" and row["content_hash"] and other["content_hash"] not in (None,row["content_hash"]):

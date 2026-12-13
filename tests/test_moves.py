@@ -91,6 +91,19 @@ class MoveTests(unittest.TestCase):
                 self.scan()
                 self.assertEqual(snapshot, list(self.conn.iterdump()))
 
+    def test_moves_require_same_mark_domain(self):
+        ids = [db.upsert_asset(self.conn, "a", str(i), kind=kind, source="test", subject="")
+               for i, kind in enumerate(("track", "still", "track"))]
+        self.conn.execute("UPDATE asset SET fingerprint='shared'")
+        rows = self.conn.execute("SELECT * FROM asset ORDER BY id").fetchall()
+        for source, dest in ((0, 1), (1, 0)):
+            options = reconcile.candidates(self.conn, rows[source])
+            self.assertEqual([c["id"] for c in options], [ids[2]] if source == 0 else [])
+            with self.assertRaisesRegex(ValueError, "different mark domains"):
+                reconcile.merge(self.conn, rows[source], ids[dest], "manual")
+        self.assertEqual(self.conn.execute("SELECT count(*) FROM asset_move").fetchone()[0], 0)
+        self.assertEqual(self.conn.execute("SELECT count(*) FROM asset").fetchone()[0], 3)
+
     def test_attributes_follow_move_and_undo(self):
         source = db.upsert_asset(self.conn, "a", "source.png", kind="still", subject="", source="test")
         dest = db.upsert_asset(self.conn, "b", "target.png", kind="still", subject="", source="test")

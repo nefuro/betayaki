@@ -41,7 +41,6 @@ A 44 px top bar: the name at the left, then the sections (Browse, Review, Compar
 
 Once the ledger contains a track, Browse offers a **Music** kind button. A music tile shows a note, the file name and duration. Open it to play the track and read its lyrics.
 
-
 - A filter row under the bar: kind as segmented buttons, then subject, attribute, review state and record status as compact selects, a search field, and a cell-size slider (remembered in `localStorage`). Attribute choices show the number of stills carrying each name. Active filters show as removable chips. The count of matching assets is shown at the right.
 - Browse starts with the newest ledger entries. Choose a date, name, path, duration or size, then use the arrow to reverse the order. Empty values appear last. The URL, saved filters and Review navigation carry the order. Settings can reset the remembered Browse order.
 - **Saved filters** opens a searchable list. Use the arrow keys and Enter to apply a match. Sort by name, recent use or manual order. In manual order the move buttons rearrange the bar, too. Rename, switch bar membership or confirm deletion inline.

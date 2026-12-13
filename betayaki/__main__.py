@@ -68,6 +68,7 @@ def main():
         except (ValueError, OSError, sqlite3.Error) as exc:
             parser.exit(2, f"{exc}\n")
     settings.ledger_path.parent.mkdir(parents=True, exist_ok=True)
+    backup.before_upgrade(settings)
     with closing(db.connect(settings.ledger_path)) as conn:
         db.init(conn, settings.locale, effective_roots(conn, settings), settings.mark_categories,
                 settings.music_mark_categories)
