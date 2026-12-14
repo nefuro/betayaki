@@ -48,13 +48,88 @@ export function savedFilters(meta, saved, marks, signal) {
   function showPanel() {
     visibility.hidden = !rows.some(row => row.on_bar);
     panel.hidden = visibility.hidden || (narrow.matches ? !overlay : prefs.get('filterBar') === 'hidden');
+    if (panel.hidden) closeActions();
     visibility.setAttribute('aria-expanded', String(!panel.hidden));
   }
   prefs.subscribe('filterBar', showPanel, signal);
   narrow.addEventListener('change', () => { overlay = false; showPanel(); }, {signal});
+  const popup = el('div', null, 'choice-popup panel-menu');
+  popup.popover = 'manual';
+  popup.setAttribute('role', 'menu');
+  panel.append(popup);
+  let anchor;
+  function closeActions(restore = false) {
+    if (!anchor) return;
+    popup.hidePopover();
+    anchor.setAttribute('aria-expanded', 'false');
+    if (restore) anchor.focus();
+    anchor = null;
+  }
+  function placeActions() {
+    if (!anchor) return;
+    const rect = anchor.getBoundingClientRect();
+    popup.style.left = Math.max(0, Math.min(rect.right - popup.offsetWidth, innerWidth - popup.offsetWidth)) + 'px';
+    popup.style.top = Math.max(0, Math.min(rect.bottom, innerHeight - popup.offsetHeight)) + 'px';
+  }
+  function focusEntry(row) {
+    const updated = rows.find(filter => filter.id === row.id);
+    if (updated?.on_bar && !updated.name.toLocaleLowerCase().includes(find.value.trim().toLocaleLowerCase())) {
+      find.value = '';
+      drawPanel();
+    }
+    const item = entries.querySelector('[data-id="' + row.id + '"] .panel-apply');
+    (item || (panel.hidden ? toggle : find)).focus();
+  }
+  function openActions(row, entry, more) {
+    const wasOpen = anchor === more;
+    closeActions();
+    if (wasOpen) return;
+    anchor = more;
+    const rename = button(t('renameFilter'), () => {
+      closeActions();
+      nameField(entry, row.name, name => write(row, 'PATCH', {name}, false, () => focusEntry(row)), () => {
+        drawPanel();
+        focusEntry(row);
+      });
+    });
+    const remove = button(t('removeFromBar'), () => write(row, 'PATCH', {on_bar: 0}, false, () => focusEntry(row)).catch(report));
+    const del = deleteControl(t('delete'), t('confirmRemove'), () => write(row, 'DELETE', undefined, false, () => focusEntry(row)));
+    popup.replaceChildren(rename, remove, del);
+    for (const item of popup.querySelectorAll('button')) item.setAttribute('role', 'menuitem');
+    popup.setAttribute('aria-label', more.getAttribute('aria-label'));
+    more.setAttribute('aria-expanded', 'true');
+    popup.showPopover();
+    placeActions();
+    rename.focus();
+  }
+  popup.onkeydown = event => {
+    if (event.key === 'Escape') {
+      event.stopPropagation();
+      closeActions(true);
+    }
+    if (!['ArrowDown', 'ArrowUp'].includes(event.key)) return;
+    event.preventDefault();
+    const items = [...popup.querySelectorAll('button:not([hidden])')];
+    const step = event.key === 'ArrowDown' ? 1 : -1;
+    items[(items.indexOf(event.target) + step + items.length) % items.length].focus();
+  };
+  popup.onfocusout = event => {
+    if (event.relatedTarget && !popup.contains(event.relatedTarget) && event.relatedTarget !== anchor) closeActions();
+  };
+  document.addEventListener('pointerdown', event => {
+    if (anchor && anchor !== event.target && !popup.contains(event.target)) closeActions();
+  }, {signal});
+  signal.addEventListener('abort', () => closeActions(), {once: true});
+  const popupSize = new ResizeObserver(placeActions);
+  popupSize.observe(popup);
+  signal.addEventListener('abort', () => popupSize.disconnect(), {once: true});
+  window.addEventListener('resize', placeActions, {signal});
+  window.addEventListener('scroll', placeActions, {capture: true, signal});
   function drawPanel() {
+    closeActions();
     const term = find.value.trim().toLocaleLowerCase();
-    const buttons = rows.filter(row => row.on_bar && row.name.toLocaleLowerCase().includes(term)).map(row => {
+    const visible = rows.filter(row => row.on_bar && row.name.toLocaleLowerCase().includes(term));
+    const items = visible.map(row => {
       const item = button(row.name, () => {
         recordUse(row);
         if (overlay) closeOverlay();
@@ -62,23 +137,42 @@ export function savedFilters(meta, saved, marks, signal) {
       });
       describe(item, row);
       item.tabIndex = -1;
-      return item;
+      item.className = 'panel-apply';
+      const entry = el('div', null, 'panel-entry');
+      entry.dataset.id = row.id;
+      const more = button('…', () => openActions(row, entry, more));
+      more.className = 'panel-more';
+      more.tabIndex = -1;
+      more.setAttribute('aria-label', t('filterActions', row));
+      more.setAttribute('aria-haspopup', 'menu');
+      more.setAttribute('aria-expanded', 'false');
+      entry.append(item, more);
+      return entry;
     });
-    if (buttons.length) buttons[0].tabIndex = 0;
-    entries.replaceChildren(...buttons);
+    if (items.length) items[0].firstChild.tabIndex = 0;
+    entries.replaceChildren(...items);
     entries.scrollTop = 0;
-    count.value = buttons.length;
+    count.value = items.length;
   }
   find.oninput = drawPanel;
   entries.onfocusin = event => {
-    entries.querySelector('[tabindex="0"]').tabIndex = -1;
-    event.target.tabIndex = 0;
+    if (!event.target.matches('.panel-apply, .panel-more')) return;
+    const previous = entries.querySelector('[tabindex="0"]');
+    if (previous) previous.tabIndex = -1;
+    event.target.parentElement.firstChild.tabIndex = 0;
   };
   entries.onkeydown = event => {
-    if (!['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+    if (!event.target.matches('.panel-apply, .panel-more')) return;
+    const entry = event.target.parentElement;
+    const targets = {
+      ArrowLeft: entry.firstChild,
+      ArrowRight: entry.lastChild,
+      ArrowUp: entry.previousElementSibling?.firstChild,
+      ArrowDown: entry.nextElementSibling?.firstChild,
+    };
+    if (!Object.hasOwn(targets, event.key)) return;
     event.preventDefault();
-    const next = event.key === 'ArrowUp' ? event.target.previousElementSibling : event.target.nextElementSibling;
-    next?.focus();
+    targets[event.key]?.focus();
   };
   panel.onkeydown = event => {
     if (overlay && event.key === 'Escape') closeOverlay();
@@ -157,9 +251,13 @@ export function savedFilters(meta, saved, marks, signal) {
     };
     return a;
   }
-  async function write(row, method, data, apply = false) {
+  async function write(row, method, data, apply = false, focus) {
     const result = await mutate(row ? 'filters/' + row.id : 'filters', method, data);
     if (signal.aborted) return;
+    if (method === 'POST') {
+      if (!narrow.matches && prefs.get('filterBar') === 'hidden') prefs.set('filterBar', 'shown');
+      toast(t('filterSaved', result));
+    }
     if (method === 'DELETE' && String(row.id) === saved) {
       location.hash = hash('browse', new URLSearchParams(meta.query));
       return;
@@ -170,33 +268,48 @@ export function savedFilters(meta, saved, marks, signal) {
     }
     rows = await api('filters', {}, {signal});
     draw();
-    if (menu.hidden) toggle.focus();
+    if (focus) focus();
+    else if (menu.hidden) toggle.focus();
     else (menu.querySelector('[data-id="' + row.id + '"] a') || menu.querySelector('a') || toggle).focus();
   }
   function report(error) { if (!signal.aborted) toast(t(error.reason || 'error')); }
-  function nameField(host, name, submit, cancel, create = false) {
+  function nameField(host, name, submit, cancel) {
     const input = el('input');
     input.maxLength = 60;
     input.value = name;
     input.setAttribute('aria-label', t('filterName'));
-    input.placeholder = create ? filterName(meta.query, marks) : t('filterName');
-    const pin = el('input');
-    pin.type = 'checkbox';
-    pin.checked = true;
-    const label = el('label', t('showOnBar'));
-    label.prepend(pin);
+    input.required = true;
     const confirm = button(t('confirm'), async () => {
-      if ((!create && !input.value.trim()) || confirm.disabled) return;
+      if (confirm.disabled) return;
+      if (!input.value.trim()) {
+        input.value = '';
+        input.reportValidity();
+        input.focus();
+        return;
+      }
       confirm.disabled = true;
-      try { await submit(input.value.trim(), pin.checked); }
-      catch (error) { report(error); input.focus(); }
-      finally { confirm.disabled = false; }
+      try {
+        await submit(input.value.trim());
+      } catch (error) {
+        report(error);
+        input.focus();
+      } finally {
+        confirm.disabled = false;
+      }
     });
     input.onkeydown = event => {
-      if (event.key === 'Enter') { event.preventDefault(); confirm.click(); }
-      if (event.key === 'Escape' && menu.hidden) { event.preventDefault(); cancel(); }
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        confirm.click();
+      }
     };
-    host.replaceChildren(input, ...(create ? [label] : []), confirm, button(t('cancelDelete'), cancel));
+    host.onkeydown = event => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      cancel();
+    };
+    host.replaceChildren(input, confirm, button(t('cancelDelete'), cancel));
     input.focus();
     input.select();
   }
@@ -209,9 +322,12 @@ export function savedFilters(meta, saved, marks, signal) {
     if (modified) toggle.append(el('small', ' • ' + t('filterModified')));
     const create = button(t(modified ? 'saveFilterAs' : 'saveFilter'), () => {
       open(false);
-      nameField(actions, '', (name, on_bar) => write(null, 'POST',
-        {name: name || filterName(meta.query, marks), auto_name: !name, on_bar, query: meta.query}, true),
-        () => { draw(); actions.lastChild.focus(); }, true);
+      create.disabled = true;
+      const name = filterName(meta.query, marks).trim() || t('all');
+      write(null, 'POST', {name, auto_name: true, on_bar: 1, query: meta.query}, true).catch(error => {
+        report(error);
+        create.disabled = false;
+      });
     });
     actions.replaceChildren();
     if (modified) actions.append(button(t('updateFilter', current),
