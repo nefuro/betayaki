@@ -17,6 +17,7 @@ def _export(settings, out, scope):
         summary = export.summary(conn, settings, scope)
         files = {"summary.md": [export.markdown(summary)],
                  "summary.json": [json.dumps(summary, ensure_ascii=False, indent=2) + "\n"],
+                 "prompt_removals.json": [json.dumps(export.prompt_removals(conn, scope), ensure_ascii=False, indent=2) + "\n"],
                  "marks.json": [json.dumps(export.marks(conn, scope), ensure_ascii=False, indent=2) + "\n"],
                  "verdicts.jsonl": export.json_lines(conn, scope, config=settings)}
         out.mkdir(parents=True, exist_ok=True)

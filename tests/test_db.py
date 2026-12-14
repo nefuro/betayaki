@@ -22,6 +22,42 @@ class LedgerTests(unittest.TestCase):
     def scalar(self, query):
         return self.conn.execute(query).fetchone()[0]
 
+    def test_removal_upgrade_and_backup(self):
+        from contextlib import closing
+        from betayaki import config
+        from betayaki.server import create_server
+
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "config.toml"
+            path.write_text("backups_keep=0", encoding="utf-8")
+            settings = config.load(path)
+            with closing(db.connect(settings.ledger_path)) as conn:
+                with patch.object(db, "_MIGRATIONS", db._MIGRATIONS[:20]):
+                    db.init(conn, "en")
+                conn.execute("INSERT INTO recipe(prompt) VALUES('original')")
+                conn.commit()
+            with create_server(settings, port=0), closing(db.connect(settings.ledger_path, readonly=True)) as conn:
+                self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], len(db._MIGRATIONS))
+                self.assertEqual(conn.execute("SELECT prompt FROM recipe").fetchone()[0], "original")
+            copy, = (Path(folder) / "backups").glob("*.sqlite")
+            with closing(db.connect(copy, readonly=True)) as saved:
+                self.assertEqual(saved.execute("PRAGMA user_version").fetchone()[0], 20)
+
+    def test_removals(self):
+        aid = self.asset()
+        fields = dict(domain="visual", negative=False, unit="sample", text="Sample", scope="subject",
+                      subject="x", field="prompt", kind="still", asset_id=aid)
+        row, created = db.add_prompt_removal(self.conn, **fields)
+        self.assertTrue(created)
+        self.assertEqual(db.add_prompt_removal(self.conn, **fields), (row, False))
+        self.assertEqual(db.prompt_removals(self.conn, subject="x"), [row])
+        self.assertFalse(db.prompt_removals(self.conn, subject="y"))
+        self.assertFalse(db.prompt_removals(self.conn, domain="music"))
+        self.conn.execute("DELETE FROM asset WHERE id=?", (aid,))
+        self.assertIsNone(db.prompt_removals(self.conn)[0]["asset_id"])
+        with self.assertRaises(ValueError):
+            db.add_prompt_removal(self.conn, **dict(fields, subject=""))
+
     def version_19(self):
         conn = db.connect(":memory:")
         self.addCleanup(conn.close)
@@ -40,7 +76,7 @@ class LedgerTests(unittest.TestCase):
         before = conn.execute("PRAGMA foreign_key_check").fetchall()
         self.assertEqual(len(before), 1)
         db.init(conn, "en")
-        self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 20)
+        self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], len(db._MIGRATIONS))
         self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), before)
 
     def test_rebuild_failure_is_atomic(self):
@@ -202,7 +238,7 @@ class LedgerTests(unittest.TestCase):
                 self.assertEqual(tuple(conn.execute("SELECT label, active FROM reason " + where).fetchone()),
                                  ("custom", 0))
                 self.assertEqual(conn.execute("SELECT count(*) FROM reason WHERE domain='visual'").fetchone()[0], 13)
-                self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 20)
+                self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], len(db._MIGRATIONS))
 
     def test_music_positions(self):
         track = db.upsert_asset(self.conn, "outputs", "song.wav", kind="track", subject="", source="test")

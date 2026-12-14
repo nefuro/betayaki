@@ -1,3 +1,5 @@
+import {onChange} from './prompt-removals.js';
+import {cleanedCopy, unitCell, unitGroup} from './prompt-units.js';
 import {followScroll} from './follow-scroll.js';
 import * as prefs from './prefs.js';
 import {panelDivider} from './divider.js';
@@ -101,6 +103,9 @@ export function diffPanel(rows, signal) {
   });
   heading.append(follow.controls);
   function render() {
+    const old = [...body.querySelectorAll('.unit[data-key]')];
+    const focus = old.findIndex(node => node.contains(document.activeElement));
+    const top = content.scrollTop;
     body.replaceChildren();
     let section, segment, group;
     for (const row of rows) {
@@ -122,22 +127,26 @@ export function diffPanel(rows, signal) {
       const showField = !['prompt', 'negative'].includes(row.section) || row.section === 'segment';
       if (showField) field.append(el('strong', row.field ?? row.label));
       if (row.tags) {
+        const contexts = row.assets.map(asset => ({asset, field: row.section, segment: row.segment?.idx, signal}));
         for (const side of ['left', 'right']) {
           const name = t(side === 'left' ? 'sideUnderReview' : 'sideCompared', {name: row.label});
           const copy = copyButton(row[side], name);
           copy.disabled = !row[side];
           const cell = el('div', null, 'diff-cell ' + side + ' diff-copy');
-          cell.append(copy);
+          const i = Number(side === 'right');
+          cell.append(copy, cleanedCopy(row.units[i], contexts[i], name, false));
           field.append(cell);
         }
-        for (const [leftCell, rightCell] of alignTags(row.left, row.right)) {
+        for (const [leftCell, rightCell] of alignTags(...row.tokens)) {
           for (const [cell, side] of [[leftCell, 'left'], [rightCell, 'right']]) {
             const mark = cell?.mark ?? '';
-            const prefix = mark === 'del' ? '− ' : mark === 'add' ? '+ ' : mark === 'move' ? '↔ ' : '';
             const className = mark ? 'diff-' + mark : '';
-            field.append(el('div', cell ? prefix + cell.text : '', 'diff-cell ' + side + ' ' + className));
+            const wrapper = el('div', null, 'diff-cell ' + side + ' ' + className);
+            wrapper.append(unitCell(cell, contexts[Number(side === 'right')]));
+            field.append(wrapper);
           }
         }
+        for (const side of ['left', 'right']) unitGroup([...field.querySelectorAll('.' + side + ' .unit[data-key]')]);
       } else {
         const leftText = row.left ?? '—';
         const rightText = row.right ?? '—';
@@ -148,9 +157,12 @@ export function diffPanel(rows, signal) {
       }
     }
     if (!body.children.length) body.append(el('p', t('noPanelDifferences'), 'diff-span'));
+    if (focus >= 0) body.querySelectorAll('.unit[data-key]')[focus]?.focus({preventScroll: true});
+    content.scrollTop = top;
     follow.refresh();
   }
 
+  onChange(render, signal);
   prefs.subscribe('showUnchangedDiffFields', value => {
     unchanged.checked = value;
     render();

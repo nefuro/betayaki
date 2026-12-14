@@ -1,3 +1,4 @@
+import {seed} from './prompt-removals.js';
 import * as prefs from './prefs.js';
 import {positionLabel, savedComparison} from './player-position.js';
 import {segmentName} from './timeline.js';
@@ -129,6 +130,7 @@ export function reviewComparison(item, facets, media, stage, signal) {
     try {
       const other = await api('assets/' + id);
       if (signal.aborted || token !== request) return;
+      seed(other);
       close(false);
       rememberClosed(false);
       if (atStart) { media.pause(); media.currentTime = 0; }

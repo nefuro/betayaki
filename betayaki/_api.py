@@ -2,7 +2,7 @@
 import base64
 import json
 from urllib.parse import urlencode
-from . import db
+from . import db, prompt_units
 from .attributes import source_still
 from .paths import folder_sort_key
 from .stats import raw_path, utc_offset
@@ -275,6 +275,40 @@ class Assets:
             cursor = base64.urlsafe_b64encode(payload).decode()
         return {**result, "items": rows[:limit], "next": cursor}
 
+    def prompt_units(self, item, recipe=None, segments=None) -> dict:
+        if recipe is None:
+            recipes = self.rows("SELECT prompt,negative FROM recipe WHERE id=?", item["recipe_id"])
+            recipe = recipes[0] if recipes else {}
+        if segments is None:
+            segments = self.rows("SELECT idx,prompt FROM segment WHERE asset_id=? ORDER BY idx", item["id"])
+        domain = db.domain_of(item["kind"])
+        subject = item["subject"]
+        rows = db.prompt_removals(self.conn, domain=domain, subject=subject)
+        matches = {}
+        for row in rows:
+            matches.setdefault((row["negative"], row["unit_key"]), []).append(
+                {k: row[k] for k in ("id", "scope", "subject")})
+
+        def field(text, negative=False):
+            if not text:
+                return None
+            mode = prompt_units.mode_of(text)
+            units = []
+            if mode == "tags":
+                parts = prompt_units.tag_units(text)
+            else:
+                parts = ((body, sep, " ".join(body.split())) for body, sep in prompt_units.split(text, mode))
+            for body, sep, label in parts:
+                key = prompt_units.unit_key(body)
+                units.append(dict(text=body, sep=sep, key=key, label=label, removals=matches.get((negative, key), [])))
+            cleaned = None
+            if any(u["removals"] for u in units):
+                cleaned = prompt_units.strip_removed(text, rows, subject=subject, negative=negative, domain=domain, mode=mode)
+            return dict(mode=mode, units=units, cleaned=cleaned)
+
+        return dict(prompt=field(recipe.get("prompt")), negative=field(recipe.get("negative"), True),
+                    segments={str(s["idx"]): field(s["prompt"]) for s in segments if s["prompt"]})
+
     def detail(self, item, query):
         aid = item["id"]
         item["attributes"] = [row[0] for row in self.conn.execute(
@@ -300,6 +334,7 @@ class Assets:
             seg["clip"] = self.one(seg["clip_id"]) if seg["clip_id"] else None
             if seg["extra"] is not None:
                 seg["extra"] = json.loads(seg["extra"])
+        item["prompt_units"] = self.prompt_units(item, item["recipe"] or {}, item["segments"])
         item["tags"] = self.rows("SELECT tag,negative FROM tag WHERE asset_id=? ORDER BY negative,position,rowid", aid)
         item["metrics"] = dict(self.conn.execute("SELECT key,value FROM metric WHERE asset_id=?", (aid,)))
         item["parent"] = self.one(item["parent_id"]) if item["parent_id"] else None
@@ -389,4 +424,5 @@ class Assets:
                     subjects=[r[0] for r in self.conn.execute("SELECT DISTINCT subject FROM asset ORDER BY subject")],
                     music=vocabulary("music"), **vocabulary("visual"),
                     missing=self.conn.execute("SELECT count(*) FROM asset a WHERE NOT (" + present + ")", args).fetchone()[0],
+                    prompt_removals=self.conn.execute("SELECT count(*) FROM prompt_removal").fetchone()[0],
                     counts=counts, reviewed=reviewed)

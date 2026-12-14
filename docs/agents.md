@@ -9,6 +9,7 @@ Run `python -m betayaki export --config config.toml --out digest` after importin
 | summary.md | /api/agent/summary?format=md | Bounded Markdown tables of counts, associations, notes and recent prompts |
 | summary.json | /api/agent/summary | Complete structured digest |
 | verdicts.jsonl | /api/agent/verdicts | One full latest verdict per reviewed asset, newest first |
+| prompt_removals.json | /api/agent/prompt_removals | Exact prompt units to omit from the next run |
 | marks.json | /api/agent/marks | All mark definitions, including unused and inactive entries, with scoped use counts |
 
 Routes are relative to the configured server base path. Use `--subject`, `--folder` and `--kind` for exact matches (still, clip, longform or track). Unscoped exports cover stills and videos. Use `--kind track` to export music. All clip origins are included. Use `--since` for an inclusive ISO date or date-time threshold on the latest verdict, interpreting a missing offset as UTC. Without a date filter the asset totals include unreviewed assets. `--limit` changes only the size of the recent section (default 30, zero disables it). HTTP uses the same names without dashes. For example:
@@ -63,3 +64,9 @@ Within a schema version fields are only added. Consumers should ignore unknown f
 Read summary.md and find the subject and folder you are working on. Suppose “uneven lighting” is its most frequent BAD mark. Export that folder alone, find the mark's code and compare the with and without rates in its associations. Read both sample sizes and the nearby reviewer notes. If one tag often accompanies the mark and several notes mention deep shadows, try a clearer lighting instruction on the next run and compare the reviewed results. Associations are correlations, not causes. An absent mark may mean “not reviewed” for that property.
 
 For a server without a persistent console, use `python -m betayaki serve --log requests.log`. A top-level `log_path` in the config resolves relative to the config file. The CLI option takes precedence and resolves relative to the working directory.
+
+## Removed prompt parts
+
+The file and route return `schema`, `rule_version`, `generated_at`, `matching` (exact), `scope` and `removals`. Each entry includes its normalized `unit`, original `text`, `polarity`, `domain`, `scope`, `subject`, source `field` and `kind`, optional `note` and UTC `created_at`. An all-subject entry has a null subject. The subject filter includes all-subject entries and those for the requested subject. Use `kind=track` for music. Other kinds and the default select visual removals. Folder, date and limit filters do not narrow removals.
+
+Match the normalized sentence or tag exactly, within its domain, polarity and subject scope. Pass the entries to the standalone helper described in [Record a generation run](recording.md). The JSON summary lists the same entries, and the Markdown digest shows up to 30.

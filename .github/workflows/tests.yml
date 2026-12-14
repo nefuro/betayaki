@@ -44,3 +44,5 @@ jobs:
           python-version: '3.9'
       - run: python -c "from betayaki import record"
       - run: python -m unittest discover -s tests -p test_record.py
+      - run: python -c "from betayaki import prompt_units"
+      - run: python -m unittest discover -s tests -p test_prompt_units.py

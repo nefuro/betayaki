@@ -19,6 +19,38 @@ class AlignmentTests(unittest.TestCase):
         )
         return json.loads(result.stdout)
 
+    def test_unit_alignment(self):
+        result = self.run_node("""import {alignTags} from './web/comparison-diff.js';
+            import {unitTokens} from './web/prompt-units.js';
+            const first = {label:'One.'};
+            const left = unitTokens({units:[first, first, {label:''}, {label:'Old.'}]});
+            const right = unitTokens({units:[first, {label:'New.'}]});
+            const rows = alignTags(left, right);
+            console.log(JSON.stringify([rows.map(row => row.map(cell => cell.mark)), rows[0][0].unit === first]));""")
+        self.assertEqual(result, [[["", ""], ["del", "add"]], True])
+
+    def test_server_tags_align_with_browser_tags(self):
+        from contextlib import closing
+        from betayaki import db
+        from betayaki._api import Assets
+
+        text = "(sample tag:1.2), tag:1.1 BREAK x, <a,b>, sample tag, left<a,b>right"
+        with closing(db.connect(":memory:")) as conn:
+            db.init(conn, "en")
+            aid = db.upsert_asset(conn, "output", "sample.png", kind="still", subject="sample", source="test")
+            db.set_recipe(conn, aid, prompt=text)
+            assets = Assets(conn, "")
+            data = assets.prompt_units(assets.one(aid))["prompt"]
+        result = self.run_node("""import {alignTags, promptTags} from './web/comparison-diff.js';
+            import {unitTokens} from './web/prompt-units.js';
+            const text = """ + json.dumps(text) + """;
+            const tokens = unitTokens(""" + json.dumps(data) + """, text);
+            const rows = alignTags(tokens, text);
+            console.log(JSON.stringify([tokens.map(t => t.text), promptTags(text), rows.every(
+              ([a,b]) => a && b && !a.mark && !b.mark && a.text === b.text)]));""")
+        self.assertEqual(result[0], result[1])
+        self.assertTrue(result[2])
+
     def test_copy_text(self):
         result = self.run_node("""import {copyText} from './web/ui.js';
             const calls = [];

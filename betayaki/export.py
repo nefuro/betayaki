@@ -1,11 +1,12 @@
 """Version-one review digest. Callers supply a single read snapshot."""
 import json
+import sqlite3
 from collections import defaultdict
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 from itertools import islice
 
-from . import stats
+from . import db, prompt_units, stats
 from .attributes import source_still
 from .db import domain_of
 from .library import effective_roots
@@ -159,6 +160,22 @@ def _associations(conn, config, scope):
     return result
 
 
+def prompt_removals(conn, scope=Scope()) -> dict:
+    try:
+        rows = db.prompt_removals(conn, domain=domain_of(scope.kind), subject=scope.subject)
+    except sqlite3.OperationalError:
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='prompt_removal'").fetchone():
+            raise
+        rows = []
+    keys = ("unit", "text", "polarity", "domain", "scope", "subject", "field", "kind", "note", "created_at")
+    entries = [{key: row[key] for key in keys} for row in rows]
+    for entry in entries:
+        if entry["scope"] == "all":
+            entry["subject"] = None
+    return dict(schema=1, rule_version=prompt_units.RULE_VERSION, generated_at=datetime.now(timezone.utc).isoformat(),
+                matching="exact", scope=dict(subject=scope.subject, kind=scope.kind), removals=entries)
+
+
 def summary(conn, config, scope=Scope()):
     totals = _groups(conn, scope, ["kind"])
     folders = _groups(conn, scope, ["subject", "folder"])
@@ -204,7 +221,7 @@ def summary(conn, config, scope=Scope()):
                 min_samples=config.min_samples,
                 associations={r["kind"]: _associations(conn, config, replace(scope, kind=r["kind"]))
                               for r in totals if r["reviewed"]}, notes=notes, note_count=note_count,
-                recent=recent)
+                recent=recent, prompt_removals=prompt_removals(conn, scope)["removals"])
 
 
 def markdown(data):
@@ -242,6 +259,10 @@ def markdown(data):
 
     table("Totals", ["Kind", "Assets", "Reviewed", "Passed", "Rejected", "Pass rate"],
           ((r["kind"], r["assets"], r["reviewed"], r["passed"], r["rejected"], rate(r["pass_rate"])) for r in data["totals"]), 3)
+
+    table("Removed prompt parts", ["Applies to", "Prompt", "Text", "Note"],
+          ((r["subject"] or "All subjects", r["polarity"], r["text"][:200], r["note"] or "")
+           for r in data["prompt_removals"]), 30)
 
     table("Unfit video sources", ["Source", "Rejected videos", "Manual", "Flagged since"],
           ((r["root"] + "/" + r["relpath"], ", ".join(c["root"] + "/" + c["relpath"] for c in r["causes"]),

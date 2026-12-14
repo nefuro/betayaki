@@ -5,7 +5,7 @@ import {api, metadata, mutate, refreshMeta} from './api.js';
 import {language, t} from './i18n.js';
 import {el, filters, hash, link, number, toast} from './ui.js';
 
-const routes = {unresolved: 'unresolved', browse: 'browse', still: 'review', review: 'review', reasons: 'reasons', compare: 'compare', statistics: 'stats', settings: 'settings'};
+const routes = {removals: 'removals', unresolved: 'unresolved', browse: 'browse', still: 'review', review: 'review', reasons: 'reasons', compare: 'compare', statistics: 'stats', settings: 'settings'};
 const main = document.querySelector('main');
 let lifetime;
 
@@ -49,7 +49,7 @@ async function navigate() {
     decisions.append(el('span', number(meta.unresolved), 'badge'));
     links.push(decisions);
   }
-  const current = {settings: 4, unresolved: 5, browse: 0, compare: 2, statistics: 3}[name] ?? 1;
+  const current = {removals: 4, settings: 4, unresolved: 5, browse: 0, compare: 2, statistics: 3}[name] ?? 1;
   links[current]?.setAttribute('aria-current', 'page');
   document.querySelector('#sections').replaceChildren(...links);
   const container = el('section');
