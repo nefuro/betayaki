@@ -86,3 +86,17 @@ python -m betayaki import
 Keep the record beside the final media when moving a run. The writer includes `final_name`, `source_image_rel` and each segment's `clip_rel` alongside the original paths. The relative paths use the record's folder as their starting point. A reference on another drive or filesystem has a null relative path.
 
 On import, a missing final is looked up by name beside its record. The importer prefers existing relative references to source images and clips. For older schema-1 records it can infer these paths when the final has moved. It keeps the recorded path when a relative reference cannot be found. To retry records already scanned at their new location, run `python -m betayaki import --full`. [Configure roots and aliases](getting-started.md)
+
+## Leave out removed prompt parts
+
+Copy `betayaki/prompt_units.py` beside your generation script. Export the digest, then filter each prompt before starting the next run.
+
+```python
+import prompt_units
+
+removals = prompt_units.load("digest/prompt_removals.json")
+prompt = prompt_units.strip_removed(prompt, removals, subject="project")
+negative = prompt_units.strip_removed(negative, removals, subject="project", negative=True)
+```
+
+Only complete normalized sentences or tags match. Omit the subject to apply only all-subject entries. For music, export with `--kind track` and pass `domain="music"`. To preview the units that would be removed, call `find_removed` with the same arguments.

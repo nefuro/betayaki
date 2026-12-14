@@ -23,7 +23,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PureWindowsPath
 from urllib.parse import parse_qsl, unquote
 
-from . import db, export, paths
+from . import db, export, paths, prompt_units
 from ._api import Assets, BrowseOrderError, canonical_query
 from . import _stats_api
 
@@ -262,6 +262,66 @@ class _Handler(BaseHTTPRequestHandler):
         if row is None:
             raise _Error(404)
         return self.respond(200, dict(row))
+
+    def prompt_removal(self, assets, removal_id, params):
+        method = self.command
+        conn = assets.conn
+        if removal_id is None and method in ("GET", "HEAD"):
+            domain = params.get("domain")
+            if domain is not None and domain not in db.DOMAINS:
+                raise _Error(400)
+            rows = db.prompt_removals(conn, subject=params.get("subject"), domain=domain)
+            q = params.get("q", "").casefold()
+            rows = [r for r in rows if q in r["text"].casefold() or q in r["unit"].casefold()]
+            sources = {r["id"]: r for r in assets.rows(
+                "SELECT id, relpath FROM asset WHERE id IN (SELECT asset_id FROM prompt_removal)")}
+            for row in rows:
+                row["asset"] = sources.get(row["asset_id"])
+            return self.respond(200, rows)
+        if method not in (("POST",) if removal_id is None else ("PATCH", "DELETE")):
+            raise _Error(404)
+        self.check_origin()
+        data = {} if method == "DELETE" else self.json_body()
+        status = 200
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if method == "POST":
+                field = data.get("field")
+                scope = data.get("scope")
+                segment = data.get("segment")
+                if (type(data.get("asset")) is not int or field not in ("prompt", "negative", "segment")
+                        or scope not in ("subject", "all") or ("segment" in data) != (field == "segment")
+                        or (field == "segment" and type(segment) is not int)):
+                    raise _Error(400)
+                item = assets.one(data["asset"])
+                if not item:
+                    raise _Error(404)
+                subject = item["subject"] if scope == "subject" else ""
+                if scope == "subject" and not subject:
+                    return self.respond(400, {"error": "promptRemovalNeedsSubject"})
+                fields = assets.prompt_units(item)
+                block = fields["segments"].get(str(segment)) if field == "segment" else fields[field]
+                match = next((u for u in (block or {}).get("units", [])
+                              if u["key"] and u["key"] == data.get("key")), None)
+                if not match:
+                    return self.respond(409, {"error": "promptUnitChanged"})
+                result, created = db.add_prompt_removal(
+                    conn, domain=db.domain_of(item["kind"]), negative=field == "negative",
+                    unit=prompt_units.normalize(match["text"]), text=match["text"], scope=scope,
+                    subject=subject, field=field, kind=item["kind"], asset_id=item["id"], segment_idx=segment)
+                status = 201 if created else 200
+            elif method == "PATCH":
+                note = data.get("note")
+                if "note" not in data or (note is not None and (not isinstance(note, str) or len(note) > 500)):
+                    raise _Error(400)
+                if not db.note_prompt_removal(conn, removal_id, note):
+                    raise _Error(404)
+                result = next(r for r in db.prompt_removals(conn) if r["id"] == removal_id)
+            else:
+                if not db.delete_prompt_removal(conn, removal_id):
+                    raise _Error(404)
+                result = {}
+        return self.respond(status, result)
 
     def saved_filter(self, assets, filter_id):
         method = self.command
@@ -623,6 +683,8 @@ class _Handler(BaseHTTPRequestHandler):
                 self.headers_for(200, "application/x-ndjson", None)
                 for line in export.json_lines(conn, scope, config=config):
                     self.wfile.write(line.encode())
+            elif route == "/api/agent/prompt_removals":
+                self.respond(200, export.prompt_removals(conn, scope))
             elif route == "/api/agent/marks":
                 self.respond(200, export.marks(conn, scope))
             elif route == "/api/agent/summary" and fmt in ("json", "md"):
@@ -807,7 +869,10 @@ class _Handler(BaseHTTPRequestHandler):
                             conn.execute("DELETE FROM asset_attribute WHERE asset_id=? AND name=?", (aid, name))
                     return self.respond(200, {"attributes": [r[0] for r in conn.execute(
                         "SELECT name FROM asset_attribute WHERE asset_id=? ORDER BY name COLLATE NOCASE,name", (aid,))]})
-                match = re.fullmatch(r"/(api/assets|media|thumb)/([0-9]+)(/verdict|/flags/unfit_video_source)?", route)
+                removal = re.fullmatch(r"/api/prompt-removals(?:/([0-9]+))?", route)
+                if removal:
+                    return self.prompt_removal(assets, int(removal[1]) if removal[1] else None, params)
+                match = re.fullmatch(r"/(api/assets|media|thumb)/([0-9]+)(/verdict|/prompt-units|/flags/unfit_video_source)?", route)
                 if not match:
                     raise _Error(404)
                 group, aid, verdict = match.groups()
@@ -830,6 +895,8 @@ class _Handler(BaseHTTPRequestHandler):
                     return self.respond(200, {})
                 if verdict == "/verdict" and group == "api/assets" and self.command in ("POST", "DELETE"):
                     return self.mutation(assets, item, params)
+                if group == "api/assets" and read and verdict == "/prompt-units":
+                    return self.respond(200, assets.prompt_units(item))
                 if (not read and not deleting) or verdict:
                     raise _Error(404)
                 if group == "api/assets" and read:

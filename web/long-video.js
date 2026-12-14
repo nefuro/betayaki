@@ -1,3 +1,4 @@
+import {cleanedCopy, promptUnits} from './prompt-units.js';
 import {followScroll} from './follow-scroll.js';
 import {t} from './i18n.js';
 import {button, copyButton, el, link, number, reviewLink} from './ui.js';
@@ -33,8 +34,10 @@ export function longVideo(item, meta, media, stage, signal, toggle) {
     row(t('clip'), s.clip ? link(s.clip.relpath, reviewLink({}, s.clip.id)) : null);
     const prompt = el('div', null, 'row');
     prompt.append(el('strong', t('segmentPrompt')));
-    if (s.prompt) prompt.append(copyButton(s.prompt, t('segmentPromptOf', {segment: segmentName(s.idx)})));
-    entry.append(heading, details, prompt, el('p', s.prompt || t('unknown'), 'segment-prompt'));
+    const context = {asset: item, field: 'segment', segment: s.idx, signal};
+    const name = t('segmentPromptOf', {segment: segmentName(s.idx)});
+    if (s.prompt) prompt.append(copyButton(s.prompt, name), cleanedCopy(item.prompt_units.segments[s.idx], context, name));
+    entry.append(heading, details, prompt, s.prompt ? promptUnits(item.prompt_units.segments[s.idx], context) : el('p', t('unknown')));
     list.append(entry);
     return heading;
   });

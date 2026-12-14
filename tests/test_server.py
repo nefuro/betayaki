@@ -69,6 +69,82 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(status, 200)
         return json.loads(body)
 
+    def test_prompt_removal_lifecycle(self):
+        route = "/api/prompt-removals"
+        headers = {"Content-Type": "application/json"}
+        def field(aid):
+            return self.data(f"/api/assets/{aid}/prompt-units")
+        with closing(db.connect(self.config.ledger_path)) as conn:
+            db.set_recipe(conn, self.clip, prompt="CLOUDS, sun", negative="clouds")
+            db.set_recipe(conn, self.long, prompt="Clouds")
+            conn.execute("UPDATE asset SET subject='other' WHERE id=?", (self.long,))
+            conn.commit()
+        key = field(self.still)["prompt"]["units"][0]["key"]
+        payload = dict(asset=self.still, field="prompt", key=key, scope="subject")
+        self.assertEqual(self.request(route, "POST", payload)[0], 415)
+        self.assertEqual(self.request(route, "POST", payload, dict(headers, Origin="https://foreign.invalid"))[0], 403)
+        self.assertEqual(self.request(route, "POST", dict(payload, key="stale"), headers)[0], 409)
+        ids = []
+        for expected in (201, 200):
+            status, _, body = self.request(route, "POST", payload, headers)
+            self.assertEqual(status, expected)
+            ids.append(json.loads(body)["id"])
+        self.assertEqual(ids[0], ids[1])
+        item = route + "/" + str(ids[0])
+        from betayaki.prompt_units import strip_removed
+        exported = self.data("/api/agent/prompt_removals?subject=sample")
+        self.assertEqual(len(exported["removals"]), 1)
+        self.assertEqual(strip_removed("CLOUDS, sun", exported, subject="sample"), field(self.clip)["prompt"]["cleaned"])
+        self.assertEqual(field(self.clip)["prompt"]["cleaned"], "sun")
+        self.assertIsNone(field(self.clip)["negative"]["cleaned"])
+        self.assertIsNone(field(self.long)["prompt"]["cleaned"])
+        self.assertEqual(self.data(route + "?subject=other"), [])
+        self.assertEqual(self.data(route + "?subject=sample&q=CLOUD")[0]["asset"]["id"], self.still)
+        self.assertEqual(self.request(item, "PATCH", {"note": "sample"}, headers)[0], 200)
+        self.assertEqual(self.data(route)[0]["note"], "sample")
+        self.assertEqual(self.request(item, "DELETE", headers=headers)[0], 200)
+        self.assertIsNone(field(self.clip)["prompt"]["cleaned"])
+        self.assertEqual(self.request(item, "DELETE", headers=headers)[0], 404)
+
+    def test_negative_and_overlapping_scopes(self):
+        with closing(db.connect(self.config.ledger_path)) as conn:
+            db.set_recipe(conn, self.still, prompt="shared", negative="shared")
+        units = f"/api/assets/{self.still}/prompt-units"
+        key = self.data(units)["negative"]["units"][0]["key"]
+        route = "/api/prompt-removals"
+        headers = {"Content-Type": "application/json"}
+        payload = dict(asset=self.still, key=key, field="negative")
+        for scope in ("all", "subject"):
+            self.assertEqual(self.request(route, "POST", dict(payload, scope=scope), headers)[0], 201)
+        data = self.data(units)
+        self.assertEqual(data["negative"]["cleaned"], "")
+        self.assertIsNone(data["prompt"]["cleaned"])
+        self.assertEqual({r["scope"] for r in data["negative"]["units"][0]["removals"]}, {"subject", "all"})
+        self.assertEqual(self.data(route + "?subject=other")[0]["scope"], "all")
+        with closing(db.connect(self.config.ledger_path)) as conn:
+            conn.execute("UPDATE asset SET subject='' WHERE id=?", (self.still,))
+            conn.commit()
+        status, _, body = self.request(route, "POST", dict(payload, scope="subject"), headers)
+        self.assertEqual((status, json.loads(body)["error"]), (400, "promptRemovalNeedsSubject"))
+        self.assertEqual(self.request(route + "?domain=unknown")[0], 400)
+
+    def test_prompt_units_detail(self):
+        with closing(db.connect(self.config.ledger_path)) as conn:
+            db.replace_segments(conn, self.long, [dict(idx=0, prompt="One. Two.")])
+        for aid in (self.still, self.long):
+            route = f"/api/assets/{aid}"
+            item = self.data(route)
+            data = self.data(route + "/prompt-units")
+            self.assertEqual(data, item["prompt_units"])
+            if aid == self.still:
+                unit, = data["prompt"]["units"]
+                self.assertEqual((unit["label"], len(unit["key"])), ("Clouds", 24))
+                self.assertEqual(item["recipe"]["prompt"], "Clouds")
+            else:
+                self.assertEqual([u["text"] for u in data["segments"]["0"]["units"]], ["One.", "Two."])
+                self.assertEqual(item["segments"][0]["prompt"], "One. Two.")
+        self.assertEqual(self.request("/api/assets/abc/prompt-units")[0], 404)
+
     def test_unexpected_route_failure_logged(self):
         from betayaki.__main__ import main
 

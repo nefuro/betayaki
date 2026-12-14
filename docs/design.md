@@ -12,6 +12,7 @@
 
 ```
 betayaki/
+  prompt_units.py  Standalone splitter and removal filter for generation scripts.
   record.py        Run-time record writer. One standalone file, see below.
   config.py        Config loading.
   paths.py         Root-relative path handling.
@@ -110,6 +111,10 @@ One row of a long video's timeline. A standalone clip has exactly one.
 
 `asset_id`, `tag`, `negative` (0/1). A still's prompt split on commas, with weights and brackets stripped and whitespace collapsed.
 
+### prompt_removal
+
+Each row stores the normalized unit, its 24-character SHA-256 prefix, original text, visual or music domain, positive or negative polarity, scope and subject, source field and kind, optional asset and segment index, note and timestamp. An asset deletion clears its reference. Domain, polarity, key, scope and subject together identify a removal.
+
 ### verdict, verdict_reason, reason and mark_category
 
 - Each verdict records the asset, outcome, optional note and creation time. The latest verdict counts.
@@ -141,6 +146,14 @@ Default music marks
 ### metric
 
 `asset_id`, `key`, `value`. Numeric measurements supplied by an importer.
+
+## Prompt units
+
+The server and generation scripts use the same standalone Python module. It counts sentence ends and ASCII commas. Without sentence ends the mode is tags. With at least as many sentence ends as commas it is prose. Otherwise prose needs at least four space-separated words per non-empty piece between commas, line breaks and sentence ends.
+
+Prose splits at line breaks and sentence ends. An English sentence end consists of periods, question marks or exclamation marks, optionally followed by closing quotes or brackets, before whitespace or the end of the prompt. Japanese 。！？ end a sentence anywhere. Tags split at ASCII commas, line breaks and the word `BREAK`. Each unit retains its following separator, including whitespace. Joining the pairs reproduces the input exactly.
+
+For matching, the helper applies Unicode NFKC, removes angle-bracket markup, numeric weights before closing brackets or the end, and unescaped brackets. It collapses whitespace, folds case and trims edge punctuation and quotes. Empty normalized units have no key. Abbreviations such as “e.g.” can end a sentence. In prose without spaces, ASCII commas can make the word-count test select tags.
 
 ## Run-time records
 

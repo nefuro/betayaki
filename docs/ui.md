@@ -108,3 +108,11 @@ Every string comes from the locale files. Labels are short nouns; buttons are ve
 ## Settings
 
 Open Settings after Statistics to change comparison, layout and browse preferences. The Prompts group controls whether prompt lists follow playback. Changes apply immediately to open tabs in this browser. Each modified preference has its own reset button.
+
+## Removed prompt parts
+
+In Review or the Differences panel, select × beside a sentence or tag. Choose **This subject only** or **All subjects** to record where the removal applies. Music and visual prompts have separate removals, as do positive and negative prompts. Existing generation records keep their original text.
+
+With the keyboard, Tab to a prompt, use the arrows to select a unit and press Delete. Press the numbered key for a scope or Escape to cancel. Removed units appear dimmed and struck through with their scope. Select Restore or press Delete again to restore the unit. Copy keeps the original prompt. **Copy without removed parts** copies the filtered text.
+
+Open **Settings → Removed prompt parts** to search the text, filter by subject, edit a note or restore an entry. The Settings link shows the current count.

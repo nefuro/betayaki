@@ -19,6 +19,16 @@ class AlignmentTests(unittest.TestCase):
         )
         return json.loads(result.stdout)
 
+    def test_unit_alignment(self):
+        result = self.run_node("""import {alignTags} from './web/comparison-diff.js';
+            import {unitTokens} from './web/prompt-units.js';
+            const first = {label:'One.'};
+            const left = unitTokens({units:[first, first, {label:''}, {label:'Old.'}]});
+            const right = unitTokens({units:[first, {label:'New.'}]});
+            const rows = alignTags(left, right);
+            console.log(JSON.stringify([rows.map(row => row.map(cell => cell.mark)), rows[0][0].unit === first]));""")
+        self.assertEqual(result, [[["", ""], ["del", "add"]], True])
+
     def test_copy_text(self):
         result = self.run_node("""import {copyText} from './web/ui.js';
             const calls = [];

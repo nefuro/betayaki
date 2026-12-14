@@ -1,12 +1,16 @@
+import {refreshMeta} from '../api.js';
 import {orderLabel} from '../browse-order.js';
 import {libraryFolders} from '../library-folders.js';
 import {definitions, get, reset, set, subscribe} from '../prefs.js';
 import {t} from '../i18n.js';
-import {button, el} from '../ui.js';
+import {button, el, hash, link} from '../ui.js';
 
-export function render(container, params, signal) {
+export async function render(container, params, signal) {
   container.className = 'settings-page';
   container.append(el('h1', t('settingsPage')));
+  const meta = await refreshMeta();
+  if (signal.aborted) return;
+  container.append(link(t('removedParts') + ' (' + meta.prompt_removals + ')', hash('removals')));
   libraryFolders(container, signal);
   for (const group of ['comparisonGroup', 'promptGroup', 'layoutGroup', 'browse']) {
     const section = el('section');

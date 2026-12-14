@@ -42,6 +42,24 @@ class ExportTest(unittest.TestCase):
             self.conn.execute("UPDATE verdict SET created_at='2026-01-02' WHERE id=?", (first,))
             self.conn.execute("UPDATE verdict SET created_at='2026-01-03' WHERE id=?", (last,))
 
+    def test_removed_parts(self):
+        for kind, subject in [("still", "project"), ("clip", "other"), ("track", "")]:
+            db.add_prompt_removal(self.conn, domain=db.domain_of(kind), unit="sample", text="Sample", field="prompt",
+                                  negative=False, kind=kind, scope="subject" if subject else "all", subject=subject)
+        scope = export.Scope(subject="project", folder="ignored", limit=0)
+        row, = export.prompt_removals(self.conn, scope)["removals"]
+        self.assertEqual(row["subject"], "project")
+        data = export.summary(self.conn, self.config, scope)
+        self.assertEqual(data["prompt_removals"], [row])
+        self.assertIn("| project | positive | Sample |", export.markdown(data))
+        row, = export.prompt_removals(self.conn, export.Scope(kind="track"))["removals"]
+        self.assertEqual((row["domain"], row["subject"]), ("music", None))
+        with self.conn:
+            self.conn.execute("DROP TABLE prompt_removal")
+            self.conn.execute("PRAGMA user_version=20")
+        with closing(db.connect(self.config.ledger_path, readonly=True)) as conn:
+            self.assertEqual(export.summary(conn, self.config)["prompt_removals"], [])
+
     def test_music_digest(self):
         aid = db.upsert_asset(self.conn, "output", "sample.wav", kind="track", subject="", source="test")
         lyrics = "example verse " * 50
@@ -243,7 +261,7 @@ class ExportTest(unittest.TestCase):
                                       "--out", str(out), "--limit", "1"]), redirect_stdout(StringIO()) as logs:
             main()
         self.assertNotIn(str(out), logs.getvalue())
-        self.assertEqual(sorted(p.name for p in out.iterdir()), ["marks.json", "summary.json", "summary.md", "verdicts.jsonl"])
+        self.assertEqual(sorted(p.name for p in out.iterdir()), ["marks.json", "prompt_removals.json", "summary.json", "summary.md", "verdicts.jsonl"])
         summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))
         self.assertEqual((out / "summary.md").read_text(encoding="utf-8"), export.markdown(summary))
         self.assertEqual(len(summary["recent"]), 1)

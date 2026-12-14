@@ -7,6 +7,8 @@ import {markGroups} from '../mark-groups.js';
 import {longVideo, videoLinks} from '../long-video.js';
 import {segmentName} from '../timeline.js';
 import {saveTemplate} from '../templates.js';
+import {seed} from '../prompt-removals.js';
+import {cleanedCopy, promptUnits} from '../prompt-units.js';
 import {api, mutate, refreshMeta} from '../api.js';
 import {attributeSection, focusAttributeInput} from '../attributes.js';
 import {t} from '../i18n.js';
@@ -85,20 +87,18 @@ function settings(recipe, item) {
   return list;
 }
 
-function prompt(title, text, tags) {
+function prompt(title, text, data, context) {
   const section = el('section');
   const head = el('div', null, 'row');
   const raw = el('pre', text);
   raw.hidden = true;
-  const chips = el('div', null, 'chips');
-  const tokens = tags.length ? tags.map(r => r.tag) : text.split(',').map(s => s.trim()).filter(Boolean);
-  for (const tag of tokens) chips.append(link(tag, hash('browse', {tag})));
+  const chips = promptUnits(data, {...context, links: true});
   const toggle = button(t('rawText'), () => {
     raw.hidden = !raw.hidden;
     chips.hidden = !raw.hidden;
     toggle.setAttribute('aria-pressed', String(!raw.hidden));
   });
-  head.append(el('h3', title), toggle, copyButton(text, title));
+  head.append(el('h3', title), toggle, copyButton(text, title), cleanedCopy(data, context, title));
   section.append(head, chips, raw);
   return section;
 }
@@ -210,6 +210,7 @@ export async function render(container, params, signal) {
   if (!params.has('id')) { await first(); return; }
   const [item, meta] = await Promise.all([api('assets/' + encodeURIComponent(params.get('id')), query), refreshMeta()]);
   if (signal.aborted) return;
+  seed(item);
   const draft = takeDraft(item.id);
   if (!draft && queue && !item.position) { await first(); return; }
   const recipe = item.recipe || {};
@@ -436,7 +437,7 @@ export async function render(container, params, signal) {
     const title = long && key === 'prompt' ? t('sharedPrompt') : t(key);
     if (recipe[key] || long) {
       const section = recipe[key]
-        ? prompt(title, recipe[key], item.tags.filter(tag => Boolean(tag.negative) === (key === 'negative')))
+        ? prompt(title, recipe[key], item.prompt_units[key], {asset: item, field: key, signal})
         : el('div');
       if (!recipe[key]) section.append(el('h3', title), el('p', t('unknown')));
       section.className = 'review-' + key;
@@ -447,8 +448,10 @@ export async function render(container, params, signal) {
     const text = item.segments[0].prompt;
     const segment = el('section', null, 'review-segment');
     const head = el('div', null, 'row');
-    head.append(el('h3', t('segmentPrompt')), copyButton(text, t('segmentPrompt')));
-    segment.append(head, el('p', text, 'segment-prompt'));
+    const context = {asset: item, field: 'segment', segment: item.segments[0].idx, signal};
+    head.append(el('h3', t('segmentPrompt')), copyButton(text, t('segmentPrompt')),
+      cleanedCopy(item.prompt_units.segments[context.segment], context, t('segmentPrompt')));
+    segment.append(head, promptUnits(item.prompt_units.segments[context.segment], context));
     sections.segment = segment;
   }
   const related = el('div', null, 'review-related');

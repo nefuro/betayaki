@@ -1,20 +1,15 @@
+import {unitTokens} from './prompt-units.js';
 import {t} from './i18n.js';
 import {segmentName, facetKeys} from './timeline.js';
 
-// Match the normalization used by importers/prompt.py, retaining first occurrence.
-export function promptTags(text) {
-  const clean = (text || '').replace(/<[^>]*>/g, '')
-    .replace(/:\s*[-+]?(?:\d+(?:\.\d*)?|\.\d+)[ \t]*(?=[\])},\n]|$)/g, '')
-    .replace(/\\.|[\[\](){}]/g, match => match.startsWith('\\') ? match : '');
-  return [...new Set(clean.split(/[,\n]|\bBREAK\b/).map(tag => tag.trim().replace(/\s+/g, ' ')).filter(Boolean))];
-}
+export {promptTags} from './prompt-units.js';
 
 export function tagDiff(left, right) {
-  const tags = [left, right].map(promptTags);
+  const tags = [left, right].map(value => Array.isArray(value) ? value : unitTokens(null, value));
   return tags.map((side, i) => {
-    const positions = new Map(tags[1-i].map((tag, index) => [tag, index]));
-    return side.map((text, index) => ({
-      text, mark: !positions.has(text) ? (i ? 'add' : 'del') : positions.get(text) !== index ? 'move' : ''
+    const positions = new Map(tags[1-i].map((tag, index) => [tag.text, index]));
+    return side.map((token, index) => ({
+      ...token, mark: !positions.has(token.text) ? (i ? 'add' : 'del') : positions.get(token.text) !== index ? 'move' : ''
     }));
   });
 }
@@ -46,8 +41,8 @@ function lcs(a, b) {
 }
 
 export function alignTags(left, right) {
-  const a = promptTags(left);
-  const b = promptTags(right);
+  const sides = [left, right].map(value => Array.isArray(value) ? value : unitTokens(null, value));
+  const [a, b] = sides.map(tokens => tokens.map(token => token.text));
   const common = lcs(a, b);
   const commonTags = new Set(a.filter(tag => b.includes(tag)));
   const inSequence = new Set(common.map(([i]) => a[i]));
@@ -55,8 +50,8 @@ export function alignTags(left, right) {
   const rows = [];
   let ai = 0, bi = 0;
 
-  function cell(text, mark) {
-    return {text, mark};
+  function cell(token, mark) {
+    return {...token, mark};
   }
   function gap(aEnd, bEnd) {
     const removed = a.slice(ai, aEnd);
@@ -66,15 +61,15 @@ export function alignTags(left, right) {
       const leftTag = removed[n];
       const rightTag = added[n];
       rows.push([
-        leftTag == null ? null : cell(leftTag, commonTags.has(leftTag) && moved.has(leftTag) ? 'move' : 'del'),
-        rightTag == null ? null : cell(rightTag, commonTags.has(rightTag) && moved.has(rightTag) ? 'move' : 'add'),
+        leftTag == null ? null : cell(sides[0][ai + n], commonTags.has(leftTag) && moved.has(leftTag) ? 'move' : 'del'),
+        rightTag == null ? null : cell(sides[1][bi + n], commonTags.has(rightTag) && moved.has(rightTag) ? 'move' : 'add'),
       ]);
     }
   }
 
   for (const [i, j] of common) {
     gap(i, j);
-    rows.push([cell(a[i], ''), cell(b[j], '')]);
+    rows.push([cell(sides[0][i], ''), cell(sides[1][j], '')]);
     ai = i + 1;
     bi = j + 1;
   }
@@ -110,10 +105,13 @@ export function differences(a, b, facets) {
   function add(section, label, left, right, numeric = false) {
     rows.push({section, label, left, right, numeric, differs: !equal(left, right, numeric)});
   }
-  function prompt(section, label, left, right) {
+  function prompt(section, label, left, right, idx) {
     add(section, label, left, right);
     const row = rows.at(-1);
-    row.tags = tagDiff(left, right);
+    row.assets = [a, b];
+    row.units = row.assets.map(asset => section === 'segment' ? asset.prompt_units?.segments[idx] : asset.prompt_units?.[section]);
+    row.tokens = [left, right].map((value, i) => unitTokens(row.units[i], value));
+    row.tags = tagDiff(...row.tokens);
   }
   for (const key of ['model','steps','cfg','sampler','scheduler','seed','size','tool','tool_sha256','method','preset']) {
     add('settings', t(key), a.recipe?.[key], b.recipe?.[key], ['steps','cfg','seed'].includes(key));
@@ -133,7 +131,7 @@ export function differences(a, b, facets) {
     const prefix = segmentName(idx) + ' · ';
     if (!x || !y) add('segment', segmentName(idx), x && t('present'), y && t('present'));
     for (const key of ['start_s','end_s','seed']) add('segment', prefix + t(key), x?.[key], y?.[key], true);
-    prompt('segment', prefix + t('prompt'), x?.prompt, y?.prompt);
+    prompt('segment', prefix + t('prompt'), x?.prompt, y?.prompt, idx);
     for (const key of facetKeys({facets:{...x?.facets,...y?.facets}}, facets)) {
       add('segment', prefix + key, x?.facets[key], y?.facets[key]);
     }

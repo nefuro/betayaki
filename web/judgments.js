@@ -1,5 +1,6 @@
+import {choicePopup} from './choice-popup.js';
 import {mutate, refreshMeta} from './api.js';
-import {button, el, reviewLink, toast} from './ui.js';
+import {el, reviewLink, toast} from './ui.js';
 import {t} from './i18n.js';
 
 let last;
@@ -43,53 +44,11 @@ function showUndo(filename, outcome) {
 }
 export function rejectChoices(asset, anchor, signal, save) {
   if (asset.kind === 'still' || !asset.parent_id) { save(false); return; }
-  const popup = el('div', null, 'reject-choices');
-  popup.popover = 'manual';
-  popup.setAttribute('role', 'group');
-  popup.setAttribute('aria-label', t('reject'));
-  const lifetime = new AbortController();
-  const options = {signal: lifetime.signal};
-  function close(restore = true) {
-    lifetime.abort();
-    signal.removeEventListener('abort', dispose);
-    popup.remove();
-    if (restore) anchor.focus({preventScroll: true});
-  }
-  const dispose = () => close(false);
-  signal.addEventListener('abort', dispose, {once:true});
-  for (const [index, label] of ['unfitSource', 'videoAndSource'].entries()) {
-    popup.append(button(t(label), () => { close(); save(index === 1); }, String(index + 1)));
-  }
-  document.body.append(popup);
-  popup.showPopover();
-  function place() {
-    const rect = anchor.getBoundingClientRect();
-    popup.style.left = Math.max(0, Math.min(rect.left, innerWidth - popup.offsetWidth)) + 'px';
-    popup.style.top = Math.max(0, Math.min(innerHeight - popup.offsetHeight,
-      rect.bottom + popup.offsetHeight <= innerHeight ? rect.bottom : rect.top - popup.offsetHeight)) + 'px';
-  }
-  place();
-  window.addEventListener('resize', place, options);
-  document.addEventListener('scroll', place, {...options, capture:true});
-  popup.firstChild.focus({preventScroll:true});
-  document.addEventListener('click', event => {
-    if (popup.contains(event.target)) return;
-    event.stopPropagation();
-    event.preventDefault();
-    close();
-  }, {...options, capture:true});
-  document.addEventListener('keydown', event => {
-    event.stopImmediatePropagation();
-    if (event.repeat) { event.preventDefault(); return; }
-    if (event.key === 'Escape' || event.key === '3') close();
-    else if (['1','2'].includes(event.key)) popup.children[Number(event.key) - 1].click();
-    else if (event.key === 'Enter' && popup.contains(event.target)) event.target.closest('button')?.click();
-    else if (event.key === 'Tab') {
-      const next = document.activeElement === popup.firstChild ? popup.lastChild : popup.firstChild;
-      next.focus();
-    } else return;
-    event.preventDefault();
-  }, {...options, capture:true});
+  choicePopup(anchor, signal, {
+    label: t('reject'),
+    choices: ['unfitSource', 'videoAndSource'].map((key, i) => ({text: t(key), action: () => save(i === 1)})),
+    closeKeys: ['3'],
+  });
 }
 
 export function canUndo() { return Boolean(last); }

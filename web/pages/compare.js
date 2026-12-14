@@ -1,3 +1,5 @@
+import {onChange, seed} from '../prompt-removals.js';
+import {removedText, cleanedCopy} from '../prompt-units.js';
 import * as prefs from '../prefs.js';
 import {positionLabel, positionText, savedComparison} from '../player-position.js';
 import {api, metadata, mutate} from '../api.js';
@@ -11,7 +13,7 @@ function display(value) {
   return typeof value === 'object' ? JSON.stringify(value) : String(value);
 }
 
-function diffTable(container, rows) {
+function diffTable(container, rows, signal) {
   const toggle = el('input');
   toggle.type = 'checkbox';
   const label = el('label');
@@ -32,7 +34,9 @@ function diffTable(container, rows) {
         const cell = el('td', display(value));
         if (r.tags && value) {
           const name = t(i ? 'sideCompared' : 'sideUnderReview', {name: r.label});
-          cell.append(' ', copyButton(value, name));
+          if (r.units[i]) cell.replaceChildren(removedText(r.units[i], r.assets[i], r.section === 'negative'));
+          const context = {asset: r.assets[i], field: r.section, segment: r.segment?.idx, signal};
+          cell.append(' ', copyButton(value, name), cleanedCopy(r.units[i], context, name, false));
         }
         tr.append(cell);
       }
@@ -43,6 +47,7 @@ function diffTable(container, rows) {
       td.textContent = t('noDifferences');
     }
   }
+  onChange(draw, signal);
   toggle.onchange = draw;
   draw();
   container.append(label, table);
@@ -114,10 +119,12 @@ export async function render(container, params, signal) {
     api('comparisons', {asset: ids[0]})]);
   if (signal.aborted) return;
   if (a.kind === 'still' || b.kind === 'still') throw new Error();
+  seed(a);
+  seed(b);
   const rows = differences(a, b, meta.facets);
   const toggle = transport(container, [a, b], meta.facets, signal, rows);
   container.append(el('h2', t('settingsDiff')));
-  diffTable(container, rows);
+  diffTable(container, rows, signal);
   const changed = el('input');
   changed.value = changeSummary(rows);
   const note = el('input');

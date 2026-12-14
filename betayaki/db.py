@@ -2,6 +2,7 @@
 from datetime import datetime, timezone
 import re
 from collections import Counter
+import hashlib
 import json
 import sqlite3
 from contextlib import contextmanager
@@ -517,11 +518,32 @@ def _music(conn, locale, roots):
                          (f"music_{slug}", polarity, text if locale == "ja" else slug.replace("_", " "), key, names[category]))
 
 
+def _prompt_removals(conn, locale, roots=()):
+    conn.execute("""CREATE TABLE prompt_removal (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        domain TEXT NOT NULL CHECK(domain IN ('visual','music')),
+        negative INTEGER NOT NULL CHECK(negative IN (0,1)),
+        unit_key TEXT NOT NULL,
+        unit TEXT NOT NULL,
+        text TEXT NOT NULL,
+        scope TEXT NOT NULL CHECK(scope IN ('subject','all')),
+        subject TEXT NOT NULL DEFAULT '',
+        field TEXT NOT NULL CHECK(field IN ('prompt','negative','segment')),
+        kind TEXT NOT NULL,
+        asset_id INTEGER REFERENCES asset ON DELETE SET NULL,
+        segment_idx INTEGER,
+        note TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CHECK((scope='all') = (subject='')),
+        UNIQUE(domain, negative, unit_key, scope, subject)
+    )""")
+
+
 _REBUILDS = {_music}
 
 
 _MIGRATIONS = (_initial_schema, _file_size, _scan_files, _rescan_image_metadata, _comparison_ids,
-               _tag_positions, _asset_folders, _shared_marks, _mark_categories, _disabled_categories, _asset_presence, _identity, _saved_filters, _filter_bar, _outcomes, _linked_rejections, _library_roots, _browse_sort, _asset_attribute, _music)
+               _tag_positions, _asset_folders, _shared_marks, _mark_categories, _disabled_categories, _asset_presence, _identity, _saved_filters, _filter_bar, _outcomes, _linked_rejections, _library_roots, _browse_sort, _asset_attribute, _music, _prompt_removals)
 
 
 def init(conn, locale, roots=(), mark_categories=None, music_mark_categories=None):
@@ -772,3 +794,41 @@ def undo_comparison(conn, comparison_id):
         if newest[0] != comparison_id:
             raise ValueError("A newer comparison exists")
         conn.execute("DELETE FROM comparison WHERE id=?", (comparison_id,))
+
+
+_REMOVAL_SELECT = """SELECT id, domain, negative, unit_key, unit, text, scope, subject, field, kind,
+    asset_id, segment_idx, note, strftime('%Y-%m-%dT%H:%M:%SZ', created_at) AS created_at,
+    CASE WHEN negative THEN 'negative' ELSE 'positive' END AS polarity FROM prompt_removal"""
+
+
+def add_prompt_removal(conn, *, domain, negative, unit, text, scope, subject, field, kind,
+                       asset_id=None, segment_idx=None) -> tuple[dict, bool]:
+    if not unit or scope not in ("subject", "all") or (scope == "subject" and not subject):
+        raise ValueError("Invalid removal")
+    if negative != (field == "negative"):
+        raise ValueError("Invalid polarity")
+    key = hashlib.sha256(unit.encode()).hexdigest()[:24]
+    with _atomic(conn):
+        cursor = conn.execute("""INSERT INTO prompt_removal
+            (domain,negative,unit_key,scope,subject,unit,text,field,kind,asset_id,segment_idx)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(domain,negative,unit_key,scope,subject) DO NOTHING""",
+                              (domain, negative, key, scope, subject, unit, text, field, kind, asset_id, segment_idx))
+        row = conn.execute(_REMOVAL_SELECT + " WHERE (domain,negative,unit_key,scope,subject)=(?,?,?,?,?)",
+                           (domain, negative, key, scope, subject)).fetchone()
+        return dict(row), bool(cursor.rowcount)
+
+
+def prompt_removals(conn, *, domain=None, subject=None) -> list[dict]:
+    return [dict(row) for row in conn.execute(_REMOVAL_SELECT +
+            " WHERE (? IS NULL OR domain=?) AND (? IS NULL OR scope='all' OR subject=?) ORDER BY created_at DESC,id DESC",
+            (domain, domain, subject, subject))]
+
+
+def delete_prompt_removal(conn, removal_id) -> bool:
+    with _atomic(conn):
+        return bool(conn.execute("DELETE FROM prompt_removal WHERE id=?", (removal_id,)).rowcount)
+
+
+def note_prompt_removal(conn, removal_id, note) -> bool:
+    with _atomic(conn):
+        return bool(conn.execute("UPDATE prompt_removal SET note=? WHERE id=?", (note, removal_id)).rowcount)
