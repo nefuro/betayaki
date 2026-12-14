@@ -1,4 +1,12 @@
 {
+  "copyNamed": "{name}をコピー",
+  "sideUnderReview": "{name}（レビュー対象）",
+  "sideCompared": "{name}（比較対象）",
+  "segmentPromptOf": "{segment}のプロンプト",
+  "followPlayback": "再生に合わせてスクロール",
+  "followPlaybackHint": "再生中の区間までプロンプト一覧がスクロールされます。",
+  "currentSegment": "再生中の区間へ移動",
+  "promptGroup": "プロンプト",
   "pinHint": "Shift＋マークのキー、または Shift＋クリックで、再生位置にマークを付けます。",
   "pins": "位置付きのマーク",
   "removePin": "{time} の位置指定を外す",

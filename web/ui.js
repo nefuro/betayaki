@@ -73,6 +73,60 @@ export function button(text, action, key) {
   return node;
 }
 
+export async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    let field, previous;
+    try {
+      previous = document.activeElement;
+      field = el('textarea');
+      field.value = text;
+      field.readOnly = true;
+      field.style.top = '0';
+      field.style.left = '0';
+      field.style.position = 'fixed';
+      field.style.opacity = '0';
+      document.body.append(field);
+      field.select();
+      return document.execCommand('copy');
+    } catch {
+      return false;
+    } finally {
+      field?.remove();
+      previous?.focus?.({preventScroll: true});
+    }
+  }
+}
+
+export function copyButton(source, name) {
+  const copy = button(t('copy'), async () => {
+    const text = typeof source === 'function' ? source() : source;
+    if (text) toast(t(await copyText(text) ? 'copied' : 'copyFailed'));
+  });
+  copy.setAttribute('aria-label', t('copyNamed', {name}));
+  return copy;
+}
+
+// A pointer toggle should return keyboard shortcuts to the page.
+export function preferenceCheckbox(text, checked, change) {
+  const label = el('label');
+  const input = el('input');
+  input.type = 'checkbox';
+  input.checked = checked;
+  let pointer = false;
+  label.onpointerdown = () => { pointer = true; };
+  label.onkeydown = () => { pointer = false; };
+  input.onchange = () => {
+    change(input.checked);
+    if (pointer) input.blur();
+    pointer = false;
+  };
+  label.append(input, ' ', text);
+  return {label, input};
+}
+
 export function deleteControl(label, confirmation, remove, iconTitle) {
   const control = el('span', null, 'delete-control');
   let timer;

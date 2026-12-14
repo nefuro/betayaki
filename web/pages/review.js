@@ -11,7 +11,7 @@ import {api, mutate, refreshMeta} from '../api.js';
 import {attributeSection, focusAttributeInput} from '../attributes.js';
 import {t} from '../i18n.js';
 import {canUndo, judge, rejectChoices, takeDraft, undo} from '../judgments.js';
-import {badge, clock, compareMarks, button, el, filters, hash, icon, link, number, reviewLink, shortcuts, toast, localTime} from '../ui.js';
+import {badge, clock, compareMarks, button, copyButton, el, filters, hash, icon, link, number, reviewLink, shortcuts, toast, localTime} from '../ui.js';
 
 export const INFO_COLUMN_WIDTHS = [420, 540, 640];
 
@@ -98,10 +98,7 @@ function prompt(title, text, tags) {
     chips.hidden = !raw.hidden;
     toggle.setAttribute('aria-pressed', String(!raw.hidden));
   });
-  head.append(el('h3', title), toggle, button(t('copy'), async () => {
-    try { await navigator.clipboard.writeText(text); toast(t('copied')); }
-    catch { toast(t('copyFailed')); }
-  }));
+  head.append(el('h3', title), toggle, copyButton(text, title));
   section.append(head, chips, raw);
   return section;
 }
@@ -445,7 +442,14 @@ export async function render(container, params, signal) {
       section.className = 'review-' + key;
       sections[key] = section;
     }
-    if (long && key === 'prompt') sections.segment = long.info;
+  }
+  if (item.kind === 'clip' && item.segments[0]?.prompt) {
+    const text = item.segments[0].prompt;
+    const segment = el('section', null, 'review-segment');
+    const head = el('div', null, 'row');
+    head.append(el('h3', t('segmentPrompt')), copyButton(text, t('segmentPrompt')));
+    segment.append(head, el('p', text, 'segment-prompt'));
+    sections.segment = segment;
   }
   const related = el('div', null, 'review-related');
   if (!track) sections.attributes = attributeSection(item, signal);
@@ -499,9 +503,11 @@ export async function render(container, params, signal) {
     sections.metrics = metrics;
   }
   const raw = el('details', null, 'review-raw');
-  raw.append(el('summary', t('raw')), el('pre', JSON.stringify(recipe.raw ?? null, null, 2)));
+  const text = JSON.stringify(recipe.raw ?? null, null, 2);
+  raw.append(el('summary', t('raw')), copyButton(text, t('raw')), el('pre', text));
   sections.raw = raw;
   arrangeInfo(info, sections, signal);
+  if (long) panel.append(long.info);
   comparison?.automatic();
   if (item.kind === 'longform' && item.segments.length) panel.append(saveTemplate(item.id));
   container.append(stage, reviewDivider(container, signal), panel);

@@ -10,7 +10,7 @@ export function facetKeys(segment, configured) {
 }
 
 // Distribute missing boundaries between the nearest recorded times.
-function intervals(segments, duration) {
+export function intervals(segments, duration) {
   let lastTime = 0;
   let lastBoundary = 0;
   segments.forEach((s, i) => {
@@ -38,6 +38,10 @@ function intervals(segments, duration) {
     ranges.push({segment, start, end, approximate: segment.start_s == null || segment.end_s == null});
   }
   return ranges;
+}
+
+export function spanAt(spans, time) {
+  return spans.find((s, i) => time >= s.start && (time < s.end || (time === s.end && i === spans.length - 1)));
 }
 
 export function timeline(item, facets, seek, changed = () => {}) {
@@ -75,7 +79,7 @@ export function timeline(item, facets, seek, changed = () => {}) {
     });
   }
   function at(time) {
-    return spans.find((s, i) => time >= s.start && (time < s.end || (time === s.end && i === spans.length - 1)));
+    return spanAt(spans, time);
   }
   function update(time) {
     const next = at(time) ?? null;
@@ -94,5 +98,9 @@ export function timeline(item, facets, seek, changed = () => {}) {
     if (span) seek(span.start);
   }
   layout(item.duration_s);
-  return {element, layout, update, at, step, seekSegment, get duration() { return extent; }};
+  return {
+    element, layout, update, at, step, seekSegment,
+    get spans() { return spans; },
+    get duration() { return extent; },
+  };
 }

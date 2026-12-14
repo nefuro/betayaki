@@ -2,7 +2,7 @@ import * as prefs from '../prefs.js';
 import {positionLabel, positionText, savedComparison} from '../player-position.js';
 import {api, metadata, mutate} from '../api.js';
 import {t} from '../i18n.js';
-import {button, el, hash, link, shortcuts, toast, localTime} from '../ui.js';
+import {button, copyButton, el, hash, link, shortcuts, toast, localTime} from '../ui.js';
 import {differences, changeSummary} from '../comparison-diff.js';
 import {transport} from '../transport.js';
 
@@ -27,7 +27,15 @@ function diffTable(container, rows) {
       if (!r.differs && !toggle.checked) continue;
       const tr = body.insertRow();
       if (r.differs) tr.className = 'different';
-      tr.append(el('th', r.label), el('td', display(r.left)), el('td', display(r.right)));
+      tr.append(el('th', r.label));
+      for (const [i, value] of [r.left, r.right].entries()) {
+        const cell = el('td', display(value));
+        if (r.tags && value) {
+          const name = t(i ? 'sideCompared' : 'sideUnderReview', {name: r.label});
+          cell.append(' ', copyButton(value, name));
+        }
+        tr.append(cell);
+      }
     }
     if (!body.rows.length) {
       const td = body.insertRow().insertCell();

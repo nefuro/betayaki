@@ -1,32 +1,61 @@
+import {followScroll} from './follow-scroll.js';
 import {t} from './i18n.js';
-import {button, el, link, number, reviewLink} from './ui.js';
+import {button, copyButton, el, link, number, reviewLink} from './ui.js';
 import {facetKeys, segmentName, timeline} from './timeline.js';
 
 export function longVideo(item, meta, media, stage, signal, toggle) {
   const info = el('section', null, 'review-segment');
-  function show(span) {
-    const s = span?.segment;
+  const list = el('div', null, 'segment-list');
+  const follow = followScroll(list, {
+    find: idx => list.querySelector('[data-segment="' + idx + '"]'),
+    name: t('segment'),
+    signal,
+  });
+  if (item.segments.length) {
+    const header = el('div', null, 'row');
+    header.append(el('h3', t('segment')), follow.controls);
+    info.append(header, list);
+  } else {
+    info.append(el('h3', t('segmentUnknown')));
+  }
+  const headings = item.segments.map(s => {
+    const entry = el('section', null, 'segment-entry');
+    entry.dataset.segment = s.idx;
+    const heading = el('h4');
     const details = el('dl');
     function row(key, value) {
       const content = el('dd');
       content.append(value ?? t('unknown'));
       details.append(el('dt', key), content);
     }
-    row(t('timeRange'), span ? [number(span.start), number(span.end)].join('–') +
-      (span.approximate ? ' · ' + t('approximate') : '') : null);
-    row(t('segmentPrompt'), s?.prompt || null);
-    for (const key of facetKeys(s, meta.facets)) row(key, s?.facets[key] || null);
-    row(t('seed'), s?.seed);
-    row(t('clip'), s?.clip ? link(s.clip.relpath, reviewLink({}, s.clip.id)) : null);
-    info.replaceChildren(el('h3', s ? segmentName(s.idx) : t('segmentUnknown')), details);
+    for (const key of facetKeys(s, meta.facets)) row(key, s.facets?.[key] || null);
+    row(t('seed'), s.seed);
+    row(t('clip'), s.clip ? link(s.clip.relpath, reviewLink({}, s.clip.id)) : null);
+    const prompt = el('div', null, 'row');
+    prompt.append(el('strong', t('segmentPrompt')));
+    if (s.prompt) prompt.append(copyButton(s.prompt, t('segmentPromptOf', {segment: segmentName(s.idx)})));
+    entry.append(heading, details, prompt, el('p', s.prompt || t('unknown'), 'segment-prompt'));
+    list.append(entry);
+    return heading;
+  });
+  function show(span) {
+    follow.setCurrent(span?.segment.idx ?? null);
   }
   const track = timeline(item, meta.facets, value => {
     media.currentTime = value;
     track.update(value);
   }, show);
+  function updateHeadings() {
+    track.spans.forEach(({segment, start, end, approximate}, i) => {
+      headings[i].textContent = segmentName(segment.idx) + ' · ' + number(start) + '–' + number(end)
+        + (approximate ? ' · ' + t('approximate') : '');
+    });
+  }
+  updateHeadings();
   const update = () => track.update(media.currentTime);
   media.addEventListener('durationchange', () => {
     track.layout(Number.isFinite(media.duration) ? media.duration : item.duration_s);
+    updateHeadings();
     update();
   }, {signal});
   for (const event of ['timeupdate', 'seeked', 'seeking']) media.addEventListener(event, update, {signal});
