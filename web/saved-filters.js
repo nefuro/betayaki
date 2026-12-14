@@ -47,6 +47,7 @@ export function savedFilters(meta, saved, marks, signal) {
   panel.append(heading, entries);
   function showPanel() {
     visibility.hidden = !rows.some(row => row.on_bar);
+    if (visibility.hidden) overlay = false;
     panel.hidden = visibility.hidden || (narrow.matches ? !overlay : prefs.get('filterBar') === 'hidden');
     if (panel.hidden) closeActions();
     visibility.setAttribute('aria-expanded', String(!panel.hidden));
@@ -91,6 +92,10 @@ export function savedFilters(meta, saved, marks, signal) {
         drawPanel();
         focusEntry(row);
       });
+      if (!entries.querySelector('.panel-apply[tabindex="0"]')) {
+        const remaining = entries.querySelector('.panel-apply');
+        if (remaining) remaining.tabIndex = 0;
+      }
     });
     const remove = button(t('removeFromBar'), () => write(row, 'PATCH', {on_bar: 0}, false, () => focusEntry(row)).catch(report));
     const del = deleteControl(t('delete'), t('confirmRemove'), () => write(row, 'DELETE', undefined, false, () => focusEntry(row)));
@@ -155,20 +160,22 @@ export function savedFilters(meta, saved, marks, signal) {
     count.value = items.length;
   }
   find.oninput = drawPanel;
-  entries.onfocusin = event => {
+  entries.addEventListener('focusin', event => {
     if (!event.target.matches('.panel-apply, .panel-more')) return;
     const previous = entries.querySelector('[tabindex="0"]');
     if (previous) previous.tabIndex = -1;
     event.target.parentElement.firstChild.tabIndex = 0;
-  };
+  });
   entries.onkeydown = event => {
     if (!event.target.matches('.panel-apply, .panel-more')) return;
     const entry = event.target.parentElement;
+    const buttons = [...entries.querySelectorAll('.panel-apply')];
+    const index = buttons.indexOf(entry.firstChild);
     const targets = {
       ArrowLeft: entry.firstChild,
       ArrowRight: entry.lastChild,
-      ArrowUp: entry.previousElementSibling?.firstChild,
-      ArrowDown: entry.nextElementSibling?.firstChild,
+      ArrowUp: buttons[index - 1],
+      ArrowDown: buttons[index + 1],
     };
     if (!Object.hasOwn(targets, event.key)) return;
     event.preventDefault();
