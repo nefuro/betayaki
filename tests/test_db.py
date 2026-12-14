@@ -43,6 +43,12 @@ class LedgerTests(unittest.TestCase):
             with closing(db.connect(copy, readonly=True)) as saved:
                 self.assertEqual(saved.execute("PRAGMA user_version").fetchone()[0], 20)
 
+    def test_manual_translation_survives_machine_write(self):
+        self.conn.execute("INSERT INTO prompt_translation(unit_key,target,source_text,text,origin) "
+                          "VALUES('k','ja','source','edited','manual')")
+        self.conn.execute(db._MACHINE_TRANSLATION, ("k", "ja", "source", "machine", "model"))
+        self.assertEqual(self.scalar("SELECT text FROM prompt_translation"), "edited")
+
     def test_removals(self):
         aid = self.asset()
         fields = dict(domain="visual", negative=False, unit="sample", text="Sample", scope="subject",

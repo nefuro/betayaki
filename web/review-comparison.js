@@ -10,7 +10,7 @@ import {badge, button, compareMarks, el, hash, link, localTime, number, reviewLi
 
 const closedAssets = new Set();
 
-export function reviewComparison(item, facets, media, stage, signal) {
+export function reviewComparison(item, facets, media, stage, signal, view) {
   const frame = el('div', null, 'review-frame');
   const sides = el('div', null, 'review-players');
   const side = el('section');
@@ -143,7 +143,8 @@ export function reviewComparison(item, facets, media, stage, signal) {
       const strip = el('div', null, 'comparison-strip');
       frame.append(strip);
       const rows = differences(item, other, facets);
-      shared = transport(strip, [item, other], facets, session.signal, rows, {sides, side, media, marks, rail});
+      shared = transport(strip, [item, other], facets, session.signal, rows, {sides, side, media, marks, rail},
+        view?.pair([item.id, other.id], session.signal));
       const changed = changeSummary(rows);
       const actions = el('div', null, 'row');
       const status = el('span');

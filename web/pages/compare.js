@@ -1,3 +1,4 @@
+import {translationView} from '../translations.js';
 import {onChange, seed} from '../prompt-removals.js';
 import {removedText, cleanedCopy} from '../prompt-units.js';
 import * as prefs from '../prefs.js';
@@ -122,7 +123,8 @@ export async function render(container, params, signal) {
   seed(a);
   seed(b);
   const rows = differences(a, b, meta.facets);
-  const toggle = transport(container, [a, b], meta.facets, signal, rows);
+  const view = translationView([], signal, meta.translation);
+  const toggle = transport(container, [a, b], meta.facets, signal, rows, null, view?.pair([a.id, b.id], signal));
   container.append(el('h2', t('settingsDiff')));
   diffTable(container, rows, signal);
   const changed = el('input');

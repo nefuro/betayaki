@@ -25,6 +25,7 @@ from urllib.parse import parse_qsl, unquote
 
 from . import db, export, paths, prompt_units
 from ._api import Assets, BrowseOrderError, canonical_query
+from .translate import Translator
 from . import _stats_api
 
 _THUMB_SLOTS = threading.BoundedSemaphore(4)
@@ -263,6 +264,92 @@ class _Handler(BaseHTTPRequestHandler):
             raise _Error(404)
         return self.respond(200, dict(row))
 
+    def translation_status(self, conn):
+        status = self.server.translator.status()
+        status["target"] = status["target"] or self.server.config.locale
+        status["cached"] = conn.execute("SELECT count(*) FROM prompt_translation WHERE target=?",
+                                        (status["target"],)).fetchone()[0]
+        return status
+
+    def translation(self, assets, route, params):
+        worker = self.server.translator
+        status = self.translation_status(assets.conn)
+        target = status["target"]
+        method = self.command
+        read = method in ("GET", "HEAD")
+        if route == "/api/translation" and read:
+            return self.respond(200, status)
+        collection = route == "/api/translations"
+        key = route.rsplit("/", 1)[-1]
+        if not ((collection and (read or method == "POST")) or
+                (re.fullmatch(r"/api/translations/[0-9a-f]{24}", route) and method in ("PUT", "DELETE"))):
+            raise _Error(404)
+        if not read:
+            self.check_origin()
+        if method == "DELETE":
+            worker.forget(key)
+            with assets.conn:
+                assets.conn.execute("DELETE FROM prompt_translation WHERE unit_key=? AND target=?", (key, target))
+            return self.respond(200, {})
+        if read:
+            parts = params.get("assets", "").split(",")
+            if not all(re.fullmatch(r"[0-9]{1,19}", part) for part in parts):
+                raise _Error(400)
+            ids = list(map(int, parts))
+        else:
+            data = self.json_body()
+            ids = data.get("assets") if collection else [data.get("asset")]
+            if method == "POST" and not status["configured"]:
+                raise _Error(409, status["reason"])
+        if (not isinstance(ids, list) or not 1 <= len(ids) <= 4
+                or any(type(i) is not int or not 0 < i < 2**63 for i in ids)):
+            raise _Error(400)
+        units = {}
+        for aid in ids:
+            item = assets.one(aid)
+            if not item:
+                raise _Error(404)
+            fields = assets.prompt_units(item)
+            for field in (fields["prompt"], fields["negative"], *fields["segments"].values()):
+                for unit in field["units"] if field else ():
+                    if unit["key"]:
+                        units.setdefault(unit["key"], unit["text"])
+        if method == "PUT":
+            if key not in units:
+                raise _Error(404)
+            text = data.get("text")
+            if not isinstance(text, str) or not 1 <= len(text.strip()) <= 2000:
+                raise _Error(400)
+            with assets.conn:
+                assets.conn.execute("""INSERT INTO prompt_translation(unit_key,target,source_text,text,origin)
+                    VALUES(?,?,?,?,'manual') ON CONFLICT(unit_key,target) DO UPDATE SET text=excluded.text,
+                    source_text=excluded.source_text, origin='manual', model=NULL, updated_at=CURRENT_TIMESTAMP""",
+                                    (key, target, units[key], text.strip()))
+            worker.forget(key)
+            return self.respond(200, dict(text=text.strip(), origin="manual"))
+        keys = list(units)
+        def cached_units():
+            cached = {}
+            for start in range(0, len(keys), 500):
+                chunk = keys[start:start + 500]
+                marks = ",".join("?" for _ in chunk)
+                for k, text, origin in assets.conn.execute(
+                        f"SELECT unit_key,text,origin FROM prompt_translation WHERE target=? AND unit_key IN ({marks})",
+                        (target, *chunk)):
+                    cached[k] = dict(text=text, origin=origin)
+            return cached
+
+        if method == "POST":
+            retry = data.get("retry", False)
+            if type(retry) is not bool:
+                raise _Error(400)
+            cached = cached_units()
+            worker.request(((k, v) for k, v in units.items() if k not in cached), retry=retry)
+        pending, failed = worker.states(keys)
+        cached = cached_units()
+        pending = [k for k in pending if k not in cached]
+        return self.respond(200, dict(target=target, units=cached, pending=pending, failed=failed))
+
     def prompt_removal(self, assets, removal_id, params):
         method = self.command
         conn = assets.conn
@@ -275,7 +362,11 @@ class _Handler(BaseHTTPRequestHandler):
             rows = [r for r in rows if q in r["text"].casefold() or q in r["unit"].casefold()]
             sources = {r["id"]: r for r in assets.rows(
                 "SELECT id, relpath FROM asset WHERE id IN (SELECT asset_id FROM prompt_removal)")}
+            target = self.server.config.translation.target if self.server.config.translation else self.server.config.locale
+            translations = dict(conn.execute("""SELECT DISTINCT t.unit_key,t.text FROM prompt_translation t
+                JOIN prompt_removal r ON r.unit_key=t.unit_key WHERE t.target=?""", (target,)))
             for row in rows:
+                row["translation"] = translations.get(row["unit_key"])
                 row["asset"] = sources.get(row["asset_id"])
             return self.respond(200, rows)
         if method not in (("POST",) if removal_id is None else ("PATCH", "DELETE")):
@@ -738,7 +829,7 @@ class _Handler(BaseHTTPRequestHandler):
                 return self.import_job()
             with closing(db.connect(config.ledger_path)) as conn:
                 params = dict(parse_qsl(query, keep_blank_values=True))
-                if read and api:
+                if read and api and route != "/api/translations":
                     conn.execute("BEGIN")  # Counts, neighbors and rows share one snapshot.
                 if route in ("/api/roots", "/api/fs", "/api/fs/pick") or route.startswith("/api/roots/"):
                     try:
@@ -836,8 +927,10 @@ class _Handler(BaseHTTPRequestHandler):
                     if (self.command == "POST" and not code) or (self.command in ("DELETE", "PATCH") and code):
                         return self.reason(conn, code)
                     raise _Error(404)
+                if route.startswith("/api/translation"):
+                    return self.translation(assets, route, params)
                 if read and route == "/api/meta":
-                    return self.respond(200, dict(assets.meta(config, params), can_manage_roots=not self.management_denial(), newest_backup=backup.newest_backup(config),
+                    return self.respond(200, dict(assets.meta(config, params, self.translation_status(conn)), can_manage_roots=not self.management_denial(), newest_backup=backup.newest_backup(config),
                                                   unresolved=len(reconcile.unresolved(conn))))
                 if read and route == "/api/attributes":
                     rows = assets.rows("""SELECT aa.name,count(DISTINCT aa.asset_id) AS count
@@ -977,6 +1070,8 @@ class _Server(ThreadingHTTPServer):
         if getattr(self, "scan_thread", None):
             self.scan_thread.join()
         self.stop_hashing()
+        if getattr(self, "translator", None):
+            self.translator.stop()
         if getattr(self, "log_file", None):
             self.log_file.close()
 
@@ -1002,6 +1097,14 @@ def create_server(config, *, port=None, picker=library.pick_folder):
     server.pick_lock = threading.Lock()
     server.import_lock = threading.Lock()
     server.import_state = dict(state="idle")
+
+    def log(line):
+        try:
+            print(line, file=server.log_file or sys.stderr)
+        except Exception:
+            pass
+
+    server.translator = Translator(config.translation, lambda: db.connect(config.ledger_path), log)
     server.config = config
     server.hash_thread = None
     server.hashed = 0

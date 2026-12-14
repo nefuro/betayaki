@@ -4,6 +4,7 @@ import * as prefs from '../prefs.js';
 import {reviewComparison} from '../review-comparison.js';
 import {reviewDivider} from '../divider.js';
 import {markGroups} from '../mark-groups.js';
+import {translationView} from '../translations.js';
 import {longVideo, videoLinks} from '../long-video.js';
 import {segmentName} from '../timeline.js';
 import {saveTemplate} from '../templates.js';
@@ -99,6 +100,7 @@ function prompt(title, text, data, context) {
     toggle.setAttribute('aria-pressed', String(!raw.hidden));
   });
   head.append(el('h3', title), toggle, copyButton(text, title), cleanedCopy(data, context, title));
+  context.translations?.checkbox(head);
   section.append(head, chips, raw);
   return section;
 }
@@ -257,8 +259,10 @@ export async function render(container, params, signal) {
     media.src = item.media_url;
     stage.append(media);
   }
-  const comparison = ['clip', 'longform'].includes(item.kind) ? reviewComparison(item, meta.facets, media, stage, signal) : null;
-  const long = item.kind === 'longform' ? longVideo(item, meta, media, stage, signal, comparison.toggle) : null;
+  const view = translationView([item.id], signal, meta.translation);
+  const translations = view?.review;
+  const comparison = ['clip', 'longform'].includes(item.kind) ? reviewComparison(item, meta.facets, media, stage, signal, view) : null;
+  const long = item.kind === 'longform' ? longVideo(item, meta, media, stage, signal, comparison.toggle, translations) : null;
   if (long && requestedSegment != null) {
     media.addEventListener('loadedmetadata', () => long.seekSegment(Number(requestedSegment)), {once: true, signal});
   }
@@ -437,7 +441,7 @@ export async function render(container, params, signal) {
     const title = long && key === 'prompt' ? t('sharedPrompt') : t(key);
     if (recipe[key] || long) {
       const section = recipe[key]
-        ? prompt(title, recipe[key], item.prompt_units[key], {asset: item, field: key, signal})
+        ? prompt(title, recipe[key], item.prompt_units[key], {asset: item, field: key, signal, translations})
         : el('div');
       if (!recipe[key]) section.append(el('h3', title), el('p', t('unknown')));
       section.className = 'review-' + key;
@@ -448,9 +452,10 @@ export async function render(container, params, signal) {
     const text = item.segments[0].prompt;
     const segment = el('section', null, 'review-segment');
     const head = el('div', null, 'row');
-    const context = {asset: item, field: 'segment', segment: item.segments[0].idx, signal};
+    const context = {asset: item, field: 'segment', segment: item.segments[0].idx, signal, translations};
     head.append(el('h3', t('segmentPrompt')), copyButton(text, t('segmentPrompt')),
       cleanedCopy(item.prompt_units.segments[context.segment], context, t('segmentPrompt')));
+    translations?.checkbox(head);
     segment.append(head, promptUnits(item.prompt_units.segments[context.segment], context));
     sections.segment = segment;
   }

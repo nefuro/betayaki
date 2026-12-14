@@ -62,7 +62,7 @@ function differencesText(rows, title) {
   return lines.join('\n');
 }
 
-export function diffPanel(rows, signal) {
+export function diffPanel(rows, signal, translations) {
   const root = el('div', null, 'diff-panel');
   const content = el('section', null, 'diff-content');
   content.tabIndex = 0;
@@ -84,6 +84,7 @@ export function diffPanel(rows, signal) {
   copy.textContent = t('copyDifferences');
   copy.removeAttribute('aria-label');
   heading.append(el('strong', title), unchangedLabel, copy);
+  translations?.checkbox(heading);
   content.setAttribute('aria-label', title);
 
   const sides = el('div', null, 'diff-sides');
@@ -127,7 +128,7 @@ export function diffPanel(rows, signal) {
       const showField = !['prompt', 'negative'].includes(row.section) || row.section === 'segment';
       if (showField) field.append(el('strong', row.field ?? row.label));
       if (row.tags) {
-        const contexts = row.assets.map(asset => ({asset, field: row.section, segment: row.segment?.idx, signal}));
+        const contexts = row.assets.map(asset => ({asset, field: row.section, segment: row.segment?.idx, signal, translations}));
         for (const side of ['left', 'right']) {
           const name = t(side === 'left' ? 'sideUnderReview' : 'sideCompared', {name: row.label});
           const copy = copyButton(row[side], name);
@@ -162,6 +163,10 @@ export function diffPanel(rows, signal) {
     follow.refresh();
   }
 
+  translations?.onChange(() => {
+    for (const node of body.querySelectorAll('.unit[data-key]')) node.refreshTranslation();
+    follow.refresh();
+  }, signal);
   onChange(render, signal);
   prefs.subscribe('showUnchangedDiffFields', value => {
     unchanged.checked = value;

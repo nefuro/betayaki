@@ -69,6 +69,10 @@ Once the ledger contains a track, Browse offers a **Music** kind button. A music
 - Below: a linked source thumbnail initially 264 px high, scaled to fit its column, with a corner handle to resize it and double-click to reset and small thumbnails for derived assets, the verdict history, and a collapsed raw record.
 - The next asset in the queue is preloaded.
 
+## Prompt translations
+
+Switch on **Show translation** in a prompt or segment heading to display each translation below its original. Differences has a separate checkbox. Waiting units show an ellipsis. Failed units offer Retry. Focus a unit and press E to edit its translation or retry a failure. Shift+E restores machine translation for an edited unit. The icons beside each translation offer the same actions. Enter saves, Shift+Enter inserts a line break and Escape cancels. Edited translations offer **Use machine translation**. Copy controls use the original text.
+
 ## Long video
 
 The review layout with a timeline under the player: one block per segment, width proportional to duration, labelled with its first facet values; the block under the playhead is outlined in `--accent`. Clicking a block seeks. The right panel shows the shared prompt once, then a full-width list below the information columns, limited to 40% of the viewport height, showing segments with their time ranges, facets, seeds, clip links and prompts. The playing segment has an accent bar and a highlighted heading. With Follow playback enabled, the list scrolls to each new segment. Scrolling manually pauses following until the next segment. Go to current segment jumps there even with following disabled. The Differences panel opens at the top, marks the first segment in place, then follows segment changes the same way and has a Copy button on each side of each prompt row. Marks are attached to the segment under the playhead, shown as a tick in their polarity colour on that block. `Space` plays and pauses, `,` and `.` step to the previous and next segment.

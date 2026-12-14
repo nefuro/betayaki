@@ -400,7 +400,7 @@ class Assets:
     def saved_filters(self):
         return self.rows("SELECT * FROM saved_filter ORDER BY position")
 
-    def meta(self, config, query):
+    def meta(self, config, query, translation=None):
         kinds = ("still", "clip", "longform", "track")
         counts = dict.fromkeys(kinds, 0)
         counts.update(self.conn.execute("SELECT kind,count(*) FROM asset GROUP BY kind"))
@@ -419,7 +419,8 @@ class Assets:
                             f"WHERE {where} AND a.folder!='' GROUP BY a.folder", *args)
         folders.sort(key=lambda row: folder_sort_key(row["folder"]))
         present, args = self.present()
-        return dict(filters=self.saved_filters(), query=canonical_query(query), folders=folders,
+        return dict(translation={k: translation[k] for k in ("configured", "target", "host", "cached")} if translation else {},
+                    filters=self.saved_filters(), query=canonical_query(query), folders=folders,
                     locale=config.locale, facets=config.facets, roots=[r.name for r in config.roots],
                     subjects=[r[0] for r in self.conn.execute("SELECT DISTINCT subject FROM asset ORDER BY subject")],
                     music=vocabulary("music"), **vocabulary("visual"),

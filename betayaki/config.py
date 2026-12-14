@@ -1,9 +1,11 @@
 """Load the local TOML configuration."""
+import ipaddress
 import os
 import sys
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlsplit
 
 
 @dataclass(frozen=True)
@@ -26,6 +28,16 @@ class Server:
 
 
 @dataclass(frozen=True)
+class Translation:
+    base_url: str
+    model: str
+    api_key_env: str = ""
+    target: str = "en"
+    requests_per_minute: int = 20
+    batch_units: int = 20
+
+
+@dataclass(frozen=True)
 class Config:
     locale: str
     min_samples: int
@@ -39,6 +51,8 @@ class Config:
     backups_keep: int = 10
     log_path: Path | None = None
     music_mark_categories: dict[str, tuple[str, ...]] = field(default_factory=dict)
+
+    translation: Translation | None = None
 
     def rules(self, domain):
         return self.music_mark_categories if domain == "music" else self.mark_categories
@@ -67,6 +81,40 @@ def _strings(table, key, default):
     if not all(isinstance(item, str) for item in values):
         raise ValueError(f"{key} must contain strings")
     return tuple(values)
+
+
+def _translation(table, locale):
+    url = _get(table, "base_url", "").strip()
+    if not url:
+        return None
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname
+        parts.port  # Validate an explicit port before the worker uses the URL.
+        local = host == "localhost"
+        if host and not local:
+            try:
+                address = ipaddress.ip_address(host)
+                if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
+                    address = address.ipv4_mapped
+                private = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7")
+                local = address.is_loopback or any(address in ipaddress.ip_network(net) for net in private)
+            except ValueError:
+                pass
+        if (not host or parts.username is not None or "?" in url or "#" in url
+                or parts.scheme != "https" and not (parts.scheme == "http" and local)):
+            raise ValueError
+    except ValueError:
+        raise ValueError("translation.base_url must be HTTPS or a local HTTP endpoint") from None
+    model = _get(table, "model", "").strip()
+    target = _get(table, "target", locale).strip()
+    rate = _get(table, "requests_per_minute", 20)
+    batch = _get(table, "batch_units", 20)
+    if not model or not 1 <= len(target) <= 40:
+        raise ValueError("translation.model or translation.target is empty or invalid")
+    if not 1 <= rate <= 600 or not 1 <= batch <= 50:
+        raise ValueError("translation rate or batch size is out of range")
+    return Translation(url.rstrip("/"), model, _get(table, "api_key_env", ""), target, rate, batch)
 
 
 def load(path: str | Path | None = None) -> Config:
@@ -123,5 +171,6 @@ def load(path: str | Path | None = None) -> Config:
         path.parent / _get(data, "importers_path", "importers"),
         {name: _strings(categories, name, []) for name in categories}, keep,
         path.parent / _get(data, "log_path", "") if "log_path" in data else None,
+        translation=_translation(_get(data, "translation", {}), locale),
         music_mark_categories={name: _strings(music, name, []) for name in music},
     )

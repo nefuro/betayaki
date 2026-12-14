@@ -4,7 +4,7 @@ import {t} from './i18n.js';
 import {button, copyButton, el, link, number, reviewLink} from './ui.js';
 import {facetKeys, segmentName, timeline} from './timeline.js';
 
-export function longVideo(item, meta, media, stage, signal, toggle) {
+export function longVideo(item, meta, media, stage, signal, toggle, translations) {
   const info = el('section', null, 'review-segment');
   const list = el('div', null, 'segment-list');
   const follow = followScroll(list, {
@@ -15,6 +15,7 @@ export function longVideo(item, meta, media, stage, signal, toggle) {
   if (item.segments.length) {
     const header = el('div', null, 'row');
     header.append(el('h3', t('segment')), follow.controls);
+    translations?.checkbox(header);
     info.append(header, list);
   } else {
     info.append(el('h3', t('segmentUnknown')));
@@ -34,13 +35,14 @@ export function longVideo(item, meta, media, stage, signal, toggle) {
     row(t('clip'), s.clip ? link(s.clip.relpath, reviewLink({}, s.clip.id)) : null);
     const prompt = el('div', null, 'row');
     prompt.append(el('strong', t('segmentPrompt')));
-    const context = {asset: item, field: 'segment', segment: s.idx, signal};
+    const context = {asset: item, field: 'segment', segment: s.idx, signal, translations};
     const name = t('segmentPromptOf', {segment: segmentName(s.idx)});
     if (s.prompt) prompt.append(copyButton(s.prompt, name), cleanedCopy(item.prompt_units.segments[s.idx], context, name));
     entry.append(heading, details, prompt, s.prompt ? promptUnits(item.prompt_units.segments[s.idx], context) : el('p', t('unknown')));
     list.append(entry);
     return heading;
   });
+  translations?.onChange(() => follow.refresh(), signal);
   function show(span) {
     follow.setCurrent(span?.segment.idx ?? null);
   }
