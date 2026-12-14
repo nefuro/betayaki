@@ -1,4 +1,12 @@
 {
+  "copyNamed": "Copy: {name}",
+  "sideUnderReview": "{name}, under review",
+  "sideCompared": "{name}, compared",
+  "segmentPromptOf": "{segment} prompt",
+  "followPlayback": "Follow playback",
+  "followPlaybackHint": "Scroll prompt lists to the segment being played.",
+  "currentSegment": "Go to current segment",
+  "promptGroup": "Prompts",
   "pinHint": "Shift + a mark's key, or Shift + click, pins the mark to the playhead.",
   "pins": "Pinned marks",
   "removePin": "Remove the pin at {time}",

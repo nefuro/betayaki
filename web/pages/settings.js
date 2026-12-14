@@ -8,7 +8,7 @@ export function render(container, params, signal) {
   container.className = 'settings-page';
   container.append(el('h1', t('settingsPage')));
   libraryFolders(container, signal);
-  for (const group of ['comparisonGroup', 'layoutGroup', 'browse']) {
+  for (const group of ['comparisonGroup', 'promptGroup', 'layoutGroup', 'browse']) {
     const section = el('section');
     section.append(el('h2', t(group)));
     for (const [key, spec] of Object.entries(definitions)) {

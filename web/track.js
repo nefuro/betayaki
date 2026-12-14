@@ -1,5 +1,5 @@
 import {t} from './i18n.js';
-import {button, clock, el, icon, number, toast} from './ui.js';
+import {button, copyButton, clock, el, icon, number, toast} from './ui.js';
 import {draw, loadPeaks} from './waveform.js';
 
 export function trackStage(item, stage, signal, hooks = {}) {
@@ -186,14 +186,7 @@ export function trackStage(item, stage, signal, hooks = {}) {
   const lyrics = item.recipe?.lyrics;
   if (lyrics) {
     const section = el('section', null, 'track-lyrics');
-    const copy = button(t('copy'), async () => {
-      try {
-        await navigator.clipboard.writeText(lyrics);
-        toast(t('copied'));
-      } catch {
-        toast(t('copyFailed'));
-      }
-    });
+    const copy = copyButton(lyrics, t('lyrics'));
     const pre = el('pre');
     for (const line of lyrics.split('\n')) {
       if (pre.childNodes.length) pre.append('\n');

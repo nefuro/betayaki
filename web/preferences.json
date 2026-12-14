@@ -1,4 +1,11 @@
 {
+  "promptFollowPlayback": {
+    "group": "promptGroup",
+    "type": "boolean",
+    "default": true,
+    "label": "followPlayback",
+    "description": "followPlaybackHint"
+  },
   "compareArrangement": {
     "group": "comparisonGroup",
     "type": "choice",

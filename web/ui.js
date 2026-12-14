@@ -73,6 +73,39 @@ export function button(text, action, key) {
   return node;
 }
 
+export async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    let field, previous;
+    try {
+      previous = document.activeElement;
+      field = el('textarea');
+      field.value = text;
+      field.style.position = 'fixed';
+      field.style.opacity = '0';
+      document.body.append(field);
+      field.select();
+      return document.execCommand('copy');
+    } catch {
+      return false;
+    } finally {
+      field?.remove();
+      previous?.focus?.({preventScroll: true});
+    }
+  }
+}
+
+export function copyButton(source, name) {
+  const copy = button(t('copy'), async () => {
+    const text = typeof source === 'function' ? source() : source;
+    if (text) toast(t(await copyText(text) ? 'copied' : 'copyFailed'));
+  });
+  copy.setAttribute('aria-label', t('copyNamed', {name}));
+  return copy;
+}
+
 export function deleteControl(label, confirmation, remove, iconTitle) {
   const control = el('span', null, 'delete-control');
   let timer;

@@ -2,7 +2,7 @@ import {comparisonLayout, diffPanel} from './diff-panel.js';
 import {positionLabel} from './player-position.js';
 import {t} from './i18n.js';
 import {button, el, icon, number, toast} from './ui.js';
-import {timeline} from './timeline.js';
+import {intervals, spanAt, timeline} from './timeline.js';
 
 export function transport(container, items, facets, signal, rows, review = null) {
   const sides = review?.sides ?? el('div', null, 'compare-players');
@@ -16,12 +16,13 @@ export function transport(container, items, facets, signal, rows, review = null)
   let playing = false;
   let animation = 0;
   let position = review?.media.currentTime ?? 0;
+  let spans = [];
   let extent = 0;
   const area = review?.rail.parentElement ?? el('div', null, 'player-area');
   const rail = review?.rail ?? el('div', null, 'player-rail');
   const headings = el('div', null, 'comparison-headings');
   const panel = diffPanel(rows, signal);
-  rail.append(panel);
+  rail.append(panel.element);
   if (!review) { area.append(sides, rail); container.append(area); }
   area.before(headings);
   const sounds = [];
@@ -75,22 +76,24 @@ export function transport(container, items, facets, signal, rows, review = null)
     sounds[index].textContent = players[index].muted ? t('unmute') : t('mute');
   }
 
-  comparisonLayout(area, sides, panel, items, players, signal);
+  comparisonLayout(area, sides, panel.element, items, players, signal);
   signal.addEventListener('abort', () => {
     headings.remove();
-    panel.remove();
+    panel.element.remove();
   }, {once: true});
   const tracks = review ? [] : items.map(item => timeline(item, facets, move));
   function duration(i) {
     return Number.isFinite(players[i].duration) ? players[i].duration : (items[i].duration_s || tracks[i]?.duration || 0);
   }
   function paint() {
+    panel.setSegment(spanAt(spans, position)?.segment.idx ?? null);
     seek.value = position;
     readout.value = t('playTime', {time: number(Math.round(position * 10) / 10), total: number(extent)});
     tracks.forEach(track => track.update(position));
   }
   function layout() {
     extent = review ? duration(0) : Math.max(...players.map((_, i) => duration(i)));
+    spans = intervals(items[0].segments, duration(0));
     seek.max = extent;
     tracks.forEach((track, i) => track.layout(duration(i), extent));
     paint();

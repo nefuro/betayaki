@@ -19,6 +19,35 @@ class AlignmentTests(unittest.TestCase):
         )
         return json.loads(result.stdout)
 
+    def test_copy_text(self):
+        result = self.run_node("""import {copyText} from './web/ui.js';
+            const calls = [];
+            const clipboard = {writeText: async value => calls.push(value)};
+            Object.defineProperty(globalThis, 'navigator', {value: {clipboard}});
+            const first = await copyText('x');
+            delete navigator.clipboard;
+            const field = {style: {}, select() {}, remove() { calls.push('removed'); }};
+            globalThis.document = {createElement: () => field, body: {append() {}}, execCommand: () => true};
+            const second = await copyText('x');
+            navigator.clipboard = {async writeText() { throw new Error('Denied'); }};
+            const rejected = await copyText('x');
+            document.execCommand = () => false;
+            console.log(JSON.stringify([first, second, rejected, await copyText('x'), calls]));""")
+        self.assertEqual(result, [True, True, True, False, ["x", "removed", "removed", "removed"]])
+
+    def test_manual_scroll(self):
+        result = self.run_node("""globalThis.window = {addEventListener() {}};
+            const {isManualScroll} = await import('./web/follow-scroll.js');
+            console.log(JSON.stringify([[100, 100], [100.5, 100], [140, 100], [0, null]]
+              .map(pair => isManualScroll(...pair))));""")
+        self.assertEqual(result, [False, False, True, True])
+
+    def test_span_boundaries(self):
+        result = self.run_node("""import {intervals, spanAt} from './web/timeline.js';
+            const spans = intervals([{idx: 0, start_s: 0, end_s: 2}, {idx: 1, start_s: 2, end_s: 5}], 5);
+            console.log(JSON.stringify([0, 2, 5, 6].map(t => spanAt(spans, t)?.segment.idx)));""")
+        self.assertEqual(result, [0, 1, 1, None])
+
     def test_clock(self):
         self.assertEqual(self.run_node("""import {clock} from './web/ui.js';
             console.log(JSON.stringify([0, 59.9, 75, 3600].map(clock)));"""), ["0:00", "0:59", "1:15", "60:00"])

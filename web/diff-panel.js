@@ -1,10 +1,11 @@
+import {followScroll} from './follow-scroll.js';
 import * as prefs from './prefs.js';
 import {panelDivider} from './divider.js';
 import {comparisonArrangement, positionLabel} from './player-position.js';
 import {t} from './i18n.js';
 import {segmentName} from './timeline.js';
 import {alignTags} from './comparison-diff.js';
-import {button, el, toast} from './ui.js';
+import {button, copyButton, el} from './ui.js';
 
 function rowDiffers(row) {
   if (row.tags) return row.tags.some(side => side.some(tag => tag.mark));
@@ -21,7 +22,7 @@ function segmentHeading(segment) {
   return segmentName(segment.idx) + ' · ' + start + '–' + end + ' s';
 }
 
-function copyText(rows, title) {
+function differencesText(rows, title) {
   const lines = [title, '− ' + t('underReview') + ' · + ' + t('compared')];
   let section, segment;
   for (const row of rows) {
@@ -62,11 +63,13 @@ function copyText(rows, title) {
 export function diffPanel(rows, signal) {
   const root = el('div', null, 'diff-panel');
   const content = el('section', null, 'diff-content');
+  content.tabIndex = 0;
   const differing = rows.filter(rowDiffers);
   const title = t('differences') + ' (' + differing.length + ')';
   const toggle = button(title, () => {
     const open = root.classList.toggle('expanded');
     toggle.setAttribute('aria-expanded', String(open));
+    if (open) follow.refresh();
   });
   toggle.className = 'diff-toggle';
   toggle.setAttribute('aria-expanded', 'false');
@@ -78,14 +81,8 @@ export function diffPanel(rows, signal) {
   unchangedLabel.append(unchanged, ' ', t('showUnchangedDiffFields'));
 
   const heading = el('div', null, 'diff-heading');
-  const copy = button(t('copyDifferences'), async () => {
-    try {
-      await navigator.clipboard.writeText(copyText(rows, title));
-      toast(t('copied'));
-    } catch {
-      toast(t('copyFailed'));
-    }
-  });
+  const copy = copyButton(() => differencesText(rows, title), title);
+  copy.textContent = t('copyDifferences');
   heading.append(el('strong', title), unchangedLabel, copy);
   content.setAttribute('aria-label', title);
 
@@ -97,9 +94,15 @@ export function diffPanel(rows, signal) {
   sides.append(left, right);
 
   const body = el('div', null, 'diff-grid');
+  const follow = followScroll(content, {
+    find: idx => body.querySelector('.diff-segment[data-segment="' + idx + '"]'),
+    offset: () => parseFloat(getComputedStyle(content).paddingTop) + sides.offsetHeight + 4,
+    signal,
+  });
+  heading.append(follow.controls);
   function render() {
     body.replaceChildren();
-    let section, segment;
+    let section, segment, group;
     for (const row of rows) {
       if (!rowDiffers(row) && !unchanged.checked) continue;
       if (row.section !== section) {
@@ -108,14 +111,25 @@ export function diffPanel(rows, signal) {
       }
       if (row.segment && row.segment.idx !== segment) {
         segment = row.segment.idx;
-        body.append(el('h4', segmentHeading(row.segment), 'diff-span'));
+        group = el('div', null, 'diff-segment');
+        group.dataset.segment = segment;
+        body.append(group);
+        group.append(el('h4', segmentHeading(row.segment), 'diff-span'));
       }
 
       const field = el('div', null, 'diff-field');
-      body.append(field);
+      (row.segment ? group : body).append(field);
       const showField = !['prompt', 'negative'].includes(row.section) || row.section === 'segment';
       if (showField) field.append(el('strong', row.field ?? row.label));
       if (row.tags) {
+        for (const side of ['left', 'right']) {
+          const name = t(side === 'left' ? 'sideUnderReview' : 'sideCompared', {name: row.label});
+          const copy = copyButton(row[side], name);
+          copy.disabled = !row[side];
+          const cell = el('div', null, 'diff-cell ' + side + ' diff-copy');
+          cell.append(copy);
+          field.append(cell);
+        }
         for (const [leftCell, rightCell] of alignTags(row.left, row.right)) {
           for (const [cell, side] of [[leftCell, 'left'], [rightCell, 'right']]) {
             const mark = cell?.mark ?? '';
@@ -134,6 +148,7 @@ export function diffPanel(rows, signal) {
       }
     }
     if (!body.children.length) body.append(el('p', t('noPanelDifferences'), 'diff-span'));
+    follow.refresh();
   }
 
   unchanged.onchange = () => prefs.set('showUnchangedDiffFields', unchanged.checked);
@@ -144,7 +159,7 @@ export function diffPanel(rows, signal) {
   render();
   content.append(heading, sides, body);
   root.append(toggle, content);
-  return root;
+  return {element: root, setSegment: follow.setCurrent};
 }
 
 export function comparisonLayout(area, sides, panel, items, players, signal) {

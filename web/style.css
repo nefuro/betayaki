@@ -330,6 +330,16 @@ body:has(.compare-players.portrait-pair) .position-label > :last-child { display
 .diff-content { display: block; overflow: auto; overflow-wrap: anywhere; background: var(--surface); padding: var(--sm); }
 .diff-heading { display: flex; flex-wrap: wrap; gap: var(--xs); align-items: center; }
 .diff-content :is(h3,h4) { font-size: inherit; margin: var(--sm) 0 var(--xs); }
+.segment-list { max-height: 60dvh; overflow-y: auto; scrollbar-width: thin; }
+.segment-entry { padding-inline-start: var(--xs); margin-block: var(--sm); }
+.segment-entry[aria-current=true] { box-shadow: inset 2px 0 var(--accent); }
+.segment-entry[aria-current=true] > h4 { color: var(--accent); }
+.segment-prompt { white-space: pre-wrap; margin: 0; }
+.diff-segment { padding-inline-start: var(--xs); }
+.diff-segment[aria-current=true] { box-shadow: inset 2px 0 var(--accent); }
+.diff-segment[aria-current=true] > h4 { color: var(--accent); }
+.follow-controls { display: inline-flex; gap: var(--xs); align-items: center; }
+.diff-copy button { font-size: var(--label); }
 .diff-field {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
