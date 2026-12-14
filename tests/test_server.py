@@ -1347,6 +1347,7 @@ class LocaleTest(unittest.TestCase):
         en, ja = (json.loads((web / "locales" / f"{lang}.json").read_text(encoding="utf-8"))
                   for lang in ("en", "ja"))
         self.assertEqual(en.keys(), ja.keys())
+        self.assertTrue({"filterSaved", "filterActions", "removeFromBar"} <= en.keys())
         self.assertTrue({"track", "lyrics", "requestedLength", "markDomain", "visualMarks"} <= en.keys())
         for source in web.rglob("*.js"):
             keys = re.findall(r"""\bt\(['"]([^'"]+)['"]""", source.read_text(encoding="utf-8"))
