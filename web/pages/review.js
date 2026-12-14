@@ -442,13 +442,13 @@ export async function render(container, params, signal) {
       section.className = 'review-' + key;
       sections[key] = section;
     }
-    if (long && key === 'prompt') sections.segment = long.info;
   }
   if (item.kind === 'clip' && item.segments[0]?.prompt) {
     const text = item.segments[0].prompt;
     const segment = el('section', null, 'review-segment');
-    segment.append(el('h3', t('segmentPrompt')), copyButton(text, t('segmentPrompt')),
-      el('p', text, 'segment-prompt'));
+    const head = el('div', null, 'row');
+    head.append(el('h3', t('segmentPrompt')), copyButton(text, t('segmentPrompt')));
+    segment.append(head, el('p', text, 'segment-prompt'));
     sections.segment = segment;
   }
   const related = el('div', null, 'review-related');
@@ -507,6 +507,7 @@ export async function render(container, params, signal) {
   raw.append(el('summary', t('raw')), copyButton(text, t('raw')), el('pre', text));
   sections.raw = raw;
   arrangeInfo(info, sections, signal);
+  if (long) panel.append(long.info);
   comparison?.automatic();
   if (item.kind === 'longform' && item.segments.length) panel.append(saveTemplate(item.id));
   container.append(stage, reviewDivider(container, signal), panel);

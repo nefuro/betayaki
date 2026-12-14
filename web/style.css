@@ -130,7 +130,7 @@ dl { display: grid; grid-template-columns: max-content minmax(0,1fr); gap: var(-
 dd { margin: 0; }
 .panel h2, .panel h3 { margin: var(--md) 0 var(--xs); }
 .panel section { margin: var(--md) 0; }
-.row h3 { flex: 1; }
+.row h3 { flex: 1 1 auto; }
 .strip { display: flex; gap: var(--xs); overflow-x: auto; }
 .strip a { width: var(--bar); height: var(--bar); flex: none; background: var(--surface-2); }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -328,9 +328,9 @@ body:has(.compare-players.portrait-pair) .position-label > :last-child { display
 .diff-panel { order: 1; }
 .diff-panel, .diff-content { min-height: 0; flex: 1; display: flex; flex-direction: column; }
 .diff-content { display: block; overflow: auto; overflow-wrap: anywhere; background: var(--surface); padding: var(--sm); }
-.diff-heading { display: flex; flex-wrap: wrap; gap: var(--xs); align-items: center; }
+.diff-heading { padding: var(--xs) var(--sm); display: flex; flex-wrap: wrap; gap: var(--xs); align-items: center; }
 .diff-content :is(h3,h4) { font-size: inherit; margin: var(--sm) 0 var(--xs); }
-.segment-list { max-height: 60dvh; overflow-y: auto; scrollbar-width: thin; }
+.segment-list { max-height: 40dvh; overflow-y: auto; scrollbar-width: thin; }
 .segment-entry { padding-inline-start: var(--xs); margin-block: var(--sm); }
 .segment-entry[aria-current=true] { box-shadow: inset 2px 0 var(--accent); }
 .segment-entry[aria-current=true] > h4 { color: var(--accent); }
@@ -369,7 +369,7 @@ body:has(.compare-players.portrait-pair) .position-label > :last-child { display
 .player-area.collapsed .compare-players { grid-column: 1; }
 .player-area.collapsed .player-rail { grid-row: 2; }
 .collapsed .diff-toggle { display: block; }
-.collapsed .diff-panel:not(.expanded) .diff-content { display: none; }
+.collapsed .diff-panel:not(.expanded) :is(.diff-heading, .diff-content) { display: none; }
 .collapsed .diff-panel.expanded { position: absolute; inset: 0; z-index: 1; background: var(--surface); }
 @media (max-width: 899px) {
   .stage:has(.review-players.compare-players) { height: min(78dvh, 40rem); }

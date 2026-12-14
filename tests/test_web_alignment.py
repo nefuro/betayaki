@@ -42,6 +42,74 @@ class AlignmentTests(unittest.TestCase):
               .map(pair => isManualScroll(...pair))));""")
         self.assertEqual(result, [False, False, True, True])
 
+    def test_follow_scroll(self):
+        result = self.run_node("""import assert from 'node:assert/strict';
+            import {language} from './web/i18n.js';
+            class Element extends EventTarget {
+              children = [];
+              attributes = new Map();
+              append(...nodes) { this.children.push(...nodes); }
+              setAttribute(key, value) { this.attributes.set(key, value); }
+              removeAttribute(key) { this.attributes.delete(key); }
+            }
+            globalThis.window = new EventTarget();
+            globalThis.document = {documentElement: {}, createElement: () => new Element()};
+            globalThis.fetch = async () => ({json: async () => ({})});
+            let resize;
+            globalThis.ResizeObserver = class {
+              constructor(callback) { resize = callback; }
+              observe() {}
+              disconnect() {}
+            };
+            await language('en');
+            const {followScroll} = await import('./web/follow-scroll.js');
+            const container = Object.assign(new Element(), {clientWidth: 240, clientHeight: 100, scrollTop: 0});
+            container.getBoundingClientRect = () => ({top: 50});
+            function group(y) {
+              const node = new Element();
+              node.getBoundingClientRect = () => ({top: 50 + y - container.scrollTop});
+              return node;
+            }
+            const groups = [group(200), group(400)];
+            const follow = followScroll(container, {find: id => groups[id], offset: () => 20,
+              deferFirst: true, signal: new AbortController().signal});
+            resize();
+            follow.setCurrent(0);
+            assert.equal(groups[0].attributes.get('aria-current'), 'true');
+            follow.refresh();
+            const prefs = await import('./web/prefs.js');
+            prefs.set('promptFollowPlayback', false);
+            prefs.set('promptFollowPlayback', true);
+            assert.equal(container.scrollTop, 0);
+            follow.setCurrent(1);
+            assert.equal(container.scrollTop, 380);
+            container.dispatchEvent(new Event('scroll'));
+            const old = groups[1];
+            groups[1] = group(430);
+            follow.refresh();
+            assert.equal(old.attributes.size, 0);
+            assert.equal(groups[1].attributes.get('aria-current'), 'true');
+            assert.equal(container.scrollTop, 410);
+            container.scrollTop = 100;
+            container.dispatchEvent(new Event('scroll'));
+            follow.refresh();
+            assert.equal(container.scrollTop, 100);
+            follow.controls.children[1].onclick();
+            assert.equal(container.scrollTop, 410);
+            container.scrollTop = 90;
+            container.dispatchEvent(new Event('scroll'));
+            follow.setCurrent(0);
+            assert.equal(container.scrollTop, 180);
+            container.clientHeight = 0;
+            resize();
+            follow.setCurrent(1);
+            assert.equal(container.scrollTop, 180);
+            container.clientHeight = 120;
+            resize();
+            assert.equal(container.scrollTop, 410);
+            console.log(true);""")
+        self.assertTrue(result)
+
     def test_span_boundaries(self):
         result = self.run_node("""import {intervals, spanAt} from './web/timeline.js';
             const spans = intervals([{idx: 0, start_s: 0, end_s: 2}, {idx: 1, start_s: 2, end_s: 5}], 5);

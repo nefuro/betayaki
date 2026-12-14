@@ -83,6 +83,9 @@ export async function copyText(text) {
       previous = document.activeElement;
       field = el('textarea');
       field.value = text;
+      field.readOnly = true;
+      field.style.top = '0';
+      field.style.left = '0';
       field.style.position = 'fixed';
       field.style.opacity = '0';
       document.body.append(field);
@@ -104,6 +107,24 @@ export function copyButton(source, name) {
   });
   copy.setAttribute('aria-label', t('copyNamed', {name}));
   return copy;
+}
+
+// A pointer toggle should return keyboard shortcuts to the page.
+export function preferenceCheckbox(text, checked, change) {
+  const label = el('label');
+  const input = el('input');
+  input.type = 'checkbox';
+  input.checked = checked;
+  let pointer = false;
+  label.onpointerdown = () => { pointer = true; };
+  label.onkeydown = () => { pointer = false; };
+  input.onchange = () => {
+    change(input.checked);
+    if (pointer) input.blur();
+    pointer = false;
+  };
+  label.append(input, ' ', text);
+  return {label, input};
 }
 
 export function deleteControl(label, confirmation, remove, iconTitle) {

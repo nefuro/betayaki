@@ -5,7 +5,7 @@ import {comparisonArrangement, positionLabel} from './player-position.js';
 import {t} from './i18n.js';
 import {segmentName} from './timeline.js';
 import {alignTags} from './comparison-diff.js';
-import {button, copyButton, el} from './ui.js';
+import {button, copyButton, el, preferenceCheckbox} from './ui.js';
 
 function rowDiffers(row) {
   if (row.tags) return row.tags.some(side => side.some(tag => tag.mark));
@@ -69,20 +69,18 @@ export function diffPanel(rows, signal) {
   const toggle = button(title, () => {
     const open = root.classList.toggle('expanded');
     toggle.setAttribute('aria-expanded', String(open));
-    if (open) follow.refresh();
   });
   toggle.className = 'diff-toggle';
   toggle.setAttribute('aria-expanded', 'false');
 
-  const unchanged = el('input');
-  unchanged.type = 'checkbox';
-  unchanged.checked = prefs.get('showUnchangedDiffFields');
-  const unchangedLabel = el('label');
-  unchangedLabel.append(unchanged, ' ', t('showUnchangedDiffFields'));
+  const {label: unchangedLabel, input: unchanged} = preferenceCheckbox(
+    t('showUnchangedDiffFields'), prefs.get('showUnchangedDiffFields'),
+    value => prefs.set('showUnchangedDiffFields', value));
 
   const heading = el('div', null, 'diff-heading');
   const copy = copyButton(() => differencesText(rows, title), title);
   copy.textContent = t('copyDifferences');
+  copy.removeAttribute('aria-label');
   heading.append(el('strong', title), unchangedLabel, copy);
   content.setAttribute('aria-label', title);
 
@@ -96,6 +94,8 @@ export function diffPanel(rows, signal) {
   const body = el('div', null, 'diff-grid');
   const follow = followScroll(content, {
     find: idx => body.querySelector('.diff-segment[data-segment="' + idx + '"]'),
+    name: t('differences'),
+    deferFirst: true,
     offset: () => parseFloat(getComputedStyle(content).paddingTop) + sides.offsetHeight + 4,
     signal,
   });
@@ -151,14 +151,13 @@ export function diffPanel(rows, signal) {
     follow.refresh();
   }
 
-  unchanged.onchange = () => prefs.set('showUnchangedDiffFields', unchanged.checked);
   prefs.subscribe('showUnchangedDiffFields', value => {
     unchanged.checked = value;
     render();
   }, signal);
   render();
-  content.append(heading, sides, body);
-  root.append(toggle, content);
+  content.append(sides, body);
+  root.append(toggle, heading, content);
   return {element: root, setSegment: follow.setCurrent};
 }
 

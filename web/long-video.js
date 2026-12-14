@@ -8,6 +8,7 @@ export function longVideo(item, meta, media, stage, signal, toggle) {
   const list = el('div', null, 'segment-list');
   const follow = followScroll(list, {
     find: idx => list.querySelector('[data-segment="' + idx + '"]'),
+    name: t('segment'),
     signal,
   });
   if (item.segments.length) {
@@ -31,8 +32,8 @@ export function longVideo(item, meta, media, stage, signal, toggle) {
     row(t('seed'), s.seed);
     row(t('clip'), s.clip ? link(s.clip.relpath, reviewLink({}, s.clip.id)) : null);
     const prompt = el('div', null, 'row');
-    prompt.append(el('strong', t('segmentPrompt')),
-      copyButton(s.prompt, t('segmentPromptOf', {segment: segmentName(s.idx)})));
+    prompt.append(el('strong', t('segmentPrompt')));
+    if (s.prompt) prompt.append(copyButton(s.prompt, t('segmentPromptOf', {segment: segmentName(s.idx)})));
     entry.append(heading, details, prompt, el('p', s.prompt || t('unknown'), 'segment-prompt'));
     list.append(entry);
     return heading;
