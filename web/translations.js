@@ -3,8 +3,8 @@ import {t} from './i18n.js';
 import * as prefs from './prefs.js';
 import {preferenceCheckbox} from './ui.js';
 
-export function translationFeed(assetIds, signal) {
-  let result = {units: {}, pending: [], failed: {}};
+export function translationFeed(assetIds, signal, previous) {
+  let result = previous ?? {units: {}, pending: [], failed: {}};
   let session;
   let loading = false;
   let unavailable = false;
@@ -17,7 +17,7 @@ export function translationFeed(assetIds, signal) {
     loading = false;
     notify();
   }
-  signal.addEventListener('abort', stop, {once: true});
+  signal.addEventListener('abort', () => session?.abort(), {once: true});
   async function run(retry) {
     session?.abort();
     if (signal.aborted) return;
@@ -65,6 +65,7 @@ export function translationFeed(assetIds, signal) {
   }
   return {
     get target() { return result.target; },
+    get snapshot() { return result; },
     state(key) {
       if (result.units[key]) return {status: 'done', ...result.units[key]};
       if (result.failed[key]) return {status: 'failed', reason: result.failed[key]};
@@ -98,7 +99,7 @@ export function translationView(ids, signal, status) {
   function update() {
     active?.abort();
     active = new AbortController();
-    feed = translationFeed(assets, active.signal);
+    feed = translationFeed(assets, active.signal, feed?.snapshot);
     feed.onChange(() => views.forEach(view => view.notify()));
     if (assets.length && [...views].some(view => view.enabled())) feed.start();
     else views.forEach(view => view.notify());
@@ -109,14 +110,19 @@ export function translationView(ids, signal, status) {
       get target() { return feed.target || status.target; },
       enabled: () => prefs.get(pref),
       state: key => prefs.get(pref) ? feed.state(key) : {status: 'none'},
-      onChange: fn => listeners.add(fn),
+      onChange(fn, scope = lifetime) {
+        if (scope.aborted) return;
+        listeners.add(fn);
+        scope.addEventListener('abort', () => listeners.delete(fn), {once: true});
+      },
       notify: () => listeners.forEach(fn => fn()),
       retry: () => feed.retry(),
       save: (...args) => feed.save(...args),
       revert: key => feed.revert(key),
       checkbox(head) {
-        const {label, input} = preferenceCheckbox(t('showTranslation'), prefs.get(pref), value => prefs.set(pref, value));
-        label.title = status.host ? t('translationSendsTo', {host: status.host}) : t('translationCached');
+        const caption = status.configured ? t('showTranslationHost', {host: status.host}) : t('showTranslation');
+        const {label, input} = preferenceCheckbox(caption, prefs.get(pref), value => prefs.set(pref, value));
+        label.title = status.configured ? t('translationSendsTo', {host: status.host}) : t('translationCached');
         prefs.subscribe(pref, value => { input.checked = value; }, lifetime);
         head.append(label);
       },

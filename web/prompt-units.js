@@ -27,16 +27,29 @@ function showError(error) {
   toast(t(error.reason || 'error'));
 }
 
+function translationControl(symbol, label, action, className) {
+  const control = button(symbol, action);
+  control.title = label;
+  control.setAttribute('aria-label', label);
+  control.className = 'translation-control ' + className;
+  control.tabIndex = -1;
+  return control;
+}
+
 function translationLine(node, unit, context) {
   const feed = context.translations;
   const old = node.querySelector('.unit-translation');
   if (old?.querySelector('textarea') && feed?.enabled()) return;
-  old?.remove();
   if (!feed) return;
   const state = feed.state(unit.key);
+  const previous = old?.translationState;
+  if (previous && old.lang === feed.target && previous.status === state.status && previous.text === state.text
+      && previous.origin === state.origin && previous.reason === state.reason) return;
+  old?.remove();
   if (state.status === 'none') return;
   const line = el('div', null, 'unit-translation');
   line.lang = feed.target;
+  line.translationState = state;
   node.append(line);
   if (state.status === 'pending') {
     line.classList.add('pending');
@@ -47,18 +60,16 @@ function translationLine(node, unit, context) {
   if (state.status === 'failed') {
     line.classList.add('failed');
     line.title = ({refused: t('translationRefused'), tooLong: t('translationTooLong')})[state.reason] || state.reason;
-    line.append(t('translationFailed'), button(t('retryTranslation'), () => feed.retry()));
+    line.append(t('translationFailed'), translationControl('↻', t('retryTranslation'), () => feed.retry(), 'unit-retry'));
     return;
   }
   function draw() {
     line.textContent = state.text;
     if (state.origin === 'manual') {
       line.append(el('small', t('translationEdited')),
-        button(t('useMachineTranslation'), () => feed.revert(unit.key).catch(showError)));
+        translationControl('↶', t('useMachineTranslation'), () => feed.revert(unit.key).catch(showError), 'unit-revert'));
     }
-    const control = button(t('editTranslation'), edit);
-    control.className = 'unit-edit';
-    line.append(control);
+    line.append(translationControl('✎', t('editTranslation'), edit, 'unit-edit'));
   }
   function edit() {
     const input = el('textarea');
@@ -141,10 +152,11 @@ function unitNode(unit, context, tag, prefix = '') {
   node.refreshTranslation = () => translationLine(node, unit, context);
   node.refreshTranslation();
   node.onkeydown = event => {
-    if (event.key === 'e' && event.target === node && node.querySelector('.unit-edit')) {
+    const action = event.shiftKey ? '.unit-revert' : '.unit-edit, .unit-retry';
+    if (event.key.toLowerCase() === 'e' && event.target === node && node.querySelector(action)) {
       event.preventDefault();
       event.stopPropagation();
-      node.querySelector('.unit-edit').click();
+      node.querySelector(action).click();
     } else if (event.key === 'Delete') {
       event.preventDefault();
       activate();
@@ -186,7 +198,7 @@ export function promptUnits(data, context) {
   }
   context.translations?.onChange(() => {
     for (const node of root.querySelectorAll('[data-key]')) node.refreshTranslation();
-  });
+  }, context.signal);
   onChange(draw, context.signal);
   draw();
   return root;

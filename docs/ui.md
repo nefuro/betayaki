@@ -71,7 +71,7 @@ Once the ledger contains a track, Browse offers a **Music** kind button. A music
 
 ## Prompt translations
 
-Switch on **Show translation** in a prompt or segment heading to display each translation below its original. Differences has a separate checkbox. Waiting units show an ellipsis. Failed units offer Retry. Click Edit or focus a unit and press E to edit a translation. Enter saves, Shift+Enter inserts a line break and Escape cancels. Edited translations offer **Use machine translation**. Copy controls use the original text.
+Switch on **Show translation** in a prompt or segment heading to display each translation below its original. Differences has a separate checkbox. Waiting units show an ellipsis. Failed units offer Retry. Focus a unit and press E to edit its translation or retry a failure. Shift+E restores machine translation for an edited unit. The icons beside each translation offer the same actions. Enter saves, Shift+Enter inserts a line break and Escape cancels. Edited translations offer **Use machine translation**. Copy controls use the original text.
 
 ## Long video
 

@@ -95,10 +95,10 @@ def _translation(table, locale):
         if host and not local:
             try:
                 address = ipaddress.ip_address(host)
-                # ipaddress also labels the documentation ranges private.
-                examples = ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24", "2001:db8::/32")
-                local = address.is_loopback or (address.is_private and
-                         not any(address in ipaddress.ip_network(net) for net in examples))
+                if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
+                    address = address.ipv4_mapped
+                private = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7")
+                local = address.is_loopback or any(address in ipaddress.ip_network(net) for net in private)
             except ValueError:
                 pass
         if (not host or parts.username is not None or "?" in url or "#" in url

@@ -5,14 +5,12 @@ import {definitions, get, reset, set, subscribe} from '../prefs.js';
 import {t} from '../i18n.js';
 import {button, el, hash, link} from '../ui.js';
 
-export async function render(container, params, signal) {
-  container.className = 'settings-page';
-  container.append(el('h1', t('settingsPage')));
-  const [meta, status] = await Promise.all([refreshMeta(), api('translation')]);
-  if (signal.aborted) return;
-  container.append(link(t('removedParts') + ' (' + meta.prompt_removals + ')', hash('removals')));
-  const translation = el('section');
-  translation.append(el('h2', t('translationGroup')), el('p', t(status.reason || 'translationConfigured')));
+function translationStatus(translation, status) {
+  if (!status) {
+    translation.append(el('p', t('translationUnavailable')));
+    return;
+  }
+  translation.append(el('p', t(status.reason || 'translationConfigured')));
   const details = el('dl');
   for (const field of ['host', 'model', 'target', 'key_env', 'cached', 'pending', 'failed']) {
     let value = status[field];
@@ -22,16 +20,27 @@ export async function render(container, params, signal) {
   translation.append(details);
   if (!status.configured) translation.append(el('p', t('translationSetupHint')));
   if (status.host) translation.append(el('p', t('translationPrivacy', {host: status.host})));
-  container.append(translation);
+}
+
+export async function render(container, params, signal) {
+  container.className = 'settings-page';
+  container.append(el('h1', t('settingsPage')));
+  const [meta, status] = await Promise.all([refreshMeta(), api('translation').catch(() => null)]);
+  if (signal.aborted) return;
+  container.append(link(t('removedParts') + ' (' + meta.prompt_removals + ')', hash('removals')));
   libraryFolders(container, signal);
-  for (const group of ['comparisonGroup', 'promptGroup', 'layoutGroup', 'browse']) {
+  for (const group of ['translationGroup', 'comparisonGroup', 'promptGroup', 'layoutGroup', 'browse']) {
     const section = el('section');
     section.append(el('h2', t(group)));
+    if (group === 'translationGroup') translationStatus(section, status);
     for (const [key, spec] of Object.entries(definitions)) {
       if (spec.group !== group) continue;
-      if (key.startsWith('showTranslation') && !status.configured && !status.cached) continue;
+      if (group === 'translationGroup' && !meta.translation.configured && !meta.translation.cached) continue;
       const row = el('div', null, 'setting-row');
       const title = el('strong', t(spec.label));
+      if (group === 'translationGroup' && meta.translation.configured) {
+        title.append(' · ', t('translationSendsTo', {host: meta.translation.host}));
+      }
       title.id = key + '-label';
       const hint = el('small', t(spec.description));
       const caption = el('div');

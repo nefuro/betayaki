@@ -1,15 +1,67 @@
 """Translate ledger prompt units with a single rate-limited worker."""
 import json
 import os
+import socket
+import sqlite3
 import threading
 import time
 from contextlib import closing
 from http.client import HTTPException
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import HTTPHandler, HTTPRedirectHandler, HTTPSHandler, Request, build_opener
 
 from . import db
+
+
+_REQUEST_DEADLINE = 120
+
+
+class _Deadline:
+    """Interrupt socket I/O even when the peer keeps sending partial header or body bytes."""
+
+    def __init__(self):
+        self.expired = threading.Event()
+        self.socket = None
+        self.timer = threading.Timer(_REQUEST_DEADLINE, self.expire)
+        self.timer.daemon = True
+
+    def expire(self):
+        self.expired.set()
+        sock = self.socket
+        if sock is not None:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+    def watch(self, sock):
+        self.socket = sock
+        if self.expired.is_set():
+            raise TimeoutError
+
+
+class _DeadlineHandler:
+    def do_open(self, http_class, req, **kwargs):
+        def connection(*args, **options):
+            conn = http_class(*args, **options)
+            response_class = conn.response_class
+
+            def response(sock, *args, **options):
+                req.deadline.watch(sock)
+                return response_class(sock, *args, **options)
+
+            conn.response_class = response
+            return conn
+        return super().do_open(connection, req, **kwargs)
+
+
+class _HTTPHandler(_DeadlineHandler, HTTPHandler):
+    pass
+
+
+class _HTTPSHandler(_DeadlineHandler, HTTPSHandler):
+    pass
 
 
 def language_name(target):
@@ -27,7 +79,7 @@ def build_request(settings, items):
                                                                dict(role="user", content=content)])
 
 
-def parse_reply(payload, items):
+def _parse_reply(payload, items):
     try:
         choice = payload["choices"][0]
         if choice.get("finish_reason") == "content_filter":
@@ -36,16 +88,24 @@ def parse_reply(payload, items):
         entries = json.loads(content[content.index("["):content.rindex("]") + 1])
     except (TypeError, KeyError, IndexError, ValueError, AttributeError, RecursionError):
         return {}, {}, False
-    replies = {row["id"]: row["text"] for row in entries if isinstance(row, dict)
-               and type(row.get("id")) is int and "text" in row}
+    replies = {str(row["id"]): row["text"] for row in entries if isinstance(row, dict)
+               and type(row.get("id")) in (int, str) and "text" in row}
     done, failed = {}, {}
     for i, (key, source) in enumerate(items):
-        value = replies.get(i, False)
+        value = replies.get(str(i), False)
         if isinstance(value, str) and 1 <= len(value.strip()) <= max(200, 6 * len(source)):
             done[key] = value.strip()
         else:
-            failed[key] = "refused" if value is None else "invalid"
+            if str(i) not in replies:
+                failed[key] = "missing"
+            else:
+                failed[key] = "refused" if value is None else "invalid"
     return done, failed, True
+
+
+def parse_reply(payload, items):
+    done, failed, parsed = _parse_reply(payload, items)
+    return done, {k: "invalid" if reason == "missing" else reason for k, reason in failed.items()}, parsed
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -60,7 +120,7 @@ class Translator:
         self.connect = connect
         self.log = log
         self.environ = environ
-        self.opener = opener or build_opener(NoRedirect)
+        self.opener = opener or build_opener(NoRedirect, _HTTPHandler, _HTTPSHandler)
         self.clock = clock
         self.stop_event = threading.Event()
         self.sleep = sleep or self.stop_event.wait
@@ -161,6 +221,35 @@ class Translator:
                     self._fail(key, reason)
                 self.singles.discard(key)
 
+    def _halt(self, reason):
+        with self.lock:
+            self.halted = reason
+            for key in self.queue:
+                self._fail(key, reason)
+            self.queue.clear()
+            self.singles.clear()
+            self.active.clear()
+
+    def _store(self, items, done):
+        if not done:
+            return 0
+        for attempt in range(5):
+            try:
+                with closing(self.connect()) as conn, conn:
+                    conn.execute("PRAGMA busy_timeout=1000")
+                    conn.execute("BEGIN IMMEDIATE")
+                    # Once we own the write transaction, a concurrent delete will run after it.
+                    with self.lock:
+                        active = self.active.copy()
+                    rows = [(k, self.settings.target, v, done[k], self.settings.model)
+                            for k, v in items if k in done and k in active]
+                    return conn.executemany(db._MACHINE_TRANSLATION, rows).rowcount
+            except sqlite3.OperationalError as exc:
+                if (exc.sqlite_errorcode & 255) not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+                    raise
+                if attempt == 4 or self.stop_event.wait(0.2 * (attempt + 1)):
+                    return None
+
     def _batch(self, items):
         s = self.settings
         with closing(self.connect()) as conn:
@@ -182,30 +271,32 @@ class Translator:
                 return
             if status == 200:
                 done, failed, parsed = result
-                with self.lock, closing(self.connect()) as conn, conn:
-                    rows = [(k, s.target, v, done[k], s.model) for k, v in items if k in done and k in self.active]
-                    stored = conn.executemany(db._MACHINE_TRANSLATION, rows).rowcount
+                stored = self._store(items, done)
+                if stored is None:
+                    self.log(f"translation: {len(items)} units, HTTP 200, ledger busy")
+                    self._finish(items, "busy")
+                    return
                 self.log(f"translation: {len(items)} units, HTTP 200, {stored} stored")
                 if parsed:
                     for item in items:
-                        self._finish([item], failed.get(item[0]))
+                        reason = failed.get(item[0])
+                        if reason == "missing" and len(items) > 1:
+                            with self.lock:
+                                self.singles.add(item[0])
+                        else:
+                            self._finish([item], "invalid" if reason == "missing" else reason)
                     return
             else:
                 self.log(f"translation: HTTP {status}" if status else "translation: network error")
             if status in (401, 403):
-                with self.lock:
-                    self.halted = "auth"
-                    for key in self.queue:
-                        self._fail(key, "auth")
-                    self.queue.clear()
-                    self.singles.clear()
+                self._halt("auth")
                 return
             if status == 429 or status >= 500 or not status:
                 if delay is not None:
                     self.sleep(after if after is not None else delay)
                     continue
-                self._finish(items, "http" if status else "network")
-            elif len(items) > 1:
+                self._halt("http" if status else "network")
+            elif status in (200, 413) and len(items) > 1:
                 with self.lock:
                     self.singles.update(k for k, _ in items)
             else:
@@ -221,11 +312,17 @@ class Translator:
         if secret:
             headers["Authorization"] = "Bearer " + secret
         request = Request(s.base_url + "/chat/completions", json.dumps(build_request(s, items)).encode(), headers)
+        request.deadline = _Deadline()
+        request.deadline.timer.start()
         try:
-            with self.opener.open(request, timeout=60) as response:
+            with self.opener.open(request, timeout=min(60, _REQUEST_DEADLINE)) as response:
+                if response.status != 200:
+                    return response.status, None, None
                 raw = response.read(1024 * 1024)
+            if request.deadline.expired.is_set():
+                return 0, None, None
             payload = json.loads(raw)
-            done, failed, parsed = parse_reply(payload, items)
+            done, failed, parsed = _parse_reply(payload, items)
             if secret:
                 for key in list(done):
                     if secret in done[key]:
@@ -240,3 +337,5 @@ class Translator:
             return 0, None, None
         except (ValueError, RecursionError):
             return 200, ({}, {}, False), None
+        finally:
+            request.deadline.timer.cancel()

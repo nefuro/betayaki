@@ -1304,6 +1304,11 @@ class TranslationServerTest(unittest.TestCase):
         self.request(route, "POST", payload, headers)
         self.assertEqual(len(endpoint.requests), 1)
         item = route + "/" + key
+        with closing(db.connect(settings.ledger_path)) as conn:
+            other = db.upsert_asset(conn, "test", "other.png", kind="still", subject="", source="test")
+            db.set_recipe(conn, other, prompt="different")
+        self.assertEqual(self.request(item, "PUT", dict(asset=other, text="unrelated"), headers)[0], 404)
+        self.assertEqual(self.data(query)["units"][key]["origin"], "machine")
         self.assertEqual(self.request(item, "PUT", dict(asset=aid, text="edited"), headers)[0], 200)
         self.assertEqual(self.data(query)["units"][key], dict(origin="manual", text="edited"))
         self.assertEqual(self.request(item, "DELETE", headers=headers)[0], 200)

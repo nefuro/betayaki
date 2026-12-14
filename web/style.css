@@ -444,7 +444,8 @@ input.track-seek[type=range] { width: 100%; margin: 0; }
 .unit-remove:hover, .unit-remove:focus-visible { color: var(--accent); }
 .unit:focus-visible { outline: 2px solid var(--accent); }
 .unit-translation { display: block; color: var(--muted); font-size: var(--label); white-space: pre-wrap; overflow-wrap: anywhere; }
-.unit-translation.pending { min-height: calc(1lh + 2 * var(--xs) + 2px); }
+.unit-translation.pending { min-height: 1lh; }
+.unit-translation .translation-control { padding: 0 .2em; border: 0; font: inherit; line-height: 1; vertical-align: baseline; }
 .unit-translation.failed { color: var(--fail); }
 .unit-translation :is(button, small) { margin-inline-start: var(--xs); }
 .unit-translation textarea { width: 100%; }

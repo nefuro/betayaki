@@ -8,6 +8,8 @@
   "editTranslation": "Edit translation",
   "translationEdited": "Edited",
   "useMachineTranslation": "Use machine translation",
+  "showTranslationHost": "Show translation (sent to {host})",
+  "translationUnavailable": "Translation status is unavailable.",
   "translationGroup": "Translation",
   "translationConfigured": "Configured",
   "translationNotConfigured": "Translation is not configured",

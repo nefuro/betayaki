@@ -8,6 +8,8 @@
   "editTranslation": "訳文を編集",
   "translationEdited": "編集済み",
   "useMachineTranslation": "機械翻訳に戻す",
+  "showTranslationHost": "訳文を表示（送信先 {host}）",
+  "translationUnavailable": "翻訳の状態を取得できませんでした。",
   "translationGroup": "翻訳",
   "translationConfigured": "設定済み",
   "translationNotConfigured": "翻訳が設定されていません",

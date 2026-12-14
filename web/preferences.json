@@ -1,13 +1,13 @@
 {
   "showTranslationReview": {
-    "group": "promptGroup",
+    "group": "translationGroup",
     "type": "boolean",
     "default": false,
     "label": "prefShowTranslationReview",
     "description": "prefShowTranslationReviewHint"
   },
   "showTranslationDiff": {
-    "group": "promptGroup",
+    "group": "translationGroup",
     "type": "boolean",
     "default": false,
     "label": "prefShowTranslationDiff",

@@ -42,7 +42,7 @@ export function longVideo(item, meta, media, stage, signal, toggle, translations
     list.append(entry);
     return heading;
   });
-  translations?.onChange(() => follow.refresh());
+  translations?.onChange(() => follow.refresh(), signal);
   function show(span) {
     follow.setCurrent(span?.segment.idx ?? null);
   }

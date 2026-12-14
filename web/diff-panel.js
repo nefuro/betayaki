@@ -166,7 +166,7 @@ export function diffPanel(rows, signal, translations) {
   translations?.onChange(() => {
     for (const node of body.querySelectorAll('.unit[data-key]')) node.refreshTranslation();
     follow.refresh();
-  });
+  }, signal);
   onChange(render, signal);
   prefs.subscribe('showUnchangedDiffFields', value => {
     unchanged.checked = value;

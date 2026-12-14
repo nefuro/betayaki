@@ -31,6 +31,18 @@ class ConfigTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 config.load(path)
 
+    def test_http_translation_addresses(self):
+        path = self.folder / "config.toml"
+        for host in ("localhost", "[::1]", "[fd00::1]", "[::ffff:127.0.0.1]", "[::ffff:10.0.0.2]",
+                     "172.31.1.2", "192.168.1.2"):
+            path.write_text(f'[translation]\nmodel="test"\nbase_url="http://{host}/v1"', encoding="utf-8")
+            self.assertIsNotNone(config.load(path).translation, host)
+        for host in ("[::ffff:8.8.8.8]", "[2002:a00:1::1]", "169.254.1.1", "[fe80::1]", "example.com",
+                     "0.0.0.0", "172.32.0.1", "[::]"):
+            path.write_text(f'[translation]\nmodel="test"\nbase_url="http://{host}/v1"', encoding="utf-8")
+            with self.subTest(host=host), self.assertRaisesRegex(ValueError, "translation.base_url"):
+                config.load(path)
+
     def test_lookup(self):
         user = self.folder / "betayaki" / "config.toml"
         user.parent.mkdir()
