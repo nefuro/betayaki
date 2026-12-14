@@ -539,11 +539,25 @@ def _prompt_removals(conn, locale, roots=()):
     )""")
 
 
+def _prompt_translations(conn, locale, roots):
+    conn.execute("""CREATE TABLE prompt_translation (
+        unit_key TEXT NOT NULL, target TEXT NOT NULL, source_text TEXT NOT NULL,
+        text TEXT NOT NULL, origin TEXT NOT NULL CHECK(origin IN ('machine','manual')), model TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY(unit_key,target))""")
+
+
+_MACHINE_TRANSLATION = """INSERT INTO prompt_translation(unit_key,target,source_text,text,origin,model)
+    VALUES(?,?,?,?,'machine',?) ON CONFLICT(unit_key,target) DO UPDATE SET
+    text=excluded.text, model=excluded.model, source_text=excluded.source_text, updated_at=CURRENT_TIMESTAMP
+    WHERE origin='machine'"""
+
+
 _REBUILDS = {_music}
 
 
 _MIGRATIONS = (_initial_schema, _file_size, _scan_files, _rescan_image_metadata, _comparison_ids,
-               _tag_positions, _asset_folders, _shared_marks, _mark_categories, _disabled_categories, _asset_presence, _identity, _saved_filters, _filter_bar, _outcomes, _linked_rejections, _library_roots, _browse_sort, _asset_attribute, _music, _prompt_removals)
+               _tag_positions, _asset_folders, _shared_marks, _mark_categories, _disabled_categories, _asset_presence, _identity, _saved_filters, _filter_bar, _outcomes, _linked_rejections, _library_roots, _browse_sort, _asset_attribute, _music, _prompt_removals, _prompt_translations)
 
 
 def init(conn, locale, roots=(), mark_categories=None, music_mark_categories=None):

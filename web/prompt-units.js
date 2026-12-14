@@ -27,6 +27,75 @@ function showError(error) {
   toast(t(error.reason || 'error'));
 }
 
+function translationLine(node, unit, context) {
+  const feed = context.translations;
+  const old = node.querySelector('.unit-translation');
+  if (old?.querySelector('textarea') && feed?.enabled()) return;
+  old?.remove();
+  if (!feed) return;
+  const state = feed.state(unit.key);
+  if (state.status === 'none') return;
+  const line = el('div', null, 'unit-translation');
+  line.lang = feed.target;
+  node.append(line);
+  if (state.status === 'pending') {
+    line.classList.add('pending');
+    line.textContent = '…';
+    line.setAttribute('aria-busy', 'true');
+    return;
+  }
+  if (state.status === 'failed') {
+    line.classList.add('failed');
+    line.title = ({refused: t('translationRefused'), tooLong: t('translationTooLong')})[state.reason] || state.reason;
+    line.append(t('translationFailed'), button(t('retryTranslation'), () => feed.retry()));
+    return;
+  }
+  function draw() {
+    line.textContent = state.text;
+    if (state.origin === 'manual') {
+      line.append(el('small', t('translationEdited')),
+        button(t('useMachineTranslation'), () => feed.revert(unit.key).catch(showError)));
+    }
+    const control = button(t('editTranslation'), edit);
+    control.className = 'unit-edit';
+    line.append(control);
+  }
+  function edit() {
+    const input = el('textarea');
+    input.maxLength = 2000;
+    input.value = state.text;
+    input.setAttribute('aria-label', t('editTranslation'));
+    function cancel() {
+      draw();
+      node.focus();
+    }
+    async function save() {
+      try {
+        input.disabled = true;
+        await feed.save(context.asset.id, unit.key, input.value);
+        line.remove();
+        translationLine(node, unit, context);
+        node.focus({preventScroll: true});
+      } catch (error) {
+        input.disabled = false;
+        showError(error);
+      }
+    }
+    input.onkeydown = event => {
+      event.stopPropagation();
+      if (event.isComposing) return;
+      if (event.key === 'Escape') cancel();
+      if (event.key === 'Enter' && !event.shiftKey) {
+        event.preventDefault();
+        save();
+      }
+    };
+    line.replaceChildren(input, button(t('save'), save), button(t('cancelDelete'), cancel));
+    input.focus();
+  }
+  draw();
+}
+
 function unitNode(unit, context, tag, prefix = '') {
   const {asset, field, segment, signal} = context;
   const node = el(tag, prefix, 'unit');
@@ -69,8 +138,14 @@ function unitNode(unit, context, tag, prefix = '') {
   control.setAttribute('aria-label', t(rows.length ? 'restoreUnitNamed' : 'removeUnitNamed', {text: unit.label.slice(0, 80)}));
   control.tabIndex = -1;
   node.append(control);
+  node.refreshTranslation = () => translationLine(node, unit, context);
+  node.refreshTranslation();
   node.onkeydown = event => {
-    if (event.key === 'Delete') {
+    if (event.key === 'e' && event.target === node && node.querySelector('.unit-edit')) {
+      event.preventDefault();
+      event.stopPropagation();
+      node.querySelector('.unit-edit').click();
+    } else if (event.key === 'Delete') {
       event.preventDefault();
       activate();
     } else if (event.key === 'Enter' && context.links && event.target === node) {
@@ -109,6 +184,9 @@ export function promptUnits(data, context) {
     unitGroup(nodes, selected);
     if (focused) nodes[selected]?.focus({preventScroll: true});
   }
+  context.translations?.onChange(() => {
+    for (const node of root.querySelectorAll('[data-key]')) node.refreshTranslation();
+  });
   onChange(draw, context.signal);
   draw();
   return root;

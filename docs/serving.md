@@ -48,6 +48,8 @@ Reload your proxy and open the viewer URL, including the trailing slash. Request
 - **403 on a change** means the browser sent an Origin whose authority differs from Host. Preserve the original host and port at the proxy. Mutations also require `Content-Type: application/json` (415 otherwise). Together these rules prevent another site's page from submitting reviews through the browser.
 - **404 under a prefix** usually means the proxy stripped the prefix or `base_path` differs. Forward the requested path unchanged.
 
+When optional translation is enabled, the worker writes one line per endpoint request to the request log or stderr. These lines contain the HTTP status or a network error and, for successful requests, unit counts. They contain no prompt text, endpoint URL, headers, response body or key.
+
 ## Library folder management
 
 Settings can add, edit, import and remove library folders stored in the ledger. Configured folders are read-only in Settings. Removing a folder hides its assets and preserves their reviews. Add the folder again under the same name and scan it to restore the files that are present.

@@ -17,6 +17,20 @@ class ConfigTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.folder = Path(temp.name)
 
+    def test_translation(self):
+        path = self.folder / "config.toml"
+        path.write_text("", encoding="utf-8")
+        self.assertIsNone(config.load(path).translation)
+        for host in ("http://localhost:1234", "http://127.0.0.1", "http://192.168.0.10", "https://api.example.com"):
+            path.write_text(f'locale="ja"\n[translation]\nmodel="sample"\nbase_url="{host}/v1/"', encoding="utf-8")
+            self.assertEqual(config.load(path).translation, config.Translation(host + "/v1", "sample", target="ja"))
+        for field in ('base_url="http://203.0.113.5"', 'base_url="ftp://localhost"',
+                      'base_url="https://example.com"\nbatch_units=51',
+                      'base_url="https://example.com"\nrequests_per_minute=0'):
+            path.write_text('[translation]\nmodel="sample"\n' + field, encoding="utf-8")
+            with self.assertRaises(ValueError):
+                config.load(path)
+
     def test_lookup(self):
         user = self.folder / "betayaki" / "config.toml"
         user.parent.mkdir()

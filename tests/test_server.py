@@ -69,6 +69,12 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(status, 200)
         return json.loads(body)
 
+    def test_translation_disabled(self):
+        self.assertFalse(self.data("/api/meta")["translation"]["configured"])
+        self.assertEqual(self.data(f"/api/translations?assets={self.still}")["units"], {})
+        self.assertEqual(self.request("/api/translations", "POST", {"assets": [self.still]},
+                                      {"Content-Type": "application/json"})[0], 409)
+
     def test_prompt_removal_lifecycle(self):
         route = "/api/prompt-removals"
         headers = {"Content-Type": "application/json"}
@@ -794,6 +800,29 @@ class ServerTest(unittest.TestCase):
         with create_server(settings, port=0):
             self.assertEqual(list(backups.glob("*.sqlite")), [copy])
 
+    def test_backup_before_translation_migration(self):
+        settings = replace(self.config, backups_keep=0, ledger_path=self.config.ledger_path.parent / "older" / "ledger.sqlite")
+        settings.ledger_path.parent.mkdir()
+        with closing(db.connect(settings.ledger_path)) as conn:
+            for migrate in db._MIGRATIONS[:21]:
+                migrate(conn, "en", ())
+            conn.execute("PRAGMA user_version=21")
+            conn.commit()
+        backups = settings.ledger_path.parent / "backups"
+        backups.touch()
+        with self.assertLogs(level="WARNING"), self.assertRaisesRegex(OSError, "pre-upgrade ledger backup"):
+            create_server(settings, port=0)
+        with closing(db.connect(settings.ledger_path, readonly=True)) as conn:
+            self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 21)
+        backups.unlink()
+        with create_server(settings, port=0):
+            copy, = (settings.ledger_path.parent / "backups").glob("*.sqlite")
+            with closing(db.connect(copy)) as conn:
+                self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 21)
+
+        with create_server(settings, port=0):
+            self.assertEqual(list(backups.glob("*.sqlite")), [copy])
+
     def test_track_review(self):
         with closing(db.connect(self.config.ledger_path)) as conn:
             ids = [db.upsert_asset(conn, "output", str(i) + ".wav", kind="track", subject="",
@@ -1229,6 +1258,64 @@ class ServerTest(unittest.TestCase):
                         f"/api/assets/{self.still}/attributes/{suffix}", method, {}, headers)
                     self.assertEqual(status, 400)
                     self.assertEqual(json.loads(body)["error"], "invalidAttribute")
+
+
+class TranslationServerTest(unittest.TestCase):
+    start_server_thread = ServerTest.start_server_thread
+    data = ServerTest.data
+
+    def request(self, *args, **kwargs):
+        result = ServerTest.request(self, *args, **kwargs)
+        self.assertNotIn(b"secret-value", result[2])
+        return result
+
+    def test_routes(self):
+        from test_translate import Endpoint
+        endpoint = Endpoint()
+        self.addCleanup(endpoint.close)
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        path = folder / "config.toml"
+        path.write_text(f'[server]\nbase_path="/local"\n[translation]\nbase_url="{endpoint.url}"\n'
+                        'model="test"\napi_key_env="TEST_KEY"\nrequests_per_minute=600', encoding="utf-8")
+        self.enterContext(patch.dict(os.environ, TEST_KEY="secret-value", no_proxy="127.0.0.1"))
+        stderr = self.enterContext(redirect_stderr(StringIO()))
+        settings = replace(config.load(path), log_path=folder / "log")
+        self.server = self.enterContext(create_server(settings, port=0))
+        self.start_server_thread()
+        with closing(db.connect(settings.ledger_path)) as conn:
+            aid = db.upsert_asset(conn, "test", "image.png", kind="still", subject="", source="test")
+            db.set_recipe(conn, aid, prompt="original")
+        route = "/api/translations"
+        headers = {"Content-Type": "application/json"}
+        payload = {"assets": [aid]}
+        query = route + f"?assets={aid}"
+        self.assertEqual(self.request(route + "?assets=1,2,3,4,5")[0], 400)
+        self.assertEqual(self.request(route, "POST", payload)[0], 415)
+        self.assertEqual(self.request(route, "POST", payload, dict(headers, Origin="http://example.invalid"))[0], 403)
+        endpoint.delay.clear()
+        status, _, body = self.request(route, "POST", payload, headers)
+        self.assertEqual(status, 200)
+        key, = json.loads(body)["pending"]
+        endpoint.delay.set()
+        deadline = time.monotonic() + 5
+        while self.data(query)["pending"] and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(self.data(query)["units"][key]["origin"], "machine")
+        self.request(route, "POST", payload, headers)
+        self.assertEqual(len(endpoint.requests), 1)
+        item = route + "/" + key
+        self.assertEqual(self.request(item, "PUT", dict(asset=aid, text="edited"), headers)[0], 200)
+        self.assertEqual(self.data(query)["units"][key], dict(origin="manual", text="edited"))
+        self.assertEqual(self.request(item, "DELETE", headers=headers)[0], 200)
+        self.assertEqual(self.data(query)["units"], {})
+        endpoint.script.extend([(500, {"Retry-After": "0"}, "echo-authorization")] * 3)
+        self.request(route, "POST", payload, headers)
+        deadline = time.monotonic() + 5
+        while self.data(query)["pending"] and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(self.data(query)["failed"][key], "http")
+        self.data("/api/translation")
+        self.assertNotIn("secret-value", stderr.getvalue() + settings.log_path.read_text(encoding="utf-8"))
 
 
 class LocaleTest(unittest.TestCase):

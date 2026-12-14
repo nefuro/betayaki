@@ -57,3 +57,12 @@ continuity = ["seam"]
 # The same for marks on music tracks. Tracks have their own marks and categories.
 # [music_mark_categories]
 # Vocal = ["vocal", "voice"]
+
+# Nothing is sent until this table is filled in and Show translation is switched on.
+# [translation]
+# base_url = "https://api.example.com/v1"
+# model = "model-name"
+# api_key_env = "BETAYAKI_TRANSLATION_KEY"
+# target = "ja"
+# requests_per_minute = 20
+# batch_units = 20

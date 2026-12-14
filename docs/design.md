@@ -12,6 +12,7 @@
 
 ```
 betayaki/
+  translate.py     Background translation worker and chat-completion protocol.
   prompt_units.py  Standalone splitter and removal filter for generation scripts.
   record.py        Run-time record writer. One standalone file, see below.
   config.py        Config loading.
@@ -154,6 +155,10 @@ The server and generation scripts use the same standalone Python module. It coun
 Prose splits at line breaks and sentence ends. An English sentence end consists of periods, question marks or exclamation marks, optionally followed by closing quotes or brackets, before whitespace or the end of the prompt. Japanese 。！？ end a sentence anywhere. Tags use the importer’s delimiters on the cleaned prompt: ASCII commas, line breaks and the word `BREAK`. A comma inside angle-bracket markup stays in its original unit. Tag labels use the same whole-prompt cleaning as the stored tags. Each unit retains its following separator, including whitespace. Joining the pairs reproduces the input exactly.
 
 For matching, the helper applies Unicode NFKC, removes angle-bracket markup, numeric weights inside a matching pair of brackets around the unit, and unescaped brackets. For example, `(red hair:1.2)` matches `red hair`, while `16:9` and `16:10` remain distinct. It collapses whitespace, folds case and trims edge punctuation and quotes. Empty normalized units have no key. Abbreviations such as “e.g.” can end a sentence. In prose without spaces, ASCII commas can make the word-count test select tags.
+
+### Prompt translations
+
+`prompt_translation` stores the source text, translation, origin, model and timestamps, keyed by unit key and target language. A single worker batches uncached units, spaces out requests, and opens its own ledger connections. Manual edits take precedence over machine results. The review API queues units by asset ID and reads their state without waiting for the endpoint.
 
 ## Run-time records
 

@@ -1,4 +1,18 @@
 {
+  "showTranslationReview": {
+    "group": "promptGroup",
+    "type": "boolean",
+    "default": false,
+    "label": "prefShowTranslationReview",
+    "description": "prefShowTranslationReviewHint"
+  },
+  "showTranslationDiff": {
+    "group": "promptGroup",
+    "type": "boolean",
+    "default": false,
+    "label": "prefShowTranslationDiff",
+    "description": "prefShowTranslationDiffHint"
+  },
   "promptFollowPlayback": {
     "group": "promptGroup",
     "type": "boolean",

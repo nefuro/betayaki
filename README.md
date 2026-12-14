@@ -23,6 +23,7 @@ python -m betayaki serve
 - [Getting started](docs/getting-started.md) · [日本語](docs/getting-started.ja.md)
 - [Record a generation run](docs/recording.md)
 - [Write an importer](docs/importers.md)
+- [Translate prompt units](docs/translation.md)
 - [Serve to other devices](docs/serving.md)
 - [Export reviews for agents](docs/agents.md)
 
@@ -63,7 +64,7 @@ See [docs/design.md](docs/design.md).
 
 ## Privacy
 
-Everything stays on your machine. The server listens on `127.0.0.1` by default, makes no outbound requests and has no accounts. If you expose it to other devices, put it behind something you trust, such as a VPN or an authenticating reverse proxy.
+The server listens on `127.0.0.1` by default and has no accounts. Prompt units leave your machine only if you configure an external translation service and enable translation. If you expose it to other devices, put it behind something you trust, such as a VPN or an authenticating reverse proxy.
 
 ## License
 

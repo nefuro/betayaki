@@ -4,7 +4,7 @@ import {t} from './i18n.js';
 import {button, el, icon, number, toast} from './ui.js';
 import {intervals, spanAt, timeline} from './timeline.js';
 
-export function transport(container, items, facets, signal, rows, review = null) {
+export function transport(container, items, facets, signal, rows, review = null, translations = null) {
   const sides = review?.sides ?? el('div', null, 'compare-players');
   const controls = el('div', null, 'transport');
   const seek = el('input');
@@ -21,7 +21,7 @@ export function transport(container, items, facets, signal, rows, review = null)
   const area = review?.rail.parentElement ?? el('div', null, 'player-area');
   const rail = review?.rail ?? el('div', null, 'player-rail');
   const headings = el('div', null, 'comparison-headings');
-  const panel = diffPanel(rows, signal);
+  const panel = diffPanel(rows, signal, translations);
   rail.append(panel.element);
   if (!review) { area.append(sides, rail); container.append(area); }
   area.before(headings);

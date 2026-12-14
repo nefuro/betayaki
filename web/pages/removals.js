@@ -52,7 +52,9 @@ export async function render(container, params, signal) {
         await mutate('prompt-removals/' + row.id, 'PATCH', {note: note.value || null});
       } catch { toast(t('error')); }
     };
-    for (const value of [row.text, row.scope === 'all' ? t('allSubjects') : t('thisSubjectOnly', {subject: row.subject}),
+    const original = el('div', row.text);
+    if (row.translation) original.append(el('div', row.translation, 'unit-translation'));
+    for (const value of [original, row.scope === 'all' ? t('allSubjects') : t('thisSubjectOnly', {subject: row.subject}),
       t(row.negative ? 'negativePolarity' : 'positivePrompt'), t(row.domain === 'music' ? 'track' : 'visualMarks'),
       row.asset ? link(source + ' · ' + row.asset.relpath, reviewLink({}, row.asset.id)) : source,
       localTime(row.created_at), note, button(t('restore'), async () => {
