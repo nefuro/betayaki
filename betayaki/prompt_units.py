@@ -7,12 +7,16 @@ import unicodedata
 
 RULE_VERSION = 1
 
-_STOP = r"""[.!?]+["'”’)\]]*(?=\s|$)|[。！？]+[」』）”’"']*"""
-_PROSE = re.compile(r"(" + _STOP + r")(\s*)|(\s*\n\s*)")
-_TAGS = re.compile(r"\s*(?:[,\n]|\bBREAK\b)(?:\s|,|\bBREAK\b)*")
+_STOP = r"""(?<![.!?])[.!?]+["'”’)\]]*(?=\s|$)|[。！？]+[」』）”’"']*"""
+_PROSE = re.compile(r"(" + _STOP + r")(\s*)|((?<!\s)\s*\n\s*)")
+_TAG_SEPARATOR = re.compile(r"[,\n]|\bBREAK\b")
 _PIECE = re.compile(r"[,\n]|" + _STOP)
-_WEIGHT = re.compile(r":\s*[-+]?(?:\d+(?:\.\d+)?|\.\d+)\s*(?=[)\]}]|$)")
-_EDGE = " \t.,;:!?。、！？…\"'“”‘’"
+# Consume an unterminated markup run once, retaining it verbatim.
+_MARKUP = re.compile(r"<[^>]*(?:>|\Z)")
+_TAG_WEIGHT = re.compile(r":\s*[-+]?(?:\d+(?:\.\d*)?|\.\d+)[ \t]*(?=[])},\n]|$)")
+_WEIGHT = re.compile(r":\s*[-+]?(?:\d+(?:\.\d+)?|\.\d+)\s*\Z")
+_BRACKETS = re.compile(r"\\.|[][(){}]")
+_EDGE = " \t.,;:!?。、！？…\"'“”‘’「」『』«»"
 
 
 def mode_of(text):
@@ -27,11 +31,65 @@ def mode_of(text):
     return "prose" if len(text.split()) >= 4 * pieces else "tags"
 
 
+def _tag_text(text):
+    """Apply the importer's cleaning to the whole prompt, retaining raw offsets."""
+    offsets = range(len(text))
+    for pattern in (_MARKUP, _TAG_WEIGHT, _BRACKETS):
+        parts = []
+        kept = []
+        start = 0
+        for match in pattern.finditer(text):
+            if pattern is _MARKUP and not match[0].endswith(">"):
+                continue
+            if pattern is _BRACKETS and match[0].startswith("\\"):
+                continue
+            parts.append(text[start:match.start()])
+            kept.extend(offsets[start:match.start()])
+            start = match.end()
+        if start:
+            parts.append(text[start:])
+            kept.extend(offsets[start:])
+            text = "".join(parts)
+            offsets = kept
+    return text, offsets
+
+
+def tag_units(text):
+    """Yield raw unit, following separator and importer label, including repeated labels."""
+    cleaned, offsets = _tag_text(text)
+    raw_start = clean_start = 0
+    previous = None
+    # Include the final tag, which has no following delimiter.
+    for match in _TAG_SEPARATOR.finditer(cleaned + ","):
+        raw_end = offsets[match.start()] if match.start() < len(cleaned) else len(text)
+        raw = text[raw_start:raw_end]
+        body = raw.strip()
+        if body:
+            start = raw_start + len(raw) - len(raw.lstrip())
+            if previous:
+                old, end, label = previous
+                yield old, text[end:start], label
+            elif start:
+                yield "", text[:start], ""
+            label = " ".join(cleaned[clean_start:match.start()].split())
+            previous = body, start + len(body), label
+        clean_start = match.end()
+        if clean_start <= len(cleaned):
+            raw_start = offsets[clean_start - 1] + 1
+    if previous:
+        old, end, label = previous
+        yield old, text[end:], label
+    elif text:
+        yield "", text, ""
+
+
 def split(text, mode="auto"):
     """Return [(unit, separator), ...] with "".join(u + s) == text."""
     if mode == "auto":
         mode = mode_of(text)
-    if mode not in ("prose", "tags"):
+    if mode == "tags":
+        return [(body, sep) for body, sep, _ in tag_units(text)]
+    if mode != "prose":
         raise ValueError("mode")
     units = []
 
@@ -44,8 +102,8 @@ def split(text, mode="auto"):
     start = len(text) - len(text.lstrip())
     if start:
         add("", text[:start])
-    for match in (_PROSE if mode == "prose" else _TAGS).finditer(text, start):
-        end = match.end(1) if mode == "prose" and match.group(1) is not None else match.start()
+    for match in _PROSE.finditer(text, start):
+        end = match.end(1) if match.group(1) is not None else match.start()
         add(text[start:end], text[end:match.end()])
         start = match.end()
     rest = text[start:]
@@ -55,13 +113,34 @@ def split(text, mode="auto"):
     return units
 
 
+def _enclosed(text):
+    """Whether a matching pair of unescaped brackets encloses the whole unit."""
+    ends = {"(": ")", "[": "]", "{": "}"}
+    if not text or text[0] not in ends or text[-1] != ends[text[0]]:
+        return False
+    stack = []
+    for match in _BRACKETS.finditer(text):
+        bracket = match[0]
+        if bracket in ends:
+            stack.append(ends[bracket])
+        elif not bracket.startswith("\\"):
+            if not stack or bracket != stack.pop():
+                return False
+            if not stack:
+                return match.end() == len(text)
+    return False
+
+
 def normalize(unit):
-    """Return the form used for matching: markup, weights, brackets, case and edge punctuation removed."""
+    """Return the idempotent matching form. Only enclosing brackets mark a weight."""
     text = unicodedata.normalize("NFKC", unit)
-    text = re.sub(r"<[^>]*>", "", text)
-    text = _WEIGHT.sub("", text.strip())
-    text = re.sub(r"\\.|[][(){}]", lambda m: m.group(0) if m.group(0).startswith("\\") else "", text)
-    return " ".join(text.split()).casefold().strip(_EDGE)
+    text = _MARKUP.sub(lambda m: "" if m[0].endswith(">") else m[0], text).strip()
+    if _enclosed(text):
+        text = _WEIGHT.sub("", text[1:-1])
+    text = _BRACKETS.sub(lambda m: m[0] if m[0].startswith("\\") else "", text)
+    # Removing delimiters can join a base character and a combining mark.
+    text = unicodedata.normalize("NFKC", text.casefold())
+    return " ".join(text.split()).strip(_EDGE)
 
 
 def unit_key(unit):
@@ -107,29 +186,35 @@ def find_removed(prompt, removals, *, subject=None, negative=False, domain="visu
 
 
 def strip_removed(prompt, removals, *, subject=None, negative=False, domain="visual", mode="auto"):
-    """Return prompt without the units recorded as removed. On any error return prompt unchanged."""
+    """Strip the source prompt, returning it unchanged on error.
+
+    Removing units can change automatic mode detection. Always filter the original
+    source prompt or pass its original mode explicitly when filtering again.
+    """
     try:
         chosen = _selected(removals, subject, negative, domain)
-        units = split(prompt, mode)
-        keep = [not unit or normalize(unit) not in chosen for unit, _ in units]
-        if all(keep):
+        if not chosen:
             return prompt
         parts = []
-        pending = None
-        real = False
-        for (unit, separator), kept in zip(units, keep):
-            if kept:
-                if pending is not None and real:
-                    parts[-1] = pending
-                pending = None
-                parts.extend((unit, separator))
-                real = real or bool(unit)
-            elif real:
-                held = parts[-1] if pending is None else pending
-                pending = separator if _strength(separator) > _strength(held) else held
-        if pending is not None and real:
-            parts[-1] = units[-1][1]
-        return "".join(parts)
+        pending = ""
+        strength = (False, 0)
+        removed = False
+        for unit, separator in split(prompt, mode):
+            if not unit:
+                continue
+            if normalize(unit) in chosen:
+                removed = True
+                candidate = _strength(separator)
+                if candidate > strength:
+                    pending = separator
+                    strength = candidate
+            else:
+                if parts:
+                    parts.append(pending)
+                parts.append(unit)
+                pending = separator
+                strength = _strength(separator)
+        return "".join(parts) if removed or not parts else prompt
     except Exception as exc:
         try:
             print("betayaki warning: prompt removals not applied:", type(exc).__name__, file=sys.stderr)

@@ -439,6 +439,7 @@ input.track-seek[type=range] { width: 100%; margin: 0; }
 }
 
 .unit.removed .unit-text, .unit.removed del { text-decoration: line-through; color: var(--muted); }
+.diff-cell .unit-restore { padding: 0 var(--xs); }
 .unit-remove { color: var(--muted); padding: 0 var(--xs); }
 .unit-remove:hover, .unit-remove:focus-visible { color: var(--accent); }
 .unit:focus-visible { outline: 2px solid var(--accent); }

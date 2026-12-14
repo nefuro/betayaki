@@ -3,7 +3,6 @@ import base64
 import json
 from urllib.parse import urlencode
 from . import db, prompt_units
-from .importers.prompt import prompt_tags
 from .attributes import source_still
 from .paths import folder_sort_key
 from .stats import raw_path, utc_offset
@@ -295,12 +294,12 @@ class Assets:
                 return None
             mode = prompt_units.mode_of(text)
             units = []
-            for body, sep in prompt_units.split(text, mode):
+            if mode == "tags":
+                parts = prompt_units.tag_units(text)
+            else:
+                parts = ((body, sep, " ".join(body.split())) for body, sep in prompt_units.split(text, mode))
+            for body, sep, label in parts:
                 key = prompt_units.unit_key(body)
-                label = " ".join(body.split())
-                if mode == "tags":
-                    tags = prompt_tags(body, None)
-                    label = tags[0][0] if tags else ""
                 units.append(dict(text=body, sep=sep, key=key, label=label, removals=matches.get((negative, key), [])))
             cleaned = None
             if any(u["removals"] for u in units):

@@ -53,13 +53,15 @@ export async function render(container, params, signal) {
       } catch { toast(t('error')); }
     };
     for (const value of [row.text, row.scope === 'all' ? t('allSubjects') : t('thisSubjectOnly', {subject: row.subject}),
-      t(row.negative ? 'negative' : 'positivePrompt'), t(row.domain === 'music' ? 'track' : 'visualMarks'),
+      t(row.negative ? 'negativePolarity' : 'positivePrompt'), t(row.domain === 'music' ? 'track' : 'visualMarks'),
       row.asset ? link(source + ' · ' + row.asset.relpath, reviewLink({}, row.asset.id)) : source,
       localTime(row.created_at), note, button(t('restore'), async () => {
         try {
           await restore([row]);
+          const neighbor = tr.nextElementSibling || tr.previousElementSibling;
           tr.remove();
           count();
+          (neighbor?.querySelector('button') || subject).focus();
           await refreshMeta();
         } catch { toast(t('error')); }
       })]) tr.insertCell().append(value);

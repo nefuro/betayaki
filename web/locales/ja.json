@@ -443,6 +443,7 @@
   "unitDomain": "対象",
   "removedFrom": "除外元",
   "removalDate": "除外日",
+  "negativePolarity": "ネガティブ",
   "positivePrompt": "ポジティブ",
   "noRemovedParts": "条件に一致する除外部分はありません。"
 }

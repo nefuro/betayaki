@@ -100,3 +100,5 @@ negative = prompt_units.strip_removed(negative, removals, subject="project", neg
 ```
 
 Only complete normalized sentences or tags match. Omit the subject to apply only all-subject entries. For music, export with `--kind track` and pass `domain="music"`. To preview the units that would be removed, call `find_removed` with the same arguments.
+
+Removing sentences or tags can change the detected mode. Always apply `strip_removed` to the script’s original source prompt. If you filter a result again, pass the original mode explicitly with `mode="tags"` or `mode="prose"`. A numeric suffix is treated as a weight only inside brackets around the unit. For example, `(tag:1.2)` matches `tag`, and `score:9` keeps its number.

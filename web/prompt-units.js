@@ -34,13 +34,14 @@ function unitNode(unit, context, tag, prefix = '') {
   const label = context.links ? link(unit.label, hash('browse', {tag: unit.label})) : el('span', unit.label);
   label.className = 'unit-text';
   if (context.links) label.tabIndex = -1;
+  let scope;
   if (rows.length) {
     const del = el('del');
     del.append(label);
     node.append(del);
     node.classList.add('removed');
-    const scope = rows.some(row => row.scope === 'all') ? t('allSubjects') : t('thisSubjectOnly', {subject: asset.subject});
-    node.append(el('small', scope, 'unit-scope'));
+    scope = rows.some(row => row.scope === 'all') ? t('allSubjects') : t('thisSubjectOnly', {subject: asset.subject});
+    if (!context.compact) node.append(el('small', scope, 'unit-scope'));
   } else node.append(label);
   if (!unit.key) return node;
   node.dataset.key = unit.key;
@@ -57,7 +58,13 @@ function unitNode(unit, context, tag, prefix = '') {
       })),
     });
   }
-  const control = button(rows.length ? t('restore') : '×', activate);
+  const compactRestore = context.compact && rows.length;
+  const restoreLabel = compactRestore ? '↶' : t('restore');
+  const control = button(rows.length ? restoreLabel : '×', activate);
+  if (compactRestore) {
+    control.title = scope;
+    control.setAttribute('aria-description', scope);
+  }
   control.className = rows.length ? 'unit-restore' : 'unit-remove';
   control.setAttribute('aria-label', t(rows.length ? 'restoreUnitNamed' : 'removeUnitNamed', {text: unit.label.slice(0, 80)}));
   control.tabIndex = -1;
@@ -109,7 +116,7 @@ export function promptUnits(data, context) {
 
 export function unitCell(cell, context) {
   const prefix = {del: '− ', add: '+ ', move: '↔ '}[cell?.mark] || '';
-  return cell?.unit ? unitNode(cell.unit, context, 'span', prefix) : (cell ? prefix + cell.text : '');
+  return cell?.unit ? unitNode(cell.unit, {...context, compact: true}, 'span', prefix) : (cell ? prefix + cell.text : '');
 }
 
 export function removedText(data, asset, negative) {

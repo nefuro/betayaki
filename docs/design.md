@@ -151,9 +151,9 @@ Default music marks
 
 The server and generation scripts use the same standalone Python module. It counts sentence ends and ASCII commas. Without sentence ends the mode is tags. With at least as many sentence ends as commas it is prose. Otherwise prose needs at least four space-separated words per non-empty piece between commas, line breaks and sentence ends.
 
-Prose splits at line breaks and sentence ends. An English sentence end consists of periods, question marks or exclamation marks, optionally followed by closing quotes or brackets, before whitespace or the end of the prompt. Japanese 。！？ end a sentence anywhere. Tags split at ASCII commas, line breaks and the word `BREAK`. Each unit retains its following separator, including whitespace. Joining the pairs reproduces the input exactly.
+Prose splits at line breaks and sentence ends. An English sentence end consists of periods, question marks or exclamation marks, optionally followed by closing quotes or brackets, before whitespace or the end of the prompt. Japanese 。！？ end a sentence anywhere. Tags use the importer’s delimiters on the cleaned prompt: ASCII commas, line breaks and the word `BREAK`. A comma inside angle-bracket markup stays in its original unit. Tag labels use the same whole-prompt cleaning as the stored tags. Each unit retains its following separator, including whitespace. Joining the pairs reproduces the input exactly.
 
-For matching, the helper applies Unicode NFKC, removes angle-bracket markup, numeric weights before closing brackets or the end, and unescaped brackets. It collapses whitespace, folds case and trims edge punctuation and quotes. Empty normalized units have no key. Abbreviations such as “e.g.” can end a sentence. In prose without spaces, ASCII commas can make the word-count test select tags.
+For matching, the helper applies Unicode NFKC, removes angle-bracket markup, numeric weights inside a matching pair of brackets around the unit, and unescaped brackets. For example, `(red hair:1.2)` matches `red hair`, while `16:9` and `16:10` remain distinct. It collapses whitespace, folds case and trims edge punctuation and quotes. Empty normalized units have no key. Abbreviations such as “e.g.” can end a sentence. In prose without spaces, ASCII commas can make the word-count test select tags.
 
 ## Run-time records
 

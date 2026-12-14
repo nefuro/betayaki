@@ -452,6 +452,20 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(tuple(row)[:-1], ("standalone", "partial", 80, 60, 2.5, 24, None, None))
         self.assertEqual(json.loads(row["raw"])["source_image"], outside.as_posix())
 
+    def test_imported_tag_unit_labels(self):
+        from betayaki._api import Assets
+        prompt = "tag:1.1 BREAK x, <a,b>, prefix<a,b>suffix, (bright:1.2), tag:1.2"
+        png(self.file, chunk(b"tEXt", b"parameters\0" + (prompt + "\nSteps: 12, Model: sample").encode()))
+        self.assertEqual(scan(self.conn, self.config).imported, 1)
+        aid = self.conn.execute("SELECT id FROM asset").fetchone()[0]
+        assets = Assets(self.conn, "", self.config.roots)
+        units = assets.prompt_units(assets.one(aid))["prompt"]["units"]
+        stored = [r[0] for r in self.conn.execute("SELECT tag FROM tag WHERE asset_id=? ORDER BY position", (aid,))]
+        self.assertEqual(stored, ["tag:1.1", "x", "prefixsuffix", "bright", "tag"])
+        self.assertEqual([u["label"] for u in units if u["label"]], stored)
+        self.assertEqual("".join(u["text"] + u["sep"] for u in units), prompt)
+        self.assertIsNone(next(u for u in units if u["text"] == "<a,b>")["key"])
+
     def test_a1111_blocks(self):
         settings = ('Steps: 12, Sampler: Euler, Schedule type: Normal, CFG scale: 7.5, Seed: 42, '
                     'Size: 80x60, Model: "sample, version 2", Model hash: abc123, Extra: "a, b"')

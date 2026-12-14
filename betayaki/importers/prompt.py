@@ -2,18 +2,11 @@
 import math
 import re
 
+from ..prompt_units import tag_units
+
 
 def _tags(prompt):
-    tags = []
-    text = re.sub(r"<[^>]*>", "", prompt or "")
-    text = re.sub(r":\s*[-+]?(?:\d+(?:\.\d*)?|\.\d+)[ \t]*(?=[])},\n]|$)", "", text)
-    # Match escape pairs first so escaped delimiters survive verbatim.
-    text = re.sub(r"\\.|[][(){}]", lambda m: m[0] if m[0].startswith("\\") else "", text)
-    for token in re.split(r"[,\n]|\bBREAK\b", text):
-        tag = " ".join(token.split())
-        if tag and tag not in tags:
-            tags.append(tag)
-    return tags
+    return list(dict.fromkeys(label for _, _, label in tag_units(prompt or "") if label))
 
 
 def prompt_tags(positive, negative):
