@@ -8,6 +8,22 @@ import {panelDivider} from '../divider.js';
 import {savedFilters} from '../saved-filters.js';
 import {filterLabels} from '../filter-names.js';
 
+export function configureReviewFilter(review, params, browseHash) {
+  if (params.get('missing') === 'only') review.value = 'missing';
+  if (params.get('outcome') === 'reject') review.value = 'reject';
+  const passed = params.get('passed');
+  if (passed === '1' || passed === '0') review.value = passed;
+  review.onchange = () => {
+    const next = new URLSearchParams(params);
+    for (const key of ['reviewed', 'passed', 'outcome', 'missing']) next.delete(key);
+    if (review.value === 'missing') next.set('missing', 'only');
+    else if (review.value === 'reject') next.set('outcome', 'reject');
+    else if (review.value === '1' || review.value === '0') next.set('passed', review.value);
+    else if (review.value) next.set('reviewed', review.value);
+    location.hash = browseHash(next);
+  };
+}
+
 export async function render(container, params, signal) {
   const saved = params.get('saved');
   params = filters(params);
@@ -86,10 +102,11 @@ export async function render(container, params, signal) {
     folder.value = params.get('folder') || '';
   }
   showFolders(meta.folders);
-  const review = select('reviewed', t('review'), [['yes', t('reviewed')], ['no', t('pending')], ['reject', t('rejected')]]);
+  const review = select('reviewed', t('review'), [
+    ['yes', t('reviewed')], ['no', t('pending')], ['1', t('pass')], ['0', t('fail')], ['reject', t('rejected')]
+  ]);
   if (meta.missing || params.has('missing')) review.add(new Option(t('missing') + ' (' + number(meta.missing) + ')', 'missing'));
-  if (params.get('missing') === 'only') review.value = 'missing';
-  if (params.get('outcome') === 'reject') review.value = 'reject';
+  configureReviewFilter(review, params, browseHash);
   const source = select('flag', t('videoSource'), [['flag', t('unfitOnly')], ['noflag', t('hideUnfit')]]);
   source.parentElement.hidden = track;
   source.value = params.has('flag') ? 'flag' : params.has('noflag') ? 'noflag' : '';
@@ -98,16 +115,6 @@ export async function render(container, params, signal) {
     next.delete('flag');
     next.delete('noflag');
     if (source.value) next.set(source.value, 'unfit_video_source');
-    location.hash = browseHash(next);
-  };
-  review.onchange = () => {
-    const next = new URLSearchParams(params);
-    next.delete('reviewed');
-    next.delete('outcome');
-    next.delete('missing');
-    if (review.value === 'missing') next.set('missing', 'only');
-    else if (review.value === 'reject') next.set('outcome', 'reject');
-    else if (review.value) next.set('reviewed', review.value);
     location.hash = browseHash(next);
   };
   markOptions(select('reason', t('reason'), []), marks.filter(mark => mark.domain === (track ? 'music' : 'visual')), params.get('reason'));

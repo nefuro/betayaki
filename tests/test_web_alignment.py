@@ -19,6 +19,28 @@ class AlignmentTests(unittest.TestCase):
         )
         return json.loads(result.stdout)
 
+    def test_review_state_filter(self):
+        result = self.run_node("""globalThis.window = new EventTarget();
+            globalThis.location = {};
+            globalThis.fetch = async () => ({ok: true, json: async () => ({})});
+            const {configureReviewFilter} = await import('./web/pages/browse.js');
+            const review = {};
+            const configure = query => configureReviewFilter(review, new URLSearchParams(query), p => p.toString());
+            const selected = ['1', '0'].map(value => {
+              configure('passed=' + value);
+              return review.value;
+            });
+            configure('kind=clip&reviewed=yes&passed=1&outcome=reject&missing=only');
+            const queries = ['', 'yes', 'no', '1', '0', 'reject', 'missing'].map(value => {
+              review.value = value;
+              review.onchange();
+              return location.hash;
+            });
+            console.log(JSON.stringify([selected, queries]));""")
+        self.assertEqual(result, [["1", "0"], ["kind=clip", "kind=clip&reviewed=yes", "kind=clip&reviewed=no",
+                                              "kind=clip&passed=1", "kind=clip&passed=0", "kind=clip&outcome=reject",
+                                              "kind=clip&missing=only"]])
+
     def test_unit_alignment(self):
         result = self.run_node("""import {alignTags} from './web/comparison-diff.js';
             import {unitTokens} from './web/prompt-units.js';
